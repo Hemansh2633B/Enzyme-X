@@ -1,0 +1,45 @@
+"""Application exception hierarchy for Enzyme-X.
+
+Every error raised intentionally by Enzyme-X derives from
+:class:`EnzymeXError`, so CLI/API layers can present actionable messages
+without leaking tracebacks or secrets.
+"""
+
+from __future__ import annotations
+
+
+class EnzymeXError(Exception):
+    """Base class for all Enzyme-X errors."""
+
+
+class ConfigurationError(EnzymeXError):
+    """Raised when configuration is invalid or incomplete."""
+
+
+class DataValidationError(EnzymeXError):
+    """Raised when a scientific record fails validation."""
+
+
+class SourceUnavailableError(EnzymeXError):
+    """Raised when an external source cannot be reached after retries."""
+
+
+class SourceResponseError(EnzymeXError):
+    """Raised when an external source returns an unexpected/invalid response."""
+
+
+class IngestionError(EnzymeXError):
+    """Raised when a data ingestion operation fails."""
+
+
+class ExtractionError(EnzymeXError):
+    """Raised when evidence extraction fails or is unavailable."""
+
+
+class NotFoundError(EnzymeXError):
+    """Raised when a requested record does not exist."""
+
+    def __init__(self, resource: str, identifier: object) -> None:
+        self.resource = resource
+        self.identifier = identifier
+        super().__init__(f"{resource} not found: {identifier!r}")

@@ -1,0 +1,24 @@
+{
+  "id": 1,
+  "name": "IsPETase",
+  "synonyms": ["PETase", "PET hydrolase"],
+  "sequence": "MKTAYIAKQRQISFVKSHFSRQDILDLWIYHTQGYFPDPTNSRYQQKIKD",
+  "length": 50,
+  "accessions": ["A0A0K8P6T7"],
+  "uniprot_accession": "A0A0K8P6T7",
+  "verified": true,
+  "organism": {
+    "id": 10,
+    "scientific_name": "Pseudideonella sakaiensis",
+    "domain": "Bacteria",
+    "phylum": "Proteobacteria",
+    "ncbi_taxonomy_id": 1547922
+  },
+  "substrates": [
+    {"id": 1, "name": "Polyethylene terephthalate", "abbreviation": "PET", "oligomer_only": false},
+    {"id": 13, "name": "Polyethylene furanoate", "abbreviation": "PEF", "oligomer_only": true}
+  ],
+  "literature": [
+    {"id": 100, "doi": "10.1126/science.aad6359", "author": "Yoshida et al.", "title": "A bacterium that degrades and assimilates poly(ethylene terephthalate)", "year": 2016}
+  ]
+}

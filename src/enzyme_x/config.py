@@ -1,0 +1,153 @@
+"""Application configuration for Enzyme-X.
+
+Configuration is environment-driven (``.env`` or real environment variables).
+All values are optional and fall back to sensible defaults. No credentials are
+required for public source access (PAZy, UniProt, Europe PMC).
+
+The settings object can also be constructed directly with keyword arguments,
+which makes it trivial to override paths in tests without touching the
+environment.
+"""
+
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_data_dir() -> Path:
+    """Resolve a writable data directory.
+
+    Order of preference:
+    1. ``ENZYME_X_DATA_DIR`` if set.
+    2. A ``./data`` directory inside the project root (when run from a checkout).
+    3. ``~/.enzyme-x`` as a last resort.
+    """
+    env = os.environ.get("ENZYME_X_DATA_DIR")
+    if env:
+        return Path(env).expanduser().resolve()
+    here = Path(__file__).resolve().parents[2]
+    candidate = here / "data"
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        return candidate
+    except (OSError, PermissionError):
+        fallback = Path.home() / ".enzyme-x"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
+class Settings(BaseSettings):
+    """Enzyme-X runtime settings.
+
+    All settings are prefixed with ``ENZYME_X_`` in the environment.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="ENZYME_X_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    environment: str = Field(default="development", description="development | test | production")
+    log_level: str = Field(default="INFO", description="Logging level")
+
+    data_dir: Path = Field(default_factory=_default_data_dir)
+
+    database_url: str | None = Field(
+        default=None,
+        description="SQLAlchemy URL. Defaults to a SQLite file inside data_dir.",
+    )
+
+    # Network reliability
+    request_timeout: float = Field(default=30.0, description="HTTP request timeout (seconds)")
+    retry_count: int = Field(default=4, description="Max retries with exponential backoff")
+    rate_limit_backoff: float = Field(default=5.0, description="Backoff seconds on HTTP 429")
+    max_records: int = Field(
+        default=0, description="Max records to retrieve per sync (0 = unlimited)"
+    )
+    verify_ssl: bool = Field(default=True, description="Verify TLS certificates for HTTPX")
+
+    # Optional local LLM (OpenAI-compatible). Leave blank to disable.
+    llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
+    llm_model: str | None = Field(default=None, description="Model identifier")
+    llm_api_key: str | None = Field(default=None, description="Optional API key")
+    llm_extra_headers: str | None = Field(
+        default=None, description="Optional JSON object string of extra headers"
+    )
+
+    @model_validator(mode="after")
+    def _derive_paths(self) -> Settings:
+        # Ensure data_dir exists and derive sub-directories.
+        self.data_dir = Path(self.data_dir).expanduser().resolve()
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        for sub in ("cache", "raw", "datasets"):
+            (self.data_dir / sub).mkdir(parents=True, exist_ok=True)
+        return self
+
+    @property
+    def database_path(self) -> Path:
+        if self.database_url and self.database_url.startswith("sqlite"):
+            path_part = self.database_url.split("sqlite:///")[1]
+            return Path(path_part).expanduser().resolve()
+        return self.data_dir / "enzyme_x.db"
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return f"sqlite:///{self.data_dir / 'enzyme_x.db'}"
+
+    @property
+    def cache_dir(self) -> Path:
+        return self.data_dir / "cache"
+
+    @property
+    def raw_dir(self) -> Path:
+        return self.data_dir / "raw"
+
+    @property
+    def datasets_dir(self) -> Path:
+        return self.data_dir / "datasets"
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.llm_base_url and self.llm_model)
+
+    def llm_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if not self.llm_extra_headers:
+            return headers
+        import json
+
+        try:
+            parsed = json.loads(self.llm_extra_headers)
+            if isinstance(parsed, dict):
+                headers.update({str(k): str(v) for k, v in parsed.items()})
+        except (ValueError, TypeError):
+            pass
+        return headers
+
+    def model_dump_public(self) -> dict[str, Any]:
+        """Return settings safe to log (no secrets)."""
+        data = self.model_dump()
+        data.pop("llm_api_key", None)
+        return data
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return a cached :class:`Settings` instance."""
+    return Settings()
+
+
+def reset_settings_cache() -> None:
+    """Clear the cached settings (used by tests)."""
+    get_settings.cache_clear()

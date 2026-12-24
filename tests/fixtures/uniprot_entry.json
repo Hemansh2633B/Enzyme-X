@@ -1,0 +1,111 @@
+{
+  "entryType": "UniProtKB reviewed",
+  "primaryAccession": "A0A0K8P6T7",
+  "uniProtkbId": "ISPET_PSESA",
+  "organism": {
+    "scientificName": "Pseudideonella sakaiensis",
+    "commonName": "",
+    "taxonomyId": 1547922,
+    "lineage": [
+      "Bacteria",
+      "Proteobacteria"
+    ]
+  },
+  "proteinDescription": {
+    "recommendedName": {
+      "fullName": {
+        "value": "PETase"
+      },
+      "shortNames": [
+        {
+          "value": "IsPETase"
+        }
+      ],
+      "ecNumbers": [
+        {
+          "value": "3.1.1.101"
+        }
+      ]
+    }
+  },
+  "genes": [
+    {
+      "geneName": {
+        "value": "petase"
+      },
+      "synonyms": [
+        {
+          "value": "IsPETase"
+        }
+      ]
+    }
+  ],
+  "comments": [
+    {
+      "commentType": "FUNCTION",
+      "texts": [
+        {
+          "value": "Hydrolyzes PET and related polyesters."
+        }
+      ]
+    },
+    {
+      "commentType": "CATALYTIC ACTIVITY",
+      "texts": [
+        {
+          "value": "PET + H2O = terephthalic acid + ethylene glycol fragments."
+        }
+      ]
+    },
+    {
+      "commentType": "SIMILARITY",
+      "texts": [
+        {
+          "value": "Belongs to the PETase family."
+        }
+      ]
+    }
+  ],
+  "features": [
+    {
+      "type": "Active site",
+      "description": "Serine active site",
+      "location": {
+        "start": {
+          "value": 160
+        },
+        "end": {
+          "value": 160
+        }
+      },
+      "qualifiers": {
+        "note": "Proton acceptor"
+      }
+    }
+  ],
+  "sequence": {
+    "value": "MKTAYIAKQRQISFVKSHFSRQDILDLWIYHTQGYFPDPTNSRYQQKIKD",
+    "length": 50,
+    "molWeight": 5400,
+    "md5": "01f2200f7ee015f602c95dce750c632d"
+  },
+  "uniProtKBCrossReferences": [
+    {
+      "database": "GO",
+      "ids": [
+        "GO:0008152"
+      ]
+    },
+    {
+      "database": "PDB",
+      "ids": [
+        "5XJH"
+      ]
+    }
+  ],
+  "references": [
+    {
+      "referenceId": 1
+    }
+  ]
+}

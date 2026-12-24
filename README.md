@@ -1,1 +1,288 @@
 # Enzyme-X
+
+An open-source, **evidence-driven** computational research platform for
+investigating proteins that degrade plastic. Its initial scientific focus is
+PET-degrading enzymes — PETase and related enzyme families (MHETase,
+cutinases, and other PET hydrolases).
+
+> **Phase 1 (this release): research engine, scientific literature
+> retrieval, and an evidence database.** Enzyme-X discovers plastic-active
+> enzymes, retrieves their sequences and metadata, enriches them from
+> authoritative databases, finds related publications, extracts structured
+> evidence with full provenance, and exports reproducible datasets. It runs
+> on an ordinary CPU-only laptop — no GPU is required.
+
+Enzyme-X does **not** claim to have discovered any new plastic-degrading
+enzyme, and Phase 1 contains **no** protein language models, structure
+prediction, docking, or activity regression. Those belong to later phases;
+Phase 1 builds the trustworthy data foundation they will depend on.
+
+## Scientific objectives
+
+1. Discover experimentally characterized plastic-degrading enzymes.
+2. Retrieve sequences and biological metadata.
+3. Enrich records using authoritative databases (UniProt).
+4. Discover related scientific publications (Europe PMC).
+5. Organize experimentally reported activity measurements *without
+   destroying their original meaning*.
+6. Record evidence, provenance, and uncertainty for every assertion.
+7. Maintain a reproducible, searchable research database.
+8. Export collected research into reusable datasets for future modelling.
+
+## Evidence classification — read this first
+
+Enzyme-X never collapses different kinds of evidence:
+
+| Category | Meaning |
+|---|---|
+| `experimental` | Experimentally observed (e.g. a structured assay measurement). |
+| `curated` | Curated database association (e.g. a PAZy protein–substrate link). |
+| `computational` | Computational prediction. **Never** presented as experimental. |
+| `literature_assertion` | A publication asserts something, but no supporting experimental detail was directly retrieved — an abstract alone never proves a measured property. |
+| `unknown` | Unknown or insufficient evidence. Missing values stay `null`. |
+
+Two integrity rules are enforced throughout the codebase:
+
+* **Oligomer ≠ polymer.** A PAZy `oligomer_only` association is preserved
+  verbatim and extracted as an *oligomer-activity* claim. Enzyme-X never
+  infers bulk-PET degradation from oligomer processing.
+* **Originals are preserved.** Reported measurement values and units are
+  stored exactly as published. Phase 1 performs **no** silent unit
+  conversion (`normalized_*` fields stay `NULL` until a documented
+  conversion is introduced), missing conditions are never guessed, and
+  conflicting annotations are kept for review instead of being overwritten.
+
+Every extracted claim carries provenance (source database, source record id,
+URL, location in the source, extraction method, timestamp) and starts life
+in a **review queue** (`pending`). Nothing machine-extracted becomes accepted
+scientific evidence without human review (`enzyme-x evidence review ...`).
+
+## Current Phase 1 capabilities
+
+* **PAZy connector** (primary discovery): paginated/filters protein
+  retrieval, detail records, counts, substrates/organisms/literature
+  reference data, and FASTA/CSV/JSON bulk exports.
+* **PAZy assay dataset import**: downloads and imports the versioned
+  assay-level dataset (`pazy_polymer_assays.json.gz`, schema v4.2) with
+  checksum, filename, download date, source URL, and a validation report.
+* **UniProt enrichment**: accession-based retrieval of sequence, names,
+  EC numbers, family, function/catalytic-activity annotations, active
+  sites, genes, and cross-references. Matching is by accession only —
+  never by name similarity.
+* **Europe PMC literature search**: DOI/PMID/PMCID metadata, abstracts,
+  open-access flags, and legally accessible open-access full text (XML).
+  Paywalls are never bypassed.
+* **Research coordinator**: one command runs discovery → enrichment →
+  literature → publication matching → evidence extraction → storage, and
+  degrades gracefully when a source is unavailable.
+* **Deterministic evidence extraction** plus an **optional** local-LLM
+  extraction interface (OpenAI-compatible; off by default; LLM claims are
+  always machine-marked, pending review, and never experimental truth).
+* **Normalized SQLite database** (Postgres-ready models) with Alembic
+  migrations, idempotent ingestion, provenance for every record, and
+  conflict tracking.
+* **CLI** (Typer) and **FastAPI backend** (versioned `/api/v1`).
+* **Dataset export** to CSV/JSON with SHA-256 checksums.
+
+## Supported data sources
+
+| Source | Role | Docs |
+|---|---|---|
+| PAZy | Primary enzyme discovery + assay experiments | https://www.pazy.eu/api-docs |
+| UniProtKB | Accession-based enrichment | https://www.uniprot.org/api-documentation/ |
+| Europe PMC | Literature retrieval | https://europepmc.org/RestfulWebService |
+
+Extensible adapter interfaces exist for RCSB PDB, NCBI, and Crossref in
+future phases; Phase 1 prioritizes the three sources above.
+
+## Installation
+
+Requirements: Python ≥ 3.11 and [`uv`](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/Hemansh2633B/Enzyme-X
+cd Enzyme-X
+uv sync --extra dev          # runtime + dev tools (pytest, ruff, mypy)
+uv run enzyme-x --help
+```
+
+Or install as a tool/application:
+
+```bash
+uv tool install enzyme-x     # if published; or: uv pip install .
+```
+
+## Configuration
+
+All configuration is environment-driven — see `.env.example`. Copy it and
+adjust as needed; **no API keys are required** for public PAZy, UniProt, or
+Europe PMC access.
+
+```bash
+cp .env.example .env
+```
+
+Key variables: `ENZYME_X_DATABASE_URL`, `ENZYME_X_DATA_DIR`,
+`ENZYME_X_LOG_LEVEL`, `ENZYME_X_REQUEST_TIMEOUT`, `ENZYME_X_RETRY_COUNT`,
+and the optional `ENZYME_X_LLM_*` settings for a local OpenAI-compatible
+model endpoint (Ollama/vLLM/llama.cpp). Leave the LLM settings blank to run
+fully without a model.
+
+## First-time initialization
+
+```bash
+uv run enzyme-x init        # creates data dirs + applies Alembic migrations
+uv run enzyme-x doctor      # checks Python, data dirs, database, optional LLM
+uv run enzyme-x database status
+```
+
+Local artifacts (SQLite database, HTTP cache, raw downloads, exports) live
+under `data/` and are git-ignored. See `data/README.md`.
+
+## Data synchronization
+
+```bash
+# PAZy discovery (PET by default; repeat --substrate for several substrates)
+uv run enzyme-x sync pazy --substrate PET
+uv run enzyme-x sync pazy --substrate PET --substrate PEF --limit 500
+uv run enzyme-x sync pazy --substrate PET --download-assays   # + assay dataset
+
+# UniProt enrichment (all stored proteins with accessions, or specific ones)
+uv run enzyme-x sync uniprot
+uv run enzyme-x sync uniprot A0A0K8P6T7
+
+# PAZy assay experiments only
+uv run enzyme-x datasets import-pazy-assays --download
+uv run enzyme-x datasets import-pazy-assays path/to/pazy_polymer_assays.json.gz
+```
+
+Synchronization is **idempotent**: re-running the same sync updates records
+in place and creates no duplicates (verified by the integration tests).
+
+## Research queries
+
+```bash
+uv run enzyme-x research "PET-degrading enzymes"
+uv run enzyme-x research "PET-degrading enzymes" --substrate PET --limit 100 --literature-limit 10
+uv run enzyme-x research "cutinase PET degradation" --no-uniprot
+```
+
+A research run: interprets the topic → expands deterministic search terms →
+retrieves PAZy records → enriches via UniProt → searches Europe PMC →
+matches publications to proteins (shared-DOI matches are distinguished from
+textual mentions, with reasons recorded) → extracts classified evidence →
+stores everything with provenance → prints a summary. The original topic and
+exact query parameters are stored on the ingestion run for reproducibility.
+If Europe PMC is unreachable, PAZy records already stored remain queryable.
+
+## Database inspection
+
+```bash
+uv run enzyme-x proteins list --substrate PET
+uv run enzyme-x proteins show A0A0K8P6T7          # or PAZy id / internal id
+uv run enzyme-x evidence list --status pending
+uv run enzyme-x evidence review claim_... --status accepted --note "checked against Table 1"
+uv run enzyme-x sources list
+uv run enzyme-x sources status
+uv run enzyme-x datasets list
+```
+
+## Dataset exporting
+
+```bash
+uv run enzyme-x datasets export --format csv --table proteins
+uv run enzyme-x datasets export --format json --table experiments
+uv run enzyme-x datasets export --format csv --table all   # one file per table under data/datasets/
+```
+
+Exports preserve original values/units, oligomer-only flags, and evidence
+classifications, and print a SHA-256 checksum per file.
+
+## API
+
+```bash
+uv run enzyme-x serve --host 127.0.0.1 --port 8000
+# or: uv run uvicorn enzyme_x.api.main:app --host 127.0.0.1 --port 8000
+```
+
+Endpoints (all under `/api/v1`, paginated/filterable): `/health`,
+`/sources`, `/sources/status`, `/proteins`, `/proteins/{id}`, `/organisms`,
+`/substrates`, `/publications`, `/publications/{id}`, `/experiments`,
+`/evidence`, `/evidence/{claim_id}` (+ `POST /evidence/{claim_id}/review`),
+`/ingestion-runs`, `/datasets`. Interactive docs at `/docs`. See
+`docs/api.md`.
+
+## Testing
+
+```bash
+uv run pytest                                   # offline unit + integration tests
+uv run pytest --cov=src/enzyme_x --cov-report=term-missing
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run mypy src/enzyme_x
+```
+
+Tests mock external HTTP with fixtures transcribed from the real PAZy /
+UniProt / Europe PMC response schemas, so CI never depends on live sources.
+Optional live-network tests are marked `network` and skipped by default.
+
+### Offline demonstration
+
+A complete fixture-based walkthrough (init → sync → enrich → literature →
+store → list → export → re-ingest with no duplicates):
+
+```bash
+uv run python scripts/demo_offline.py
+```
+
+For a live demonstration against the real public sources, run the CLI
+commands in this README (`init`, `sync pazy --substrate PET`,
+`sync uniprot`, `research "PET-degrading enzymes"`, `proteins list`,
+`datasets export ...`, then re-run a sync to confirm idempotency). Any
+run using `scripts/demo_offline.py` is labelled **offline fixture demo**.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `database is locked` | Stop other Enzyme-X processes using the same SQLite file, or point `ENZYME_X_DATABASE_URL` at a fresh path via `enzyme-x init`. |
+| Sync fails with timeouts | Check connectivity; raise `ENZYME_X_REQUEST_TIMEOUT` / `ENZYME_X_RETRY_COUNT`. Stored data remains available offline. |
+| `enzyme-x: command not found` | Use `uv run enzyme-x ...` from the checkout, or activate the venv (`source .venv/bin/activate`). |
+| Empty search results | Matching a term does not imply activity; try broader terms via `enzyme-x literature search "..." --store`. |
+| Want a clean slate | Stop the app and delete `data/` (see `data/README.md`), then `enzyme-x init`. |
+
+## Current limitations
+
+* SQLite is the default database; PostgreSQL is supported by the models
+  (set `ENZYME_X_DATABASE_URL`) but not exercised in CI.
+* The PAZy assay parser targets schema v4.2 and is tolerant of field-name
+  variation; unrecognized payloads are preserved and reported, not guessed.
+* Deterministic extraction is keyword/pattern based; it intentionally stays
+  conservative (literature text → `literature_assertion`, never experimental).
+* The LLM extractor requires a reachable OpenAI-compatible local endpoint
+  and is **disabled by default**; everything works without it.
+* No unit conversions are performed in Phase 1 (originals preserved;
+  `normalized_*` remain `NULL`).
+* Live-source availability depends on PAZy/UniProt/Europe PMC uptime and
+  rate limits; retrieval is cached and retry-backed.
+
+## Planned future phases
+
+Phase 2+: protein sequence/embedding analysis (e.g. ESM-class models on
+CPU/GPU hardware), structure analysis, statistically rigorous activity
+regression (CatBoost/GP/etc.) trained on the Phase 1 experimental dataset,
+uncertainty estimation, iterative evidence-gap research, and a research
+dashboard. None of that is implemented in Phase 1, by design.
+
+## Documentation
+
+* `docs/architecture.md` — system architecture
+* `docs/research-workflow.md` — research coordinator workflow
+* `docs/database-schema.md` — normalized schema + provenance
+* `docs/data-sources.md` — PAZy / UniProt / Europe PMC adapters
+* `docs/scientific-evidence.md` — evidence classification & review
+* `docs/installation.md`, `docs/api.md`, `docs/development.md`
+
+## License
+
+MIT — see `LICENSE`.

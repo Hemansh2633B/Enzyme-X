@@ -1,0 +1,436 @@
+"""Repository layer: typed query helpers over the SQLAlchemy models.
+
+Repositories contain only persistence/query logic. Business rules
+(idempotent upserts, conflict handling) live in the services layer, and
+source adapters never touch the database directly.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from enzyme_x.core.exceptions import NotFoundError
+from enzyme_x.database.models import (
+    DataProvenance,
+    DataSource,
+    EvidenceClaim,
+    Experiment,
+    ImportedDataset,
+    IngestionRun,
+    Organism,
+    Protein,
+    ProteinSubstrateAssociation,
+    Publication,
+    Substrate,
+)
+
+
+def _paginate(stmt: Any, limit: int, offset: int) -> Any:
+    return stmt.limit(limit).offset(offset)
+
+
+class OrganismRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def by_taxonomy_id(self, taxid: int | None) -> Organism | None:
+        if taxid is None:
+            return None
+        return self.session.scalar(select(Organism).where(Organism.ncbi_taxonomy_id == taxid))
+
+    def by_name(self, name: str | None) -> Organism | None:
+        if not name:
+            return None
+        return self.session.scalar(select(Organism).where(Organism.scientific_name == name))
+
+    def by_source_id(self, source: str, source_id: str | None) -> Organism | None:
+        if not source_id:
+            return None
+        return self.session.scalar(
+            select(Organism).where(Organism.source == source, Organism.source_id == str(source_id))
+        )
+
+    def list(self, limit: int = 50, offset: int = 0) -> Sequence[Organism]:
+        stmt = _paginate(select(Organism).order_by(Organism.scientific_name), limit, offset)
+        return list(self.session.scalars(stmt))
+
+    def count(self) -> int:
+        return int(self.session.scalar(select(func.count()).select_from(Organism)) or 0)
+
+
+class SubstrateRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def by_name(self, name: str | None) -> Substrate | None:
+        if not name:
+            return None
+        return self.session.scalar(select(Substrate).where(Substrate.name == name))
+
+    def by_abbreviation(self, abbreviation: str | None) -> Substrate | None:
+        if not abbreviation:
+            return None
+        return self.session.scalar(
+            select(Substrate).where(Substrate.abbreviation == abbreviation.upper())
+        )
+
+    def by_source_id(self, source: str, source_id: str | None) -> Substrate | None:
+        if not source_id:
+            return None
+        return self.session.scalar(
+            select(Substrate).where(
+                Substrate.source == source, Substrate.source_id == str(source_id)
+            )
+        )
+
+    def list(self) -> Sequence[Substrate]:
+        return list(self.session.scalars(select(Substrate).order_by(Substrate.name)))
+
+
+class ProteinRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def by_id(self, protein_id: str) -> Protein | None:
+        return self.session.get(Protein, protein_id)
+
+    def by_source_id(self, source: str, source_id: str | None) -> Protein | None:
+        if not source_id:
+            return None
+        return self.session.scalar(
+            select(Protein).where(Protein.source == source, Protein.source_id == str(source_id))
+        )
+
+    def by_uniprot_accession(self, accession: str | None) -> Protein | None:
+        if not accession:
+            return None
+        return self.session.scalar(
+            select(Protein).where(Protein.uniprot_accession == accession.upper())
+        )
+
+    def by_sequence_md5(self, md5: str | None) -> Protein | None:
+        if not md5:
+            return None
+        return self.session.scalar(select(Protein).where(Protein.sequence_md5 == md5))
+
+    def resolve(self, identifier: str) -> Protein | None:
+        """Resolve by internal id, UniProt accession, or source id."""
+        protein = self.by_id(identifier)
+        if protein is not None:
+            return protein
+        protein = self.by_uniprot_accession(identifier)
+        if protein is not None:
+            return protein
+        for source in ("pazy", "uniprot"):
+            protein = self.by_source_id(source, identifier)
+            if protein is not None:
+                return protein
+        return None
+
+    def list(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        substrate: str | None = None,
+        organism: str | None = None,
+        verified: bool | None = None,
+        has_sequence: bool | None = None,
+        query: str | None = None,
+        uniprot_accession: str | None = None,
+    ) -> Sequence[Protein]:
+        stmt = select(Protein)
+        if substrate:
+            stmt = stmt.join(
+                ProteinSubstrateAssociation,
+                ProteinSubstrateAssociation.protein_id == Protein.id,
+            ).join(
+                Substrate,
+                Substrate.id == ProteinSubstrateAssociation.substrate_id,
+            )
+            stmt = stmt.where(
+                (Substrate.abbreviation == substrate.upper()) | (Substrate.name == substrate)
+            )
+        if organism:
+            stmt = stmt.join(Organism, Organism.id == Protein.organism_id).where(
+                Organism.scientific_name == organism
+            )
+        if verified is not None:
+            stmt = stmt.where(Protein.verified.is_(verified))
+        if has_sequence is not None:
+            if has_sequence:
+                stmt = stmt.where(Protein.sequence.is_not(None))
+            else:
+                stmt = stmt.where(Protein.sequence.is_(None))
+        if uniprot_accession:
+            stmt = stmt.where(Protein.uniprot_accession == uniprot_accession.upper())
+        if query:
+            like = f"%{query}%"
+            stmt = stmt.where(
+                (Protein.name.ilike(like))
+                | (Protein.uniprot_accession.ilike(like))
+                | (Protein.source_id.ilike(like))
+            )
+        stmt = stmt.order_by(Protein.name).distinct()
+        return list(self.session.scalars(_paginate(stmt, limit, offset)))
+
+    def count(self) -> int:
+        return int(self.session.scalar(select(func.count()).select_from(Protein)) or 0)
+
+
+class PublicationRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def by_id(self, publication_id: str) -> Publication | None:
+        return self.session.get(Publication, publication_id)
+
+    def by_doi(self, doi: str | None) -> Publication | None:
+        if not doi:
+            return None
+        return self.session.scalar(select(Publication).where(Publication.doi == doi.lower()))
+
+    def by_pmid(self, pmid: str | None) -> Publication | None:
+        if not pmid:
+            return None
+        return self.session.scalar(select(Publication).where(Publication.pmid == str(pmid)))
+
+    def by_pmcid(self, pmcid: str | None) -> Publication | None:
+        if not pmcid:
+            return None
+        return self.session.scalar(select(Publication).where(Publication.pmcid == pmcid.upper()))
+
+    def resolve(self, identifier: str) -> Publication | None:
+        pub = self.by_id(identifier) or self.by_doi(identifier)
+        if pub is None:
+            pub = (
+                self.by_pmid(identifier)
+                or self.by_pmcid(identifier)
+                or self.by_source_id_any(identifier)
+            )
+        return pub
+
+    def by_source_id_any(self, source_id: str) -> Publication | None:
+        return self.session.scalar(
+            select(Publication).where(Publication.source_id == str(source_id))
+        )
+
+    def list(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        query: str | None = None,
+        year: int | None = None,
+        protein_id: str | None = None,
+    ) -> Sequence[Publication]:
+        stmt = select(Publication)
+        if protein_id:
+            from enzyme_x.database.models import ProteinPublicationTable
+
+            stmt = stmt.join(
+                ProteinPublicationTable,
+                ProteinPublicationTable.c.publication_id == Publication.id,
+            ).where(ProteinPublicationTable.c.protein_id == protein_id)
+        if year is not None:
+            stmt = stmt.where(Publication.publication_year == year)
+        if query:
+            like = f"%{query}%"
+            stmt = stmt.where(
+                (Publication.title.ilike(like))
+                | (Publication.abstract.ilike(like))
+                | (Publication.doi.ilike(like))
+            )
+        stmt = stmt.order_by(Publication.publication_year.desc().nulls_last(), Publication.title)
+        return list(self.session.scalars(_paginate(stmt, limit, offset)))
+
+    def count(self) -> int:
+        return int(self.session.scalar(select(func.count()).select_from(Publication)) or 0)
+
+
+class ExperimentRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def by_source_record(self, source: str, source_record_id: str | None) -> Experiment | None:
+        if not source_record_id:
+            return None
+        return self.session.scalar(
+            select(Experiment).where(
+                Experiment.source == source,
+                Experiment.source_record_id == source_record_id,
+            )
+        )
+
+    def list(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        protein_id: str | None = None,
+        substrate: str | None = None,
+        endpoint: str | None = None,
+    ) -> Sequence[Experiment]:
+        stmt = select(Experiment)
+        if protein_id:
+            stmt = stmt.where(Experiment.protein_id == protein_id)
+        if endpoint:
+            stmt = stmt.where(Experiment.endpoint == endpoint)
+        if substrate:
+            stmt = stmt.join(Substrate, Substrate.id == Experiment.substrate_id).where(
+                (Substrate.abbreviation == substrate.upper()) | (Substrate.name == substrate)
+            )
+        stmt = stmt.order_by(Experiment.endpoint, Experiment.id)
+        return list(self.session.scalars(_paginate(stmt, limit, offset)))
+
+    def count(self) -> int:
+        return int(self.session.scalar(select(func.count()).select_from(Experiment)) or 0)
+
+
+class EvidenceRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def by_claim_id(self, claim_id: str) -> EvidenceClaim | None:
+        return self.session.scalar(select(EvidenceClaim).where(EvidenceClaim.claim_id == claim_id))
+
+    def by_dedup_key(self, dedup_key: str) -> EvidenceClaim | None:
+        return self.session.scalar(
+            select(EvidenceClaim).where(EvidenceClaim.dedup_key == dedup_key)
+        )
+
+    def get_or_404(self, claim_id: str) -> EvidenceClaim:
+        claim = self.by_claim_id(claim_id) or self.session.get(EvidenceClaim, claim_id)
+        if claim is None:
+            raise NotFoundError("EvidenceClaim", claim_id)
+        return claim
+
+    def list(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        protein_id: str | None = None,
+        review_status: str | None = None,
+        evidence_type: str | None = None,
+        claim_type: str | None = None,
+    ) -> Sequence[EvidenceClaim]:
+        stmt = select(EvidenceClaim)
+        if protein_id:
+            stmt = stmt.where(EvidenceClaim.protein_id == protein_id)
+        if review_status:
+            stmt = stmt.where(EvidenceClaim.review_status == review_status)
+        if evidence_type:
+            stmt = stmt.where(EvidenceClaim.evidence_type == evidence_type)
+        if claim_type:
+            stmt = stmt.where(EvidenceClaim.claim_type == claim_type)
+        stmt = stmt.order_by(EvidenceClaim.extracted_at.desc())
+        return list(self.session.scalars(_paginate(stmt, limit, offset)))
+
+    def count(self) -> int:
+        return int(self.session.scalar(select(func.count()).select_from(EvidenceClaim)) or 0)
+
+
+class ProvenanceRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, row: DataProvenance) -> DataProvenance:
+        self.session.add(row)
+        self.session.flush()
+        return row
+
+    def exists(self, entity_type: str, entity_id: str, checksum: str) -> bool:
+        found = self.session.scalar(
+            select(DataProvenance).where(
+                DataProvenance.entity_type == entity_type,
+                DataProvenance.entity_id == entity_id,
+                DataProvenance.content_checksum == checksum,
+            )
+        )
+        return found is not None
+
+    def for_entity(self, entity_type: str, entity_id: str) -> Sequence[DataProvenance]:
+        return list(
+            self.session.scalars(
+                select(DataProvenance)
+                .where(
+                    DataProvenance.entity_type == entity_type,
+                    DataProvenance.entity_id == entity_id,
+                )
+                .order_by(DataProvenance.retrieved_at)
+            )
+        )
+
+
+class SourceRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def by_name(self, name: str) -> DataSource | None:
+        return self.session.scalar(select(DataSource).where(DataSource.name == name))
+
+    def list(self) -> Sequence[DataSource]:
+        return list(self.session.scalars(select(DataSource).order_by(DataSource.name)))
+
+    def upsert_status(
+        self,
+        name: str,
+        *,
+        base_url: str | None = None,
+        api_version: str | None = None,
+        success: bool = True,
+    ) -> DataSource:
+        from enzyme_x.database.models import _utcnow
+
+        row = self.by_name(name)
+        if row is None:
+            row = DataSource(name=name, base_url=base_url, api_version=api_version)
+            self.session.add(row)
+        if base_url:
+            row.base_url = base_url
+        if api_version:
+            row.api_version = api_version
+        if success:
+            row.last_successful_retrieval = _utcnow()
+            row.status = "ok"
+        else:
+            row.last_failed_retrieval = _utcnow()
+            row.status = "failed"
+        self.session.flush()
+        return row
+
+
+class IngestionRunRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def list(self, limit: int = 50, offset: int = 0) -> Sequence[IngestionRun]:
+        stmt = _paginate(
+            select(IngestionRun).order_by(IngestionRun.started_at.desc()), limit, offset
+        )
+        return list(self.session.scalars(stmt))
+
+    def count(self) -> int:
+        return int(self.session.scalar(select(func.count()).select_from(IngestionRun)) or 0)
+
+
+class DatasetRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def list(self) -> Sequence[ImportedDataset]:
+        return list(
+            self.session.scalars(
+                select(ImportedDataset).order_by(ImportedDataset.downloaded_at.desc())
+            )
+        )
+
+    def by_checksum(self, checksum: str) -> ImportedDataset | None:
+        return self.session.scalar(
+            select(ImportedDataset).where(ImportedDataset.checksum == checksum)
+        )

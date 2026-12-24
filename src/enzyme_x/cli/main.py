@@ -1,0 +1,852 @@
+"""Enzyme-X command-line interface (Typer).
+
+Every command validates its input, logs meaningfully, and uses predictable
+exit codes (0 success, 1 handled failure, 2 usage error from Typer/Click).
+Secrets and full raw payloads are never printed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from enzyme_x import __version__
+from enzyme_x.config import Settings, get_settings, reset_settings_cache
+from enzyme_x.core.enums import ReviewStatus
+from enzyme_x.core.exceptions import EnzymeXError, NotFoundError
+from enzyme_x.database.repositories import (
+    DatasetRepository,
+    EvidenceRepository,
+    IngestionRunRepository,
+    SourceRepository,
+)
+from enzyme_x.database.session import (
+    create_engine_and_sessionmaker,
+    init_database,
+)
+from enzyme_x.datasets.exporters import export_dataset
+from enzyme_x.datasets.importers.pazy_assays import (
+    PAZyAssayImporter,
+)
+from enzyme_x.logging import configure_logging, get_logger
+from enzyme_x.research.query import ResearchQuery
+from enzyme_x.services.ingestion import IngestionService
+from enzyme_x.services.proteins import ProteinService
+
+logger = get_logger(__name__)
+console = Console()
+
+app = typer.Typer(
+    name="enzyme-x",
+    help="Enzyme-X: evidence-driven research engine for plastic-degrading enzymes.",
+    add_completion=False,
+    no_args_is_help=True,
+)
+
+sources_app = typer.Typer(help="External data source status.")
+app.add_typer(sources_app, name="sources")
+
+sync_app = typer.Typer(help="Synchronize data from external sources.")
+app.add_typer(sync_app, name="sync")
+
+literature_app = typer.Typer(help="Scientific literature search and import.")
+app.add_typer(literature_app, name="literature")
+
+proteins_app = typer.Typer(help="Inspect stored protein records.")
+app.add_typer(proteins_app, name="proteins")
+
+evidence_app = typer.Typer(help="Review extracted evidence claims.")
+app.add_typer(evidence_app, name="evidence")
+
+datasets_app = typer.Typer(help="Import and export research datasets.")
+app.add_typer(datasets_app, name="datasets")
+
+database_app = typer.Typer(help="Database inspection and maintenance.")
+app.add_typer(database_app, name="database")
+
+
+@app.callback()
+def main_callback(
+    log_level: str | None = typer.Option(
+        None, "--log-level", help="Logging level (DEBUG/INFO/WARNING/ERROR)."
+    ),
+) -> None:
+    configure_logging(log_level)
+
+
+def _fail(message: str) -> None:
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(code=1)
+
+
+def _settings() -> Settings:
+    reset_settings_cache()
+    return get_settings()
+
+
+def _session_factory(settings: Settings | None = None):
+    return create_engine_and_sessionmaker(settings or _settings())
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        console.print(__version__)
+        raise typer.Exit()
+
+
+@app.command()
+def version(
+    _v: bool = typer.Option(
+        False, "--version", "-V", callback=_version_callback, is_eager=True, help="Show version."
+    ),
+) -> None:
+    """Show the Enzyme-X version."""
+    _ = _v
+    console.print(__version__)
+
+
+@app.command()
+def init(
+    database_url: str | None = typer.Option(
+        None, "--database-url", help="Override the database URL for this command."
+    ),
+) -> None:
+    """Initialize Enzyme-X (data directories + database schema)."""
+    settings = _settings()
+    if database_url:
+        settings = Settings(database_url=database_url, data_dir=settings.data_dir)
+    console.print(f"Data directory: {settings.data_dir}")
+    console.print(f"Database URL: {settings.resolved_database_url}")
+    try:
+        upgraded = _run_alembic_upgrade(settings)
+    except Exception as exc:  # noqa: BLE001 - fall back to create_all
+        logger.warning("Alembic upgrade failed (%s); creating schema directly", exc)
+        upgraded = False
+    if not upgraded:
+        init_database(settings)
+        console.print("Database schema created (direct DDL fallback).")
+    else:
+        console.print("Database migrations applied (alembic upgrade head).")
+    console.print("[green]Enzyme-X initialized.[/green] Run: enzyme-x doctor")
+
+
+def _run_alembic_upgrade(settings: Settings) -> bool:
+    """Run ``alembic upgrade head`` against the configured database URL."""
+    try:
+        import alembic.command as command
+        from alembic.config import Config
+
+        ini = Path.cwd() / "alembic.ini"
+        if ini.exists():
+            cfg = Config(str(ini))
+        else:
+            # Installed-package path: bundled migrations directory.
+            migrations_dir = Path(__file__).resolve().parents[1] / "database" / "migrations"
+            if not (migrations_dir / "env.py").exists():
+                return False
+            cfg = Config()
+            cfg.set_main_option("script_location", str(migrations_dir))
+        cfg.set_main_option("sqlalchemy.url", settings.resolved_database_url)
+        command.upgrade(cfg, "head")
+        return True
+    except Exception:
+        return False
+
+
+@app.command()
+def doctor() -> None:
+    """Check installation, configuration, and database readiness."""
+    settings = _settings()
+    configure_logging(settings.log_level)
+    checks: list[tuple[str, bool, str]] = []
+
+    py_ok = sys.version_info >= (3, 11)
+    checks.append(("Python >= 3.11", py_ok, sys.version.split()[0]))
+
+    dirs_ok = all((settings.data_dir / sub).is_dir() for sub in ("cache", "raw", "datasets"))
+    checks.append(("Data directories", dirs_ok, str(settings.data_dir)))
+
+    db_ok = False
+    db_detail = settings.resolved_database_url
+    try:
+        engine, factory = create_engine_and_sessionmaker(settings)
+        with factory() as session:
+            from sqlalchemy import select
+
+            session.execute(select(1))
+        db_ok = True
+        _ = engine
+    except Exception as exc:  # noqa: BLE001
+        db_detail = f"{settings.resolved_database_url} ({exc})"
+    checks.append(("Database reachable", db_ok, db_detail))
+
+    llm_detail = "enabled" if settings.llm_enabled else "disabled (optional)"
+    checks.append(("Optional LLM", True, llm_detail))
+
+    table = Table(title="Enzyme-X doctor")
+    table.add_column("Check")
+    table.add_column("Status")
+    table.add_column("Detail")
+    for name, ok, detail in checks:
+        table.add_row(name, "[green]OK[/green]" if ok else "[red]FAIL[/red]", detail)
+    console.print(table)
+    if not all(ok for _, ok, _ in checks):
+        raise typer.Exit(code=1)
+
+
+# -- sources -------------------------------------------------------------------
+@sources_app.command("list")
+def sources_list() -> None:
+    """List configured/known data sources."""
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = SourceRepository(session).list()
+        table = Table(title="Data sources")
+        for col in ("Name", "Base URL", "Status", "Last success", "Last failure"):
+            table.add_column(col)
+        if not rows:
+            defaults = (
+                ("pazy", "https://api.pazy.eu/api"),
+                ("uniprot", "https://rest.uniprot.org/uniprotkb"),
+                ("europepmc", "https://www.ebi.ac.uk/europepmc/webservices/rest/"),
+            )
+            for name, url in defaults:
+                table.add_row(name, url, "unknown (not yet contacted)", "", "")
+        for row in rows:
+            table.add_row(
+                row.name,
+                row.base_url or "",
+                row.status,
+                row.last_successful_retrieval.isoformat() if row.last_successful_retrieval else "",
+                row.last_failed_retrieval.isoformat() if row.last_failed_retrieval else "",
+            )
+    console.print(table)
+
+
+@sources_app.command("status")
+def sources_status() -> None:
+    """Show the status of each data source (last recorded retrieval)."""
+    sources_list()
+
+
+# -- sync ------------------------------------------------------------------------
+@sync_app.command("pazy")
+def sync_pazy(
+    substrate: list[str] = typer.Option(
+        ["PET"], "--substrate", help="Substrate abbreviation; repeat for several."
+    ),
+    limit: int = typer.Option(0, "--limit", min=0, help="Max records (0 = all)."),
+    verified_only: bool = typer.Option(False, "--verified/--no-verified", help="Verified only."),
+    has_sequence: bool | None = typer.Option(
+        None, "--has-sequence/--no-has-sequence", help="Filter by sequence availability."
+    ),
+    exclude_oligomer_only: bool = typer.Option(
+        False, "--exclude-oligomer-only", help="Exclude oligomer-only associations."
+    ),
+    download_assays: bool = typer.Option(
+        False, "--download-assays", help="Also download and import the PAZy assay dataset."
+    ),
+) -> None:
+    """Synchronize protein records from PAZy (primary discovery)."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    session = factory()
+    try:
+        ingestion = IngestionService(session)
+        run = ingestion.start_run(
+            "pazy",
+            "sync",
+            {
+                "substrates": substrate,
+                "limit": limit,
+                "verified": verified_only or None,
+                "has_sequence": has_sequence,
+                "exclude_oligomer_only": exclude_oligomer_only,
+            },
+        )
+
+        async def _run() -> dict:
+            from enzyme_x.sources.pazy.client import PAZyAdapter
+
+            adapter = PAZyAdapter()
+            adapter.client.settings = settings
+            records = []
+            try:
+                async for record in adapter.iter_proteins(
+                    page_size=100,
+                    max_records=limit,
+                    substrates=substrate or None,
+                    verified=True if verified_only else None,
+                    has_sequence=has_sequence,
+                    exclude_oligomer_only=True if exclude_oligomer_only else None,
+                ):
+                    records.append(record)
+            finally:
+                await adapter.close()
+            return {"records": records}
+
+        try:
+            records = asyncio.run(_run())["records"]
+        except EnzymeXError as exc:
+            ingestion.record_source_status(
+                "pazy", base_url="https://api.pazy.eu/api", success=False
+            )
+            ingestion.finish_run(run, status="failed", errors=[str(exc)])
+            _fail(f"PAZy sync failed: {exc}. Check network/settings (ENZYME_X_REQUEST_TIMEOUT).")
+            return
+        ingestion.record_source_status("pazy", base_url="https://api.pazy.eu/api", success=True)
+        summary = ingestion.ingest_proteins(records, commit=True)
+        ingestion.finish_run(run, summary)
+        console.print(
+            f"PAZy sync complete: retrieved={summary.records_retrieved} "
+            f"created={summary.records_created} updated={summary.records_updated} "
+            f"skipped={summary.records_skipped}"
+        )
+        for error in summary.errors[:10]:
+            console.print(f"[yellow]Warning:[/yellow] {error}")
+        if download_assays:
+            _download_and_import_assays(settings, session)
+    finally:
+        session.close()
+
+
+def _download_and_import_assays(settings: Settings, session) -> None:  # type: ignore[no-untyped-def]
+    async def _download() -> Path:
+        from enzyme_x.sources.pazy.client import PAZyAdapter
+
+        adapter = PAZyAdapter()
+        adapter.client.settings = settings
+        try:
+            return await adapter.download_assay_dataset(
+                settings.raw_dir / "pazy_polymer_assays.json.gz"
+            )
+        finally:
+            await adapter.close()
+
+    try:
+        path = asyncio.run(_download())
+    except EnzymeXError as exc:
+        _fail(f"PAZy assay download failed: {exc}")
+        return
+    ingestion = IngestionService(session)
+    result = PAZyAssayImporter(ingestion).import_file(path)
+    console.print(f"PAZy assay dataset imported from {path}: {result.get('status')}")
+    if result.get("status") != "completed":
+        console.print(f"[yellow]Validation:[/yellow] {result.get('validation')}")
+
+
+@sync_app.command("uniprot")
+def sync_uniprot(
+    accession: list[str] = typer.Argument(
+        None, help="UniProt accession(s). If omitted, enriches stored proteins."
+    ),
+    limit: int = typer.Option(100, "--limit", min=1, help="Max stored proteins to enrich."),
+) -> None:
+    """Enrich proteins via UniProt (by accession; never by name similarity)."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    session = factory()
+    try:
+        targets: list[str] = []
+        if accession:
+            targets = [a.upper() for a in accession]
+        else:
+            proteins = ProteinService(session).list(limit=limit, offset=0)
+            targets = [p.uniprot_accession for p in proteins if p.uniprot_accession]
+        if not targets:
+            console.print("No UniProt accessions to enrich (none supplied or stored).")
+            return
+        ingestion = IngestionService(session)
+        run = ingestion.start_run("uniprot", "enrich", {"accessions": targets})
+
+        async def _fetch() -> list:
+            from enzyme_x.sources.uniprot.client import UniProtAdapter
+
+            adapter = UniProtAdapter()
+            adapter.client.settings = settings
+            out = []
+            try:
+                for acc in targets:
+                    try:
+                        out.append(await adapter.get_by_accession(acc))
+                    except EnzymeXError as exc:
+                        console.print(f"[yellow]Warning:[/yellow] skipping {acc}: {exc}")
+            finally:
+                await adapter.close()
+            return out
+
+        records = asyncio.run(_fetch())
+        ingestion.record_source_status(
+            "uniprot", base_url="https://rest.uniprot.org/uniprotkb", success=bool(records)
+        )
+        summary = ingestion.ingest_proteins(records, commit=True)
+        ingestion.finish_run(run, summary)
+        console.print(
+            f"UniProt enrichment complete: retrieved={summary.records_retrieved} "
+            f"created={summary.records_created} updated={summary.records_updated}"
+        )
+    finally:
+        session.close()
+
+
+# -- literature --------------------------------------------------------------------
+@literature_app.command("search")
+def literature_search(
+    query: str = typer.Argument(..., help="Europe PMC search query, e.g. PETase."),
+    limit: int = typer.Option(10, "--limit", min=1, help="Max publications to retrieve."),
+    store: bool = typer.Option(False, "--store", help="Store retrieved publications."),
+) -> None:
+    """Search Europe PMC for relevant publications."""
+    settings = _settings()
+
+    async def _search() -> list:
+        from enzyme_x.sources.europe_pmc.client import EuropePMCAdapter
+
+        adapter = EuropePMCAdapter()
+        adapter.client.settings = settings
+        try:
+            return await adapter.search(query, page_size=25, max_records=limit)
+        finally:
+            await adapter.close()
+
+    try:
+        publications = asyncio.run(_search())
+    except EnzymeXError as exc:
+        _fail(f"Europe PMC search failed: {exc}. Stored data remains available offline.")
+        return
+    table = Table(title=f"Europe PMC results for {query!r}")
+    for col in ("Year", "Title", "DOI", "PMID/PMCID"):
+        table.add_column(col)
+    for pub in publications:
+        table.add_row(
+            str(pub.publication_year or ""),
+            (pub.title or "")[:100],
+            pub.doi or "",
+            pub.pmid or pub.pmcid or "",
+        )
+    console.print(table)
+    if store and publications:
+        _, factory = _session_factory(settings)
+        with factory() as session:
+            ingestion = IngestionService(session)
+            ingestion.record_source_status(
+                "europepmc",
+                base_url="https://www.ebi.ac.uk/europepmc/webservices/rest/",
+                success=True,
+            )
+            summary = ingestion.ingest_publications(publications, commit=True)
+            console.print(
+                f"Stored publications: created={summary.records_created} "
+                f"updated={summary.records_updated} skipped={summary.records_skipped}"
+            )
+
+
+@literature_app.command("import")
+def literature_import(
+    doi: str | None = typer.Option(None, "--doi", help="Import a publication by DOI."),
+    pmid: str | None = typer.Option(None, "--pmid", help="Import a publication by PMID."),
+    pmcid: str | None = typer.Option(None, "--pmcid", help="Import a publication by PMCID."),
+) -> None:
+    """Import one publication from Europe PMC by DOI, PMID, or PMCID."""
+    if not (doi or pmid or pmcid):
+        _fail("Provide one of --doi, --pmid, or --pmcid.")
+    settings = _settings()
+
+    async def _fetch_one():
+        from enzyme_x.sources.europe_pmc.client import EuropePMCAdapter
+
+        adapter = EuropePMCAdapter()
+        adapter.client.settings = settings
+        try:
+            if doi:
+                return await adapter.get_by_doi(doi)
+            if pmid:
+                return await adapter.get_by_pmid(pmid)
+            return (await adapter.search(f"PMCID:{pmcid}", page_size=5))[0]
+        finally:
+            await adapter.close()
+
+    try:
+        publication = asyncio.run(_fetch_one())
+    except EnzymeXError as exc:
+        _fail(f"Europe PMC import failed: {exc}")
+        return
+    if publication is None:
+        _fail("Publication not found in Europe PMC.")
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        ingestion = IngestionService(session)
+        row, created = ingestion.upsert_publication(publication, commit=True)
+        console.print(
+            f"{'Created' if created else 'Updated'} publication {row.id} "
+            f"(doi={row.doi}, pmid={row.pmid}, pmcid={row.pmcid}): {(row.title or '')[:120]}"
+        )
+
+
+# -- research -------------------------------------------------------------------------
+@app.command()
+def research(
+    topic: str = typer.Argument(..., help="Research topic, e.g. 'PET-degrading enzymes'."),
+    substrate: list[str] = typer.Option(["PET"], "--substrate", help="Substrate(s)."),
+    limit: int = typer.Option(0, "--limit", min=0, help="Max PAZy proteins (0 = all)."),
+    literature_limit: int = typer.Option(
+        10, "--literature-limit", min=0, help="Max publications per search term."
+    ),
+    no_uniprot: bool = typer.Option(False, "--no-uniprot", help="Skip UniProt enrichment."),
+    no_literature: bool = typer.Option(False, "--no-literature", help="Skip literature search."),
+    full_text: bool = typer.Option(
+        False, "--full-text", help="Retrieve legally accessible open-access full text."
+    ),
+) -> None:
+    """Run the full research workflow for a topic."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    session = factory()
+    try:
+        query = ResearchQuery.from_topic(
+            topic,
+            substrates=substrate,
+            max_proteins=limit,
+            max_publications_per_term=literature_limit,
+            enrich_uniprot=not no_uniprot,
+            literature=not no_literature,
+            include_full_text=full_text,
+        )
+
+        async def _run():
+            from enzyme_x.research.coordinator import ResearchCoordinator
+
+            coordinator = ResearchCoordinator(session)
+            coordinator.pazy.client.settings = settings
+            coordinator.uniprot.client.settings = settings
+            coordinator.europe_pmc.client.settings = settings
+            try:
+                return await coordinator.run(query, max_proteins=limit)
+            finally:
+                await coordinator.close()
+
+        summary = asyncio.run(_run())
+        console.print(summary.as_text())
+        if (
+            summary.errors
+            and summary.proteins_retrieved == 0
+            and summary.publications_retrieved == 0
+        ):
+            raise typer.Exit(code=1)
+    finally:
+        session.close()
+
+
+# -- proteins ----------------------------------------------------------------------------
+@proteins_app.command("list")
+def proteins_list(
+    substrate: str | None = typer.Option(None, "--substrate", help="Filter by substrate."),
+    limit: int = typer.Option(50, "--limit", min=1),
+    offset: int = typer.Option(0, "--offset", min=0),
+) -> None:
+    """List stored proteins."""
+    _, factory = _session_factory()
+    with factory() as session:
+        proteins = ProteinService(session).list(limit=limit, offset=offset, substrate=substrate)
+        table = Table(title="Proteins")
+        for col in ("Name", "UniProt", "PAZy ID", "Length", "Substrates", "Organism", "Verified"):
+            table.add_column(col)
+        for protein in proteins:
+            subs = "; ".join(
+                (a.substrate.abbreviation or a.substrate.name) if a.substrate else "?"
+                for a in (protein.associations or [])
+            )
+            table.add_row(
+                protein.name or "",
+                protein.uniprot_accession or "",
+                protein.source_id or "",
+                str(protein.sequence_length or ""),
+                subs,
+                protein.organism.scientific_name if protein.organism else "",
+                "" if protein.verified is None else str(protein.verified),
+            )
+    console.print(table)
+
+
+@proteins_app.command("show")
+def proteins_show(
+    identifier: str = typer.Argument(
+        ..., help="Internal id, UniProt accession, or PAZy source id."
+    ),
+    sequence: bool = typer.Option(False, "--sequence", help="Include the full sequence."),
+) -> None:
+    """Show one stored protein and its supporting literature."""
+    _, factory = _session_factory()
+    with factory() as session:
+        service = ProteinService(session)
+        try:
+            protein = service.get(identifier)
+        except NotFoundError:
+            _fail(f"Protein not found: {identifier!r}")
+            return
+        console.print(f"[bold]{protein.name or protein.id}[/bold]")
+        console.print(f"Internal ID: {protein.id}")
+        console.print(f"UniProt accession: {protein.uniprot_accession or '-'}")
+        console.print(f"Source: {protein.source}:{protein.source_id}")
+        console.print(f"Sequence length: {protein.sequence_length or '-'}")
+        console.print(f"Sequence MD5: {protein.sequence_md5 or '-'}")
+        if protein.organism:
+            console.print(f"Organism: {protein.organism.scientific_name}")
+        if protein.associations:
+            console.print("Substrates:")
+            for assoc in protein.associations:
+                sub = assoc.substrate
+                label = (sub.abbreviation or sub.name) if sub else "?"
+                note = " (oligomer-only)" if assoc.oligomer_only else ""
+                console.print(f"  - {label}{note} [evidence={assoc.evidence_type}]")
+        if protein.publications:
+            console.print("Publications:")
+            for pub in protein.publications:
+                console.print(
+                    f"  - {(pub.title or '')[:110]} (doi={pub.doi or '-'}, pmid={pub.pmid or '-'})"
+                )
+        if sequence:
+            console.print(f"Sequence:\n{protein.sequence or ''}")
+
+
+# -- evidence ------------------------------------------------------------------------------
+@evidence_app.command("list")
+def evidence_list(
+    status: str | None = typer.Option(
+        None, "--status", help="pending|accepted|rejected|requires_clarification"
+    ),
+    limit: int = typer.Option(50, "--limit", min=1),
+    offset: int = typer.Option(0, "--offset", min=0),
+) -> None:
+    """List evidence claims."""
+    _, factory = _session_factory()
+    with factory() as session:
+        claims = EvidenceRepository(session).list(limit=limit, offset=offset, review_status=status)
+        table = Table(title="Evidence claims")
+        for col in ("Claim ID", "Type", "Substrate", "Evidence", "Review", "Protein"):
+            table.add_column(col)
+        for claim in claims:
+            table.add_row(
+                claim.claim_id,
+                claim.claim_type,
+                claim.substrate_name or "",
+                claim.evidence_type,
+                claim.review_status,
+                claim.protein_id or "",
+            )
+    console.print(table)
+
+
+@evidence_app.command("review")
+def evidence_review(
+    claim_id: str = typer.Argument(..., help="Claim id (claim_...)."),
+    status: str = typer.Option(..., "--status", help="accepted|rejected|requires_clarification"),
+    note: str | None = typer.Option(None, "--note", help="Review note."),
+) -> None:
+    """Set the review status of an evidence claim."""
+    try:
+        new_status = ReviewStatus.from_label(status)
+    except Exception:
+        _fail(f"Invalid status {status!r}; use accepted, rejected, or requires_clarification.")
+        return
+    if new_status == ReviewStatus.PENDING:
+        _fail("Review status must be accepted, rejected, or requires_clarification.")
+    _, factory = _session_factory()
+    with factory() as session:
+        repo = EvidenceRepository(session)
+        try:
+            claim = repo.get_or_404(claim_id)
+        except NotFoundError:
+            _fail(f"Evidence claim not found: {claim_id!r}")
+            return
+        claim.review_status = new_status.value
+        claim.review_note = note
+        session.commit()
+        console.print(f"Claim {claim.claim_id} -> {new_status.value}")
+
+
+# -- datasets --------------------------------------------------------------------------------
+@datasets_app.command("list")
+def datasets_list() -> None:
+    """List imported datasets and available exports."""
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = DatasetRepository(session).list()
+        runs = IngestionRunRepository(session).list(limit=10, offset=0)
+    table = Table(title="Imported datasets")
+    for col in ("Name", "Source", "Version", "Records", "Assays", "Checksum"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(
+            row.name,
+            row.source,
+            row.version or "",
+            str(row.record_count),
+            str(row.assay_count),
+            row.checksum[:16] + "…",
+        )
+    console.print(table)
+    if runs:
+        latest = runs[0]
+        console.print(
+            f"Recent ingestion runs: {len(runs)} "
+            f"(latest source={latest.source}, status={latest.status})"
+        )
+
+
+@datasets_app.command("export")
+def datasets_export(
+    format: str = typer.Option("csv", "--format", help="csv or json."),
+    table: str = typer.Option(
+        "proteins",
+        "--table",
+        help="proteins|publications|experiments|evidence|organisms|substrates|all",
+    ),
+    output: Path | None = typer.Option(
+        None, "--output", help="Output path (single-table exports)."
+    ),
+) -> None:
+    """Export stored research data to CSV/JSON with a SHA-256 checksum."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        try:
+            result = export_dataset(
+                session,
+                table=table,
+                format=format,
+                output_path=output,
+                settings_data_dir=settings.datasets_dir,
+            )
+        except EnzymeXError as exc:
+            _fail(str(exc))
+            return
+    for file_info in result["files"]:
+        console.print(
+            f"Exported {file_info['table']} -> {file_info['path']} "
+            f"({file_info['bytes']} bytes, sha256={file_info['checksum_sha256']})"
+        )
+
+
+@datasets_app.command("import-pazy-assays")
+def datasets_import_pazy_assays(
+    path: Path | None = typer.Argument(
+        None, help="Local assay file (.json/.json.gz). Omit with --download."
+    ),
+    download: bool = typer.Option(
+        False, "--download", help="Download the current PAZy assay dataset first."
+    ),
+) -> None:
+    """Import the versioned PAZy assay dataset (experimental measurements)."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    session = factory()
+    try:
+        ingestion = IngestionService(session)
+        if download:
+            raw_path = settings.raw_dir / "pazy_polymer_assays.json.gz"
+
+            async def _download() -> Path:
+                from enzyme_x.sources.pazy.client import PAZyAdapter
+
+                adapter = PAZyAdapter()
+                adapter.client.settings = settings
+                try:
+                    return await adapter.download_assay_dataset(raw_path)
+                finally:
+                    await adapter.close()
+
+            try:
+                path = asyncio.run(_download())
+            except EnzymeXError as exc:
+                _fail(f"PAZy assay download failed: {exc}")
+                return
+        if path is None:
+            _fail("Provide a file path or use --download.")
+            return
+        if not Path(path).exists():
+            _fail(f"File not found: {path}")
+            return
+        result = PAZyAssayImporter(ingestion).import_file(Path(path))
+        if result.get("status") != "completed":
+            console.print("[yellow]Import failed (original file preserved):[/yellow]")
+            console.print(str(result.get("validation")))
+            raise typer.Exit(code=1)
+        summary = result["ingestion"]
+        console.print(
+            f"PAZy assay import complete: retrieved={summary['records_retrieved']} "
+            f"created={summary['records_created']} updated={summary['records_updated']} "
+            f"skipped={summary['records_skipped']}"
+        )
+        console.print(f"Dataset checksum (sha256): {result['checksum']}")
+    finally:
+        session.close()
+
+
+# -- database -----------------------------------------------------------------------------------
+@database_app.command("status")
+def database_status() -> None:
+    """Show database URL, table counts, and migration status."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        from sqlalchemy import func, select, text
+
+        counts: dict[str, int] = {}
+        from enzyme_x.database.models import (
+            EvidenceClaim,
+            Experiment,
+            Protein,
+            Publication,
+        )
+
+        for model, label in [
+            (Protein, "proteins"),
+            (Publication, "publications"),
+            (Experiment, "experiments"),
+            (EvidenceClaim, "evidence_claims"),
+        ]:
+            counts[label] = int(session.scalar(select(func.count()).select_from(model)) or 0)
+        try:
+            rows = session.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
+            alembic_version = ", ".join(str(r) for r in rows) or "(none)"
+        except Exception:  # noqa: BLE001
+            alembic_version = "(not stamped - run enzyme-x init)"
+            session.rollback()
+    table = Table(title="Database status")
+    table.add_column("Item")
+    table.add_column("Value")
+    table.add_row("Database URL", settings.resolved_database_url)
+    table.add_row("Alembic version", alembic_version)
+    for label, count in counts.items():
+        table.add_row(label, str(count))
+    console.print(table)
+
+
+@app.command()
+def serve(
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8000, "--port"),
+) -> None:
+    """Run the FastAPI server (uvicorn)."""
+    import uvicorn
+
+    uvicorn.run("enzyme_x.api.main:app", host=host, port=port, reload=False)
+
+
+def run_cli() -> None:
+    """Entrypoint used by the ``enzyme-x`` console script."""
+    try:
+        app()
+    except EnzymeXError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+if __name__ == "__main__":  # pragma: no cover
+    run_cli()

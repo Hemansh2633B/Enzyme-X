@@ -1,0 +1,25 @@
+{
+  "hitCount": 1,
+  "nextCursorMark": null,
+  "resultList": {
+    "result": [
+      {
+        "id": "26644509",
+        "source": "MED",
+        "pmid": "26644509",
+        "pmcid": "PMC5103383",
+        "doi": "10.1126/science.aad6359",
+        "title": "A bacterium that degrades and assimilates poly(ethylene terephthalate)",
+        "authorString": "Yoshida S, Hiraga K, Takehana T, Taniguchi I, Yamaji H, Maeda Y, Toyohara K, Miyamoto K, Kimura Y, Oda K.",
+        "journalTitle": "Science",
+        "pubYear": "2016",
+        "firstPublicationDate": "2016-03-10",
+        "isOpenAccess": "Y",
+        "inEPMC": "Y",
+        "hasPDF": "Y",
+        "abstractText": "We identified a bacterium, Ideonella sakaiensis 201-F6, that is able to use PET as its major energy and carbon source. PET hydrolase PETase hydrolyzes PET to terephthalic acid (TPA) and mono(2-hydroxyethyl) terephthalate (MHET) at 30 °C and pH 7.0.",
+        "pubTypeList": {"pubType": ["Journal Article"]}
+      }
+    ]
+  }
+}
