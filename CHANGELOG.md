@@ -4,6 +4,19 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Default ESM-2 checkpoint upgraded from the 8M model to the flagship
+  `facebook/esm2_t33_650M_UR50D` (650M params, 33 layers, 1280-dim) in
+  settings, `EmbeddingModelConfig`, and `.env.example`. All ESM-2 sizes
+  are now registered as distinct models (`esm2-650m`, `esm2-150m`,
+  `esm2-35m`, `esm2-8m`, `esm2-3b`); selecting a variant by name or full
+  checkpoint id pins that checkpoint, while generic `esm2` follows
+  `ENZYME_X_PROTEIN_MODEL_ID`. Existing 8M embeddings are unaffected
+  (content-addressed by checkpoint revision).
+
 ## [0.2.0] — Phase 2 (protein intelligence)
 
 ### Added

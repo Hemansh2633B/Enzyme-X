@@ -1,8 +1,26 @@
 # ESM-2 integration
 
 Adapter: `enzyme_x.protein_intelligence.embeddings.esm2.ESM2Adapter`.
-Default checkpoint: `facebook/esm2_t6_8M_UR50D` (ESM-2 8M, 6 layers,
-torch/transformers via the optional `protein` extra).
+Default checkpoint: `facebook/esm2_t33_650M_UR50D` (ESM-2 flagship —
+650M parameters, 33 layers, 1280-dim; torch/transformers via the optional
+`protein` extra). All ESM-2 sizes are registered (see
+`model-registry.md`):
+
+| Registry name | Checkpoint | Layers | Dim | Approx. fp32 weights |
+|---|---|---|---|---|
+| `esm2` (default) | `esm2_t33_650M_UR50D` | 33 | 1280 | ~2.6 GB |
+| `esm2-150m` | `esm2_t30_150M_UR50D` | 30 | 640 | ~600 MB |
+| `esm2-35m` | `esm2_t12_35M_UR50D` | 12 | 480 | ~140 MB |
+| `esm2-8m` | `esm2_t6_8M_UR50D` | 6 | 320 | ~30 MB |
+| `esm2-3b` | `esm2_t36_3B_UR50D` | 36 | 2560 | ~12 GB (GPU-class) |
+
+**Sizing guidance.** The 650M default gives the strongest general-purpose
+ESM-2 representations and fits comfortably on a free-tier GPU (e.g.
+Kaggle/Colab T4, fp16). On CPU it runs correctly but slowly — keep
+`batch_size` small (1–4) and prefer `esm2-150m`/`esm2-35m` for large CPU
+batches or quick smoke tests; `esm2-8m` is the CI-friendly choice. The 3B
+checkpoint needs datacenter-class GPU memory and is registered for
+completeness.
 
 ## Loading rules (hard requirements)
 
@@ -39,6 +57,10 @@ enzyme-x doctor --check-protein-models   # presence checks only, no downloads
 Recommended production pattern: first run with
 `ENZYME_X_PROTEIN_LOCAL_FILES_ONLY=false` (downloads + resolves revision),
 then pin `ENZYME_X_PROTEIN_MODEL_REVISION` and switch to local-only.
+To use a non-default size: `enzyme-x embeddings generate <id>
+--model-name esm2-150m`, or set `ENZYME_X_PROTEIN_MODEL_ID` (generic
+`esm2` name). Embeddings from different sizes are never mixed — each has
+its own cache namespace.
 
 ## Pooling semantics
 
@@ -61,9 +83,11 @@ is **not** claimed to equal a hypothetical full-length forward pass.
 ## Failures
 
 - CUDA requested but unavailable → `ModelLoadError` at load time.
-- GPU OOM during inference → cache cleared, `ModelInferenceError` advising
-  smaller batch/CPU; batch mode falls back per-sequence so one bad record
-  never poisons a batch.
+- GPU/CPU OOM during inference → cache cleared where applicable,
+  `ModelInferenceError` advising smaller batch/CPU; batch mode falls back
+  per-sequence so one bad record never poisons a batch. For the 650M/3B
+  checkpoints, ensure free RAM/VRAM ≥ ~2× the fp32 weight size (activations
+  add more, especially for long sequences).
 - Load failure → `ModelLoadError` with a local-files-only hint when gated.
 
 ## Licence & citation

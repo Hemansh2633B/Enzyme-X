@@ -9,8 +9,11 @@ labelled feature profiles for downstream (future) modelling.
 ## Design principles
 
 - **CPU-first.** Everything works without a GPU. GPU is optional and never
-  required. The default embedding checkpoint is the small ESM-2 8M model
-  (`facebook/esm2_t6_8M_UR50D`), which runs comfortably on CPU.
+  required. The default embedding checkpoint is the flagship ESM-2 650M
+  model (`facebook/esm2_t33_650M_UR50D`, 33 layers, 1280-dim); smaller
+  checkpoints (8M/35M/150M) and the 3B model are selectable via the model
+  registry or `ENZYME_X_PROTEIN_MODEL_ID` (see `esm2-integration.md` for
+  sizing guidance).
 - **Heavy dependencies are optional.** `torch`/`transformers` live in the
   `protein` extra, Biopython in the `structure` extra. A plain
   `uv sync --extra dev` install never downloads a model and never needs torch.
@@ -75,7 +78,7 @@ enzyme-x init
 enzyme-x proteins validate A0A0K8P6T7
 enzyme-x proteins analyze A0A0K8P6T7
 
-# embeddings (first run downloads the small 8M checkpoint once)
+# embeddings (first run downloads the 650M checkpoint once, ~2.6 GB fp32)
 enzyme-x embeddings info
 enzyme-x embeddings generate A0A0K8P6T7
 

@@ -1008,12 +1008,14 @@ def embeddings_models() -> None:
     table = Table(title="Embedding models")
     table.add_column("Name")
     table.add_column("Model id")
+    table.add_column("Size")
     table.add_column("Licence")
     table.add_column("Implemented")
     for definition in list_model_definitions():
         table.add_row(
             definition["model_name"],
             definition["model_id"],
+            definition.get("parameters", "—"),
             definition["licence"],
             "yes" if definition["implemented"] else "no",
         )

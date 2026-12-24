@@ -1,6 +1,8 @@
 """ESM-2 adapter (Phase 2 §5).
 
-Default checkpoint: ``facebook/esm2_t6_8M_UR50D`` (8M parameters, CPU-friendly).
+Default checkpoint: ``facebook/esm2_t33_650M_UR50D`` (650M parameters, 33 layers,
+1280-dim) — the flagship ESM-2. Smaller checkpoints (8M/35M/150M/3B) are
+selectable via the model registry (``esm2-8m`` … ``esm2-3b``) or settings.
 Weights load lazily, are cached locally under ``derived/models``, and are
 never committed to Git. Remote code execution is disabled
 (``trust_remote_code=False``). Inference uses ``torch.inference_mode()``,

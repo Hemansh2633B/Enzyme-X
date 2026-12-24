@@ -89,7 +89,7 @@ def test_api_embedding_generation_is_nonblocking_and_resumable(api_client) -> No
 def test_api_models_and_intelligence(api_client) -> None:
     models = api_client.get("/api/v1/models").json()["models"]
     names = {m["model_name"] for m in models}
-    assert names == {"esm2", "fixture-test"}
+    assert "esm2" in names and "esm2-650m" in names and "fixture-test" in names
 
     api_client.post("/api/v1/proteins/A0A0K8P6T7/analyze", json={})
     profile_resp = api_client.get("/api/v1/proteins/A0A0K8P6T7/intelligence")
@@ -137,7 +137,7 @@ def test_cli_embeddings_models_info_generate_status(cli_env) -> None:
 
     result = runner.invoke(cli_app, ["embeddings", "info"], env=cli_env)
     assert result.exit_code == 0, result.output
-    assert "facebook/esm2_t6_8M_UR50D" in result.output
+    assert "facebook/esm2_t33_650M_UR50D" in result.output
 
     result = runner.invoke(
         cli_app,

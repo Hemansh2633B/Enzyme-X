@@ -71,7 +71,7 @@ def test_config_rejects_invalid_pooling_and_overlap() -> None:
 
 def test_config_cache_key_components_stable() -> None:
     cfg = EmbeddingModelConfig(
-        model_name="esm2", model_id="facebook/esm2_t6_8M_UR50D", revision="rev1", layer=6
+        model_name="esm2", model_id="facebook/esm2_t33_650M_UR50D", revision="rev1", layer=6
     )
     comps = cfg.cache_key_components(sequence_sha256="abc123", tokenizer_revision="tok1")
     assert comps["sequence_sha256"] == "abc123"
@@ -80,7 +80,7 @@ def test_config_cache_key_components_stable() -> None:
     assert comps["layer"] == 6
     assert comps["pooling"] == "mean"
     other_cfg = EmbeddingModelConfig(
-        model_name="esm2", model_id="facebook/esm2_t6_8M_UR50D", revision="rev2", layer=6
+        model_name="esm2", model_id="facebook/esm2_t33_650M_UR50D", revision="rev2", layer=6
     )
     other = other_cfg.cache_key_components(sequence_sha256="abc123", tokenizer_revision="tok1")
     assert other != comps
@@ -142,13 +142,40 @@ def test_fixture_long_sequence_is_chunked() -> None:
 # -- registry -----------------------------------------------------------------------
 def test_registry_only_implemented_models() -> None:
     names = {d["model_name"] for d in list_model_definitions()}
-    assert names == {"esm2", "fixture-test"}
-    assert get_model_definition("esm2")["model_id"] == "facebook/esm2_t6_8M_UR50D"
+    assert names == {
+        "esm2",
+        "esm2-650m",
+        "esm2-150m",
+        "esm2-35m",
+        "esm2-8m",
+        "esm2-3b",
+        "fixture-test",
+    }
+    # Generic esm2 defaults to the flagship 650M checkpoint.
+    assert get_model_definition("esm2")["model_id"] == "facebook/esm2_t33_650M_UR50D"
+    assert get_model_definition("esm2-8m")["model_id"] == "facebook/esm2_t6_8M_UR50D"
+    assert get_model_definition("facebook/esm2_t30_150M_UR50D")["model_name"] == "esm2-150m"
     adapter = create_embedding_model("esm2", EmbeddingModelConfig(device="cpu"))
     assert adapter.__class__.__name__ == "ESM2Adapter"
     assert adapter.is_loaded is False  # lazy: construction must not load/download
     with pytest.raises(ValueError):
         create_embedding_model("protbert")
+
+
+def test_registry_variant_selection_overrides_settings_checkpoint() -> None:
+    # Explicit variant wins over a settings-derived (650M) checkpoint.
+    cfg = EmbeddingModelConfig(model_id="facebook/esm2_t33_650M_UR50D", device="cpu")
+    adapter = create_embedding_model("esm2-8m", cfg)
+    assert adapter.config.model_name == "esm2-8m"
+    assert adapter.config.model_id == "facebook/esm2_t6_8M_UR50D"
+    assert adapter.is_loaded is False
+    # Full checkpoint id also resolves to its variant.
+    adapter150 = create_embedding_model("facebook/esm2_t30_150M_UR50D", cfg)
+    assert adapter150.config.model_name == "esm2-150m"
+    assert adapter150.config.model_id == "facebook/esm2_t30_150M_UR50D"
+    # Generic esm2 respects the configured checkpoint.
+    generic = create_embedding_model("esm2", cfg)
+    assert generic.config.model_id == "facebook/esm2_t33_650M_UR50D"
 
 
 # -- ESM-2 adapter with tiny injected components (offline) -------------------------
@@ -322,7 +349,7 @@ def test_esm2_adapter_load_path_uses_safe_kwargs(monkeypatch) -> None:
     adapter = ESM2Adapter(
         EmbeddingModelConfig(
             model_name="esm2",
-            model_id="facebook/esm2_t6_8M_UR50D",
+            model_id="facebook/esm2_t33_650M_UR50D",
             revision="pinned-rev",
             device="cpu",
             dtype="float32",
@@ -357,7 +384,7 @@ def test_esm2_adapter_load_failure_is_structured(monkeypatch) -> None:
     adapter = ESM2Adapter(
         EmbeddingModelConfig(
             model_name="esm2",
-            model_id="facebook/esm2_t6_8M_UR50D",
+            model_id="facebook/esm2_t33_650M_UR50D",
             device="cpu",
             local_files_only=True,
         )

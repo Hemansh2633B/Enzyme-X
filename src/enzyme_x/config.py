@@ -80,8 +80,8 @@ class Settings(BaseSettings):
     # when embeddings are requested) into derived/models and are never
     # committed to Git. Set protein_local_files_only to disable downloads.
     protein_model_id: str = Field(
-        default="facebook/esm2_t6_8M_UR50D",
-        description="Default protein model id (ESM-2 8M).",
+        default="facebook/esm2_t33_650M_UR50D",
+        description="Default protein model id (ESM-2 650M flagship).",
     )
     protein_model_revision: str | None = Field(
         default=None, description="Pinned model revision (commit hash); None = resolve latest"

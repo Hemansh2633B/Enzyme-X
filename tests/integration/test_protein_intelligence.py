@@ -174,7 +174,15 @@ def test_embedding_different_revision_is_different_cache_entry(db, service) -> N
 def test_models_info_lists_registry_without_download(db, service) -> None:
     info = service.models_info()
     names = {entry["model_name"] for entry in info}
-    assert names == {"esm2", "fixture-test"}
+    assert names == {
+        "esm2",
+        "esm2-650m",
+        "esm2-150m",
+        "esm2-35m",
+        "esm2-8m",
+        "esm2-3b",
+        "fixture-test",
+    }
     esm2 = next(e for e in info if e["model_name"] == "esm2")
     assert esm2["torch_installed"] in (True, False)  # environment-dependent, must not crash
 

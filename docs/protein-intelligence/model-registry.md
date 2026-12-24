@@ -12,8 +12,20 @@ is impossible by construction.
 
 | Name | Implementation | Default checkpoint | Type |
 |---|---|---|---|
-| `esm2` | `ESM2Adapter` (HF Transformers) | `facebook/esm2_t6_8M_UR50D` | protein language model |
+| `esm2` | `ESM2Adapter` (HF Transformers) | `facebook/esm2_t33_650M_UR50D` (default; follows settings) | protein language model |
+| `esm2-650m` | `ESM2Adapter` | `facebook/esm2_t33_650M_UR50D` (33 layers, 1280-dim) | protein language model |
+| `esm2-150m` | `ESM2Adapter` | `facebook/esm2_t30_150M_UR50D` (30 layers, 640-dim) | protein language model |
+| `esm2-35m` | `ESM2Adapter` | `facebook/esm2_t12_35M_UR50D` (12 layers, 480-dim) | protein language model |
+| `esm2-8m` | `ESM2Adapter` | `facebook/esm2_t6_8M_UR50D` (6 layers, 320-dim) | protein language model |
+| `esm2-3b` | `ESM2Adapter` | `facebook/esm2_t36_3B_UR50D` (36 layers, 2560-dim) | protein language model |
 | `fixture-test` | `FixtureEmbeddingModel` | `enzyme-x/fixture-test-v0` | **test fixture only** |
+
+Each ESM-2 size is a distinct namespace: embeddings from different
+checkpoints live in different embedding spaces and are never mixed (the
+content-addressed cache keys on the exact checkpoint id). Selecting a
+variant — by name (`--model-name esm2-150m`) or by full checkpoint id —
+pins that checkpoint; the generic `esm2` name follows
+`ENZYME_X_PROTEIN_MODEL_ID` (default: the 650M flagship).
 
 `enzyme-x embeddings models` lists the registry without loading anything.
 

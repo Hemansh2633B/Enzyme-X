@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 
 from enzyme_x.core.schemas import NormalizedModel
 
-DEFAULT_MODEL_ID = "facebook/esm2_t6_8M_UR50D"
+DEFAULT_MODEL_ID = "facebook/esm2_t33_650M_UR50D"  # flagship ESM-2 (650M, 33 layers)
 DEFAULT_MODEL_NAME = "esm2"
 
 

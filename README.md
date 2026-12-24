@@ -89,7 +89,7 @@ scientific evidence without human review (`enzyme-x evidence review ...`).
 * **Sequence validation** (SHA-256 identity, documented normalization;
   originals never modified) and **43 physicochemical descriptors**
   (Biopython ProtParam where standard-only, honest `null`s otherwise).
-* **ESM-2 embeddings** (`facebook/esm2_t6_8M_UR50D`, CPU-first, lazy
+* **ESM-2 embeddings** (`facebook/esm2_t33_650M_UR50D` flagship, CPU-first, lazy
   loading, no `trust_remote_code`) with overlapping-window coverage for
   long sequences, a content-addressed `.npy` cache keyed by
   sequence+model/tokenizer revision+layer+pooling+windowing+dtype, and
@@ -306,8 +306,8 @@ run using `scripts/demo_offline.py` is labelled **offline fixture demo**.
   windowed reconstructions, never full-length forward passes.
 * AlphaFold predictions are not experimental structures; pLDDT is model
   confidence, never reported as resolution, B-factor, or activity.
-* Only ESM-2 (8M) is implemented in Phase 2; other PLMs are registry-ready
-  but not included.
+* Only ESM-2 is implemented in Phase 2 (650M default; 8M/35M/150M/3B
+  selectable); other PLMs are registry-ready but not included.
 
 ## Planned future phases
 
