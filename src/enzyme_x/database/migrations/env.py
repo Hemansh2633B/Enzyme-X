@@ -20,6 +20,7 @@ _src = Path(__file__).resolve().parents[3]
 if str(_src) not in sys.path:
     sys.path.insert(0, str(_src))
 
+import enzyme_x.database.protein_models  # noqa: E402,F401  (Phase 2 tables)
 from enzyme_x.config import Settings  # noqa: E402
 from enzyme_x.database.models import Base  # noqa: E402
 

@@ -84,6 +84,33 @@ scientific evidence without human review (`enzyme-x evidence review ...`).
 * **CLI** (Typer) and **FastAPI backend** (versioned `/api/v1`).
 * **Dataset export** to CSV/JSON with SHA-256 checksums.
 
+### Phase 2 — protein intelligence (current)
+
+* **Sequence validation** (SHA-256 identity, documented normalization;
+  originals never modified) and **43 physicochemical descriptors**
+  (Biopython ProtParam where standard-only, honest `null`s otherwise).
+* **ESM-2 embeddings** (`facebook/esm2_t6_8M_UR50D`, CPU-first, lazy
+  loading, no `trust_remote_code`) with overlapping-window coverage for
+  long sequences, a content-addressed `.npy` cache keyed by
+  sequence+model/tokenizer revision+layer+pooling+windowing+dtype, and
+  resumable batch generation with per-record failure isolation.
+* **Structure retrieval**: RCSB PDB (experimental) and AlphaFold DB
+  (predicted) kept in strictly separate namespaces, with cached,
+  checksummed coordinate files.
+* **Structural analysis**: Biopython chain parsing, alignment-based
+  residue mapping to the stored sequence, coverage/missing-region
+  reporting, and pLDDT (predicted) vs B-factor (experimental) summaries
+  that are never conflated.
+* **Consolidated profiles** with labelled categories and JSON/CSV/NPY
+  exports carrying full provenance — the feature layer for future
+  modelling. No regression training yet (Phase 3).
+* New CLI groups (`proteins validate/analyze/profile`, `features`,
+  `embeddings`, `structures`, `intelligence`,
+  `doctor --check-protein-models`) and API routes
+  (`/proteins/{id}/intelligence|features|embeddings|structures`,
+  `/models`, `/model-executions`, non-blocking `POST /embeddings/generate`).
+  Details: `docs/protein-intelligence/`.
+
 ## Supported data sources
 
 | Source | Role | Docs |
@@ -104,6 +131,15 @@ git clone https://github.com/Hemansh2633B/Enzyme-X
 cd Enzyme-X
 uv sync --extra dev          # runtime + dev tools (pytest, ruff, mypy)
 uv run enzyme-x --help
+```
+
+Phase 2 protein intelligence adds optional, CPU-first extras (the base
+install never downloads model weights):
+
+```bash
+uv sync --extra dev --extra protein --extra structure
+# protein: torch + transformers (ESM-2); structure: Biopython
+enzyme-x doctor --check-protein-models   # presence checks only, no downloads
 ```
 
 Or install as a tool/application:
@@ -265,14 +301,21 @@ run using `scripts/demo_offline.py` is labelled **offline fixture demo**.
   `normalized_*` remain `NULL`).
 * Live-source availability depends on PAZy/UniProt/Europe PMC uptime and
   rate limits; retrieval is cached and retry-backed.
+* Phase 2 embeddings are computational representations, not measurements;
+  chunked (windowed) embeddings approximate — and are labelled as —
+  windowed reconstructions, never full-length forward passes.
+* AlphaFold predictions are not experimental structures; pLDDT is model
+  confidence, never reported as resolution, B-factor, or activity.
+* Only ESM-2 (8M) is implemented in Phase 2; other PLMs are registry-ready
+  but not included.
 
 ## Planned future phases
 
-Phase 2+: protein sequence/embedding analysis (e.g. ESM-class models on
-CPU/GPU hardware), structure analysis, statistically rigorous activity
-regression (CatBoost/GP/etc.) trained on the Phase 1 experimental dataset,
-uncertainty estimation, iterative evidence-gap research, and a research
-dashboard. None of that is implemented in Phase 1, by design.
+Phase 3: statistically rigorous activity regression (CatBoost/GP/etc.)
+trained on the Phase 1 experimental dataset joined to Phase 2 features,
+with uncertainty estimation, iterative evidence-gap research, and a
+research dashboard. Phase 2 (protein intelligence) is implemented; see
+`docs/protein-intelligence/overview.md`.
 
 ## Documentation
 
@@ -282,6 +325,10 @@ dashboard. None of that is implemented in Phase 1, by design.
 * `docs/data-sources.md` — PAZy / UniProt / Europe PMC adapters
 * `docs/scientific-evidence.md` — evidence classification & review
 * `docs/installation.md`, `docs/api.md`, `docs/development.md`
+* `docs/phase-2-readiness.md` — Phase 1→2 compatibility audit
+* `docs/protein-intelligence/` — Phase 2 user/developer guides (overview,
+  sequence validation, features, ESM-2, embeddings, model registry,
+  structures, structural analysis, feature store, API, CLI, troubleshooting)
 
 ## License
 

@@ -192,3 +192,42 @@ class TransformationVersion(str, Enum):
     PAZY_ASSAY = "pazy-assay-v1"
     DETERMINISTIC_EVIDENCE = "deterministic-evidence-v1"
     LLM_EVIDENCE = "llm-evidence-v1"
+
+
+class FeatureCategory(str, Enum):
+    """Feature-origin categories. Embeddings, descriptors, and experimental
+    annotations must never be conflated (Phase 2 §9)."""
+
+    SEQUENCE_DESCRIPTOR = "sequence_descriptor"
+    PROTEIN_EMBEDDING = "protein_embedding"
+    STRUCTURAL_DESCRIPTOR = "structural_descriptor"
+    STRUCTURAL_CONFIDENCE = "structural_confidence"
+    DATABASE_ANNOTATION = "database_annotation"
+    EXPERIMENTAL_ANNOTATION = "experimental_annotation"
+
+
+class SequenceValidationStatus(str, Enum):
+    VALID = "valid"
+    VALID_WITH_WARNINGS = "valid_with_warnings"
+    INVALID = "invalid"
+    UNSUPPORTED = "unsupported"
+
+
+class StructureSource(str, Enum):
+    RCSB_PDB = "rcsb_pdb"
+    ALPHAFOLD_DB = "alphafold_db"
+
+
+class StructureClassification(str, Enum):
+    """Experimental vs computationally predicted structures stay distinct."""
+
+    EXPERIMENTAL = "experimental"
+    PREDICTED = "predicted"
+
+
+class ModelExecutionStatus(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    PARTIAL = "partial"

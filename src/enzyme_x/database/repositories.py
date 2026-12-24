@@ -434,3 +434,137 @@ class DatasetRepository:
         return self.session.scalar(
             select(ImportedDataset).where(ImportedDataset.checksum == checksum)
         )
+
+
+class ProteinIntelligenceRepository:
+    """Phase 2 lookups: sequence analyses, feature sets, embeddings, structures."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    # -- sequence analyses ---------------------------------------------------
+    def sequence_analysis(self, protein_id: str, seq_sha256: str, version: str) -> Any | None:
+        from enzyme_x.database.protein_models import SequenceAnalysis
+
+        return self.session.scalar(
+            select(SequenceAnalysis).where(
+                SequenceAnalysis.protein_id == protein_id,
+                SequenceAnalysis.sequence_sha256 == seq_sha256,
+                SequenceAnalysis.analysis_version == version,
+            )
+        )
+
+    def sequence_analyses_for(self, protein_id: str) -> Sequence[Any]:
+        from enzyme_x.database.protein_models import SequenceAnalysis
+
+        return list(
+            self.session.scalars(
+                select(SequenceAnalysis)
+                .where(SequenceAnalysis.protein_id == protein_id)
+                .order_by(SequenceAnalysis.created_at.desc())
+            )
+        )
+
+    # -- feature sets -----------------------------------------------------------
+    def feature_set(
+        self, protein_id: str, seq_sha256: str, version: str, category: str
+    ) -> Any | None:
+        from enzyme_x.database.protein_models import ProteinFeatureSet
+
+        return self.session.scalar(
+            select(ProteinFeatureSet).where(
+                ProteinFeatureSet.protein_id == protein_id,
+                ProteinFeatureSet.sequence_sha256 == seq_sha256,
+                ProteinFeatureSet.feature_schema_version == version,
+                ProteinFeatureSet.category == category,
+            )
+        )
+
+    def feature_sets_for(self, protein_id: str) -> Sequence[Any]:
+        from enzyme_x.database.protein_models import ProteinFeatureSet
+
+        return list(
+            self.session.scalars(
+                select(ProteinFeatureSet)
+                .where(ProteinFeatureSet.protein_id == protein_id)
+                .order_by(ProteinFeatureSet.created_at.desc())
+            )
+        )
+
+    # -- embeddings ---------------------------------------------------------------
+    def embedding_by_cache_key(self, cache_key: str) -> Any | None:
+        from enzyme_x.database.protein_models import ProteinEmbedding
+
+        return self.session.scalar(
+            select(ProteinEmbedding).where(ProteinEmbedding.cache_key == cache_key)
+        )
+
+    def embeddings_for(self, protein_id: str) -> Sequence[Any]:
+        from enzyme_x.database.protein_models import ProteinEmbedding
+
+        return list(
+            self.session.scalars(
+                select(ProteinEmbedding)
+                .where(ProteinEmbedding.protein_id == protein_id)
+                .order_by(ProteinEmbedding.created_at.desc())
+            )
+        )
+
+    # -- structures -----------------------------------------------------------------
+    def structure_by_external(
+        self, source: str, external_id: str, model_version: str | None
+    ) -> Any | None:
+        from enzyme_x.database.protein_models import ProteinStructure
+
+        stmt = select(ProteinStructure).where(
+            ProteinStructure.source == source,
+            ProteinStructure.external_id == external_id,
+        )
+        if model_version is None:
+            stmt = stmt.where(ProteinStructure.model_version.is_(None))
+        else:
+            stmt = stmt.where(ProteinStructure.model_version == model_version)
+        return self.session.scalar(stmt)
+
+    def structures_for(self, protein_id: str) -> Sequence[Any]:
+        from enzyme_x.database.protein_models import ProteinStructure
+
+        return list(
+            self.session.scalars(
+                select(ProteinStructure)
+                .where(ProteinStructure.protein_id == protein_id)
+                .order_by(
+                    ProteinStructure.classification,
+                    ProteinStructure.retrieved_at.desc(),
+                )
+            )
+        )
+
+    def structure_analyses_for(self, structure_id: str) -> Sequence[Any]:
+        from enzyme_x.database.protein_models import StructureAnalysis
+
+        return list(
+            self.session.scalars(
+                select(StructureAnalysis)
+                .where(StructureAnalysis.structure_id == structure_id)
+                .order_by(StructureAnalysis.created_at.desc())
+            )
+        )
+
+    # -- executions -------------------------------------------------------------------
+    def executions(self, limit: int = 50, offset: int = 0) -> Sequence[Any]:
+        from enzyme_x.database.protein_models import ModelExecution
+
+        return list(
+            self.session.scalars(
+                select(ModelExecution)
+                .order_by(ModelExecution.created_at.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        )
+
+    def execution_by_id(self, execution_id: str) -> Any | None:
+        from enzyme_x.database.protein_models import ModelExecution
+
+        return self.session.get(ModelExecution, execution_id)

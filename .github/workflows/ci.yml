@@ -26,7 +26,10 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --extra dev --frozen
+        # structure extra (Biopython) is small and installed so structural/
+        # feature tests run; torch-dependent tests skip cleanly without the
+        # heavy protein extra (verified locally; see docs/protein-intelligence/).
+        run: uv sync --extra dev --extra structure --frozen
 
       - name: Ruff lint
         run: uv run ruff check src tests

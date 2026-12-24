@@ -4,6 +4,55 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] — Phase 2 (protein intelligence)
+
+### Added
+
+- Sequence validation & identity: documented normalization (whitespace/
+  case/single trailing `*`), SHA-256 checksums alongside Phase 1 MD5,
+  structured validation reports (ambiguous-residue warnings, invalid-symbol
+  and internal-stop errors, model-capacity warnings), duplicate-sequence
+  grouping, and streaming FASTA read/write preserving originals.
+- Physicochemical feature registry (v1.0.0) + extractor: 43 sequence
+  descriptors (composition, entropy/compression/low-complexity, Biopython
+  ProtParam where standard-only) with per-value provenance and honest
+  `null` missing-value policy.
+- ESM-2 embeddings (`facebook/esm2_t6_8M_UR50D`) via a lazy, CPU-first
+  HF Transformers adapter (`trust_remote_code=False`, resolved-revision
+  recording, dynamic hidden size, BOS/EOS/padding-excluded mean/max
+  pooling), overlapping-window coverage for long sequences with averaged
+  residue reconstruction, an opt-in residue-embedding mode, and a
+  deterministic offline fixture model for CI.
+- Content-addressed embedding store (`.npy` + metadata under
+  `data/derived/embeddings/<model>/<revision>/<sequence_sha256>/`),
+  resumable failure-isolated batches with `model_executions` audit rows,
+  and a model registry (`esm2`, `fixture-test`).
+- RCSB PDB (Search/Data/files APIs) and AlphaFold DB (current prediction
+  API) adapters with cached, checksummed coordinate storage; experimental
+  and predicted structures strictly separated.
+- Structural analysis: Biopython chain parsing, global-alignment residue
+  mapping to stored sequences, coverage/identical-coverage and
+  missing-region ranges, pLDDT summaries for predictions vs B-factor
+  summaries for experimental structures, PAE summaries.
+- Consolidated protein profiles with labelled categories and JSON/CSV/NPY
+  exports carrying provenance checksums.
+- Database: migration `b9311f03f31b` adding `sequence_analyses`,
+  `protein_feature_sets`, `protein_embeddings`, `protein_structures`,
+  `structure_analyses`, `model_executions` (Phase 1 schema untouched).
+- CLI: `proteins validate|analyze|profile`, `features extract`,
+  `embeddings models|info|generate|status`,
+  `structures search|download|analyze|status`,
+  `intelligence report|export`, `doctor --check-protein-models`.
+- API: per-protein `sequence-analysis|features|embeddings|structures|
+  intelligence`, `POST /proteins/{id}/analyze`, structure
+  search/download/analyze actions, `GET /models`,
+  `GET /model-executions`, non-blocking `POST /embeddings/generate`.
+- Optional dependency extras: `protein` (torch/transformers/safetensors),
+  `structure` (Biopython); base install never requires torch and no model
+  weights are committed.
+- Docs: `docs/phase-2-readiness.md` audit + `docs/protein-intelligence/`
+  guide set (12 files).
+
 ## [0.1.0] — Phase 1
 
 ### Added

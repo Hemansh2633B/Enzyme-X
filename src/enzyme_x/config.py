@@ -75,6 +75,37 @@ class Settings(BaseSettings):
     )
     verify_ssl: bool = Field(default=True, description="Verify TLS certificates for HTTPX")
 
+    # -- Protein intelligence (Phase 2) -------------------------------------
+    # Default protein language model. Weights are downloaded lazily (only
+    # when embeddings are requested) into derived/models and are never
+    # committed to Git. Set protein_local_files_only to disable downloads.
+    protein_model_id: str = Field(
+        default="facebook/esm2_t6_8M_UR50D",
+        description="Default protein model id (ESM-2 8M).",
+    )
+    protein_model_revision: str | None = Field(
+        default=None, description="Pinned model revision (commit hash); None = resolve latest"
+    )
+    protein_device: str = Field(default="auto", description="auto | cpu | cuda | cuda:N")
+    protein_dtype: str = Field(default="auto", description="auto | float32 | float16 | bfloat16")
+    protein_batch_size: int = Field(default=4, description="Inference batch size")
+    protein_max_residues_per_window: int = Field(
+        default=1000, description="Max residues per embedding window"
+    )
+    protein_window_overlap: int = Field(
+        default=128, description="Overlap (residues) between windows for long sequences"
+    )
+    protein_pooling: str = Field(default="mean", description="mean | max")
+    protein_layer: int | None = Field(
+        default=None, description="Transformer layer index; None = last hidden layer"
+    )
+    protein_save_residue_embeddings: bool = Field(
+        default=False, description="Persist residue-level embeddings"
+    )
+    protein_local_files_only: bool = Field(
+        default=False, description="Never download model weights (local cache only)"
+    )
+
     # Optional local LLM (OpenAI-compatible). Leave blank to disable.
     llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
     llm_model: str | None = Field(default=None, description="Model identifier")
@@ -90,6 +121,13 @@ class Settings(BaseSettings):
         self.data_dir.mkdir(parents=True, exist_ok=True)
         for sub in ("cache", "raw", "datasets"):
             (self.data_dir / sub).mkdir(parents=True, exist_ok=True)
+        for sub_path in (
+            Path("derived") / "models",
+            Path("derived") / "embeddings",
+            Path("derived") / "structures",
+            Path("derived") / "feature_sets",
+        ):
+            (self.data_dir / sub_path).mkdir(parents=True, exist_ok=True)
         return self
 
     @property
@@ -116,6 +154,27 @@ class Settings(BaseSettings):
     @property
     def datasets_dir(self) -> Path:
         return self.data_dir / "datasets"
+
+    @property
+    def derived_dir(self) -> Path:
+        return self.data_dir / "derived"
+
+    @property
+    def protein_models_dir(self) -> Path:
+        """Local cache directory for protein model weights (never in Git)."""
+        return self.derived_dir / "models"
+
+    @property
+    def embeddings_dir(self) -> Path:
+        return self.derived_dir / "embeddings"
+
+    @property
+    def structures_dir(self) -> Path:
+        return self.derived_dir / "structures"
+
+    @property
+    def feature_sets_dir(self) -> Path:
+        return self.derived_dir / "feature_sets"
 
     @property
     def llm_enabled(self) -> bool:

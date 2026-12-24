@@ -146,9 +146,11 @@ class HttpSourceClient:
         params: Mapping[str, Any] | list[tuple[str, Any]] | None = None,
         headers: Mapping[str, str] | None = None,
         use_cache: bool | None = None,
+        method: str = "GET",
+        json_body: Any = None,
     ) -> httpx.Response:
-        """Perform a GET request with retries and optional cache support."""
-        use_cache = self.use_cache if use_cache is None else use_cache
+        """Perform a request with retries and optional cache support (GET)."""
+        use_cache = (self.use_cache if use_cache is None else use_cache) and method.upper() == "GET"
         key = self._cache_key(path, params)
         cached = self._read_cache(key) if use_cache else None
 
@@ -165,7 +167,17 @@ class HttpSourceClient:
 
         for attempt in range(max_retries + 1):
             try:
-                response = await client.get(path, params=params, headers=request_headers or None)
+                if method.upper() == "POST":
+                    response = await client.post(
+                        path,
+                        params=params,
+                        json=json_body,
+                        headers=request_headers or None,
+                    )
+                else:
+                    response = await client.get(
+                        path, params=params, headers=request_headers or None
+                    )
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last_error = exc
                 if attempt >= max_retries:
@@ -272,6 +284,25 @@ class HttpSourceClient:
     ) -> bytes:
         response = await self.request(path, params=params, use_cache=use_cache)
         return response.content
+
+    async def post_json(
+        self,
+        path: str,
+        *,
+        json_body: Any = None,
+        params: Mapping[str, Any] | list[tuple[str, Any]] | None = None,
+        use_cache: bool | None = None,
+    ) -> Any:
+        """POST a JSON body (e.g. RCSB Search API) with the same retry policy."""
+        response = await self.request(
+            path, params=params, use_cache=use_cache, method="POST", json_body=json_body
+        )
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise SourceResponseError(
+                f"invalid JSON response from {self.base_url}{path}: {exc}"
+            ) from exc
 
 
 def _b64decode(value: str) -> bytes:

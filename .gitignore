@@ -35,6 +35,12 @@ cache/
 *.json.gz
 *.gz
 
+# Model weights (never commit; data/ is ignored wholesale, belt-and-braces)
+*.safetensors
+*.pth
+*.pt
+pytorch_model*.bin
+
 # Environment & secrets
 .env
 .env.*

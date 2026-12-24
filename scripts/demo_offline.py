@@ -15,6 +15,9 @@ It demonstrates, end to end:
 6. Listing proteins.
 7. Dataset export (CSV).
 8. Re-running the identical ingestion and confirming zero duplicates.
+9. Phase 2 (offline): sequence validation, 43 physicochemical descriptors,
+   a fixture-model embedding (cache reuse verified), and a JSON profile
+   export under ``data/derived/demo_exports/``.
 
 Usage::
 
@@ -74,6 +77,8 @@ def _client(base_url: str, settings) -> HttpSourceClient:
 async def main() -> None:
     settings = get_settings()
     engine, factory = create_engine_and_sessionmaker(settings)
+    import enzyme_x.database.protein_models  # noqa: F401 - register Phase 2 tables
+
     Base.metadata.create_all(engine)
     print(f"Database: {settings.resolved_database_url}")
     print("Mode: OFFLINE FIXTURE DEMO (responses transcribed from real schemas)")
@@ -136,6 +141,57 @@ async def main() -> None:
         assert summary2.proteins_created == 0
         assert summary2.publications_created == 0
         assert summary2.evidence_claims_created == 0
+
+        # --- Phase 2: protein intelligence (offline, fixture model) ---
+        print("\n--- Phase 2: sequence validation + features + embeddings ---")
+        from enzyme_x.protein_intelligence.consolidation.profile import (
+            export_profile_json,
+        )
+        from enzyme_x.protein_intelligence.embeddings.config import (
+            EmbeddingModelConfig,
+        )
+        from enzyme_x.protein_intelligence.embeddings.fixture import (
+            FixtureEmbeddingModel,
+        )
+        from enzyme_x.protein_intelligence.service import (
+            ProteinIntelligenceService,
+        )
+
+        intel = ProteinIntelligenceService(session, settings=settings)
+        report = intel.validate_protein("A0A0K8P6T7")
+        print(
+            f"validation: status={report['status']} length={report['length']} "
+            f"sha256={report['sequence_sha256'][:16]}..."
+        )
+        analyzed = intel.analyze_protein("A0A0K8P6T7")
+        print(
+            f"descriptors: {len(analyzed['features'])} "
+            f"(schema {analyzed['feature_schema_version']})"
+        )
+
+        fixture_cfg = EmbeddingModelConfig(
+            model_name="fixture-test",
+            model_id="enzyme-x/fixture-test-v0",
+            device="cpu",
+            dtype="float32",
+            local_files_only=True,
+        )
+        emb1 = intel.generate_embedding(
+            "A0A0K8P6T7", model=FixtureEmbeddingModel(), config=fixture_cfg
+        )
+        emb2 = intel.generate_embedding(
+            "A0A0K8P6T7", model=FixtureEmbeddingModel(), config=fixture_cfg
+        )
+        print(
+            f"embedding: created={emb1['created']} dim={emb1['dimension']} "
+            f"second_run_reused={emb2['reused']} (TEST FIXTURE model, not a PLM)"
+        )
+        assert emb2["reused"] is True and emb2["embedding_id"] == emb1["embedding_id"]
+
+        exports_dir = settings.data_dir / "derived" / "demo_exports"
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        info = export_profile_json(intel.get_profile("A0A0K8P6T7"), exports_dir / "profile.json")
+        print(f"profile export: {info['path']} sha256={info['checksum_sha256'][:16]}...")
     finally:
         session.close()
         engine.dispose()

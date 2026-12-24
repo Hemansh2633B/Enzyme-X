@@ -1,0 +1,15 @@
+{
+  "entity_id": "1",
+  "entity_poly": {
+    "pdbx_seq_one_letter_code_can": "MKTAYIAKQRQISFVKSHFSRQDILDLWIYHTQGYFPDPTNSRYQQKIKD",
+    "rcsb_sample_sequence_length": 50
+  },
+  "rcsb_entity_source_organism": [
+    {"scientific_name": "Ideonella sakaiensis", "ncbi_taxonomy_id": 193569}
+  ],
+  "rcsb_polymer_entity_container_identifiers": {
+    "reference_sequence_identifiers": [
+      {"database_name": "UniProtKB", "database_accession": "A0A0K8P6T7"}
+    ]
+  }
+}

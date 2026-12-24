@@ -69,6 +69,18 @@ app.add_typer(datasets_app, name="datasets")
 database_app = typer.Typer(help="Database inspection and maintenance.")
 app.add_typer(database_app, name="database")
 
+features_app = typer.Typer(help="Physicochemical feature extraction (Phase 2).")
+app.add_typer(features_app, name="features")
+
+embeddings_app = typer.Typer(help="Protein embeddings (Phase 2).")
+app.add_typer(embeddings_app, name="embeddings")
+
+structures_app = typer.Typer(help="Experimental structures & AlphaFold predictions (Phase 2).")
+app.add_typer(structures_app, name="structures")
+
+intelligence_app = typer.Typer(help="Consolidated protein intelligence profiles (Phase 2).")
+app.add_typer(intelligence_app, name="intelligence")
+
 
 @app.callback()
 def main_callback(
@@ -159,7 +171,13 @@ def _run_alembic_upgrade(settings: Settings) -> bool:
 
 
 @app.command()
-def doctor() -> None:
+def doctor(
+    check_protein_models: bool = typer.Option(
+        False,
+        "--check-protein-models",
+        help="Also check optional protein-model dependencies (no downloads).",
+    ),
+) -> None:
     """Check installation, configuration, and database readiness."""
     settings = _settings()
     configure_logging(settings.log_level)
@@ -187,6 +205,34 @@ def doctor() -> None:
 
     llm_detail = "enabled" if settings.llm_enabled else "disabled (optional)"
     checks.append(("Optional LLM", True, llm_detail))
+
+    if check_protein_models:
+        import importlib.util
+
+        for package, extra in (
+            ("torch", "--extra protein"),
+            ("transformers", "--extra protein"),
+            ("Bio", "--extra structure"),
+            ("numpy", "--extra protein"),
+        ):
+            present = importlib.util.find_spec(package) is not None
+            checks.append(
+                (
+                    f"Python package {package}",
+                    True,  # optional: absence is informational, not a failure
+                    "installed" if present else f"not installed (install with uv sync {extra})",
+                )
+            )
+        checks.append(
+            (
+                "Protein model configured",
+                True,
+                f"{settings.protein_model_id} (revision: "
+                f"{settings.protein_model_revision or 'unpinned'})",
+            )
+        )
+        derived_ok = settings.embeddings_dir.is_dir() and settings.structures_dir.is_dir()
+        checks.append(("Derived artifact directories", derived_ok, str(settings.derived_dir)))
 
     table = Table(title="Enzyme-X doctor")
     table.add_column("Check")
@@ -850,3 +896,477 @@ def run_cli() -> None:
 
 if __name__ == "__main__":  # pragma: no cover
     run_cli()
+
+
+# -- protein intelligence (Phase 2) ---------------------------------------------------
+def _guard_intelligence(func):  # type: ignore[no-untyped-def]
+    """Convert service EnzymeXErrors into clean CLI failures (no tracebacks)."""
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
+        from enzyme_x.core.exceptions import EnzymeXError
+
+        try:
+            return func(*args, **kwargs)
+        except EnzymeXError as exc:
+            _fail(str(exc))
+
+    return wrapper
+
+
+def _intelligence(session):  # type: ignore[no-untyped-def]
+    from enzyme_x.protein_intelligence.service import ProteinIntelligenceService
+
+    return ProteinIntelligenceService(session, settings=_settings())
+
+
+@proteins_app.command("validate")
+@_guard_intelligence
+def proteins_validate(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    save: bool = typer.Option(True, "--save/--no-save"),
+) -> None:
+    """Validate a stored protein sequence (original is never modified)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        report = _intelligence(session).validate_protein(identifier, save=save)
+    table = Table(title=f"Sequence validation: {identifier}")
+    table.add_column("Field")
+    table.add_column("Value")
+    for key in ("status", "is_valid", "length", "sequence_sha256", "sequence_md5_phase1"):
+        table.add_row(key, str(report.get(key)))
+    table.add_row("errors", "; ".join(report.get("errors") or []) or "—")
+    table.add_row("warnings", "; ".join(report.get("warnings") or []) or "—")
+    console.print(table)
+
+
+@proteins_app.command("analyze")
+@_guard_intelligence
+def proteins_analyze(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+) -> None:
+    """Validate + extract physicochemical descriptors."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _intelligence(session).analyze_protein(identifier, save=True)
+    typer.echo(
+        f"features: {len(result['features'])} descriptors "
+        f"(schema {result['feature_schema_version']}); "
+        f"validation: {result['validation'].get('status')}"
+    )
+
+
+@proteins_app.command("profile")
+@_guard_intelligence
+def proteins_profile(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    output: str | None = typer.Option(None, "--output", help="Write JSON profile to this path."),
+) -> None:
+    """Show the consolidated protein-intelligence profile."""
+    _, factory = _session_factory()
+    with factory() as session:
+        profile = _intelligence(session).get_profile(identifier)
+    if output:
+        from enzyme_x.protein_intelligence.consolidation.profile import export_profile_json
+
+        info = export_profile_json(profile, output)
+        typer.echo(f"wrote {info['path']} (sha256 {info['checksum_sha256']})")
+    else:
+        console.print_json(data=profile)
+
+
+@features_app.command("extract")
+@_guard_intelligence
+def features_extract(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+) -> None:
+    """Extract and persist physicochemical descriptors for a protein."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _intelligence(session).analyze_protein(identifier, save=True)
+    table = Table(title=f"Descriptors: {identifier}")
+    table.add_column("Feature")
+    table.add_column("Category")
+    table.add_column("Value")
+    table.add_column("Unit")
+    for feature in result["features"]:
+        table.add_row(
+            feature["name"],
+            feature["category"],
+            "null" if feature["value"] is None else str(feature["value"]),
+            feature.get("unit") or "",
+        )
+    console.print(table)
+
+
+@embeddings_app.command("models")
+def embeddings_models() -> None:
+    """List supported embedding models (registry only; nothing is downloaded)."""
+    from enzyme_x.protein_intelligence.embeddings.registry import list_model_definitions
+
+    table = Table(title="Embedding models")
+    table.add_column("Name")
+    table.add_column("Model id")
+    table.add_column("Licence")
+    table.add_column("Implemented")
+    for definition in list_model_definitions():
+        table.add_row(
+            definition["model_name"],
+            definition["model_id"],
+            definition["licence"],
+            "yes" if definition["implemented"] else "no",
+        )
+    console.print(table)
+
+
+@embeddings_app.command("info")
+def embeddings_info() -> None:
+    """Show configured embedding model settings (no download, no load)."""
+    from enzyme_x.protein_intelligence.embeddings.config import EmbeddingModelConfig
+
+    settings = _settings()
+    configured_name = EmbeddingModelConfig.from_settings(settings).model_name
+    table = Table(title="Embedding configuration")
+    table.add_column("Setting")
+    table.add_column("Value")
+    for key, value in (
+        ("model_name", configured_name),
+        ("model_id", settings.protein_model_id),
+        ("revision", settings.protein_model_revision or "unpinned (resolved at first download)"),
+        ("device", settings.protein_device),
+        ("dtype", settings.protein_dtype),
+        ("batch_size", settings.protein_batch_size),
+        ("max_residues_per_window", settings.protein_max_residues_per_window),
+        ("window_overlap", settings.protein_window_overlap),
+        ("pooling", settings.protein_pooling),
+        ("layer", settings.protein_layer or "final"),
+        ("save_residue_embeddings", settings.protein_save_residue_embeddings),
+        ("local_files_only", settings.protein_local_files_only),
+        ("embeddings_dir", settings.embeddings_dir),
+    ):
+        table.add_row(key, str(value))
+    console.print(table)
+
+
+@embeddings_app.command("generate")
+@_guard_intelligence
+def embeddings_generate(
+    identifiers: list[str] = typer.Argument([], help="Protein ids/accessions (repeatable)."),
+    all_with_sequence: bool = typer.Option(
+        False, "--all", help="Embed every protein with a sequence."
+    ),
+    model_name: str | None = typer.Option(None, "--model-name"),
+    model_id: str | None = typer.Option(None, "--model-id"),
+    revision: str | None = typer.Option(None, "--revision"),
+    device: str | None = typer.Option(None, "--device"),
+    dtype: str | None = typer.Option(None, "--dtype"),
+    force: bool = typer.Option(False, "--force", help="Recompute even if cached."),
+) -> None:
+    """Generate pooled embeddings (resumable, content-addressed cache)."""
+    import asyncio
+
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.protein_intelligence.embeddings.config import EmbeddingModelConfig
+
+    settings = _settings()
+    config = EmbeddingModelConfig.from_settings(settings)
+    updates: dict = {}
+    if model_name:
+        updates["model_name"] = model_name
+    if model_id:
+        updates["model_id"] = model_id
+    if revision:
+        updates["model_revision"] = revision
+    if device:
+        updates["device"] = device
+    if dtype:
+        updates["dtype"] = dtype
+    if updates:
+        config = config.model_copy(update=updates)
+
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        ids = list(identifiers)
+        if all_with_sequence:
+            ids = [p.id for p in service.proteins_with_sequences()]
+        if not ids:
+            raise typer.BadParameter("provide protein ids or --all")
+        try:
+            outcome = asyncio.run(_run_batch(service, ids, config, force))
+        except EnzymeXError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        typer.echo(
+            f"execution {outcome['execution_id']}: status={outcome['status']} "
+            f"success={outcome['success_count']} "
+            f"failed={outcome['failed_count']}/{outcome['input_count']}"
+        )
+        for error in outcome["errors"]:
+            typer.echo(f"  failed: {error}", err=True)
+
+
+async def _run_batch(service, ids, config, force):  # type: ignore[no-untyped-def]
+    return service.generate_embeddings_batch(ids, config=config, force=force)
+
+
+@embeddings_app.command("status")
+@_guard_intelligence
+def embeddings_status(
+    protein_id: str | None = typer.Option(None, "--protein", help="Only this protein."),
+) -> None:
+    """Show embedding executions and (optionally) a protein's embeddings."""
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        table = Table(title="Recent model executions")
+        table.add_column("Execution")
+        table.add_column("Model")
+        table.add_column("Status")
+        table.add_column("Success")
+        table.add_column("Failed")
+        table.add_column("Created")
+        for row in service.list_executions(limit=20):
+            table.add_row(
+                row["id"][:8],
+                row["model_name"],
+                row["status"],
+                str(row["success_count"]),
+                str(row["failed_count"]),
+                row["created_at"] or "",
+            )
+        console.print(table)
+        if protein_id:
+            service.get_protein(protein_id)
+            rows = service.repo.embeddings_for(service.get_protein(protein_id).id)
+            table2 = Table(title=f"Embeddings for {protein_id}")
+            table2.add_column("Model")
+            table2.add_column("Revision")
+            table2.add_column("Dim")
+            table2.add_column("Type")
+            table2.add_column("Chunked")
+            for row in rows:
+                table2.add_row(
+                    row.model_name,
+                    row.model_revision or "—",
+                    str(row.dimension),
+                    row.model_type,
+                    str(row.is_chunked),
+                )
+            console.print(table2)
+
+
+@structures_app.command("search")
+@_guard_intelligence
+def structures_search(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    sources: str = typer.Option("rcsb,alphafold", "--sources"),
+    sequence_search: bool = typer.Option(False, "--sequence-search"),
+    limit: int = typer.Option(5, "--limit"),
+) -> None:
+    """Search RCSB PDB and/or AlphaFold DB (experimental vs predicted kept separate)."""
+    import asyncio
+
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        results = asyncio.run(
+            service.search_structures(
+                identifier,
+                sources=tuple(s.strip() for s in sources.split(",") if s.strip()),
+                include_sequence_search=sequence_search,
+                limit=limit,
+            )
+        )
+    table = Table(title=f"Structures for {identifier}")
+    table.add_column("External id")
+    table.add_column("Source")
+    table.add_column("Class")
+    table.add_column("Method")
+    table.add_column("Resolution")
+    table.add_column("Version")
+    for row in results:
+        table.add_row(
+            row["external_id"],
+            row["source"],
+            row["classification"],
+            row.get("experimental_method") or "—",
+            "—" if row.get("resolution") is None else str(row["resolution"]),
+            row.get("model_version") or "—",
+        )
+    console.print(table)
+
+
+@structures_app.command("download")
+@_guard_intelligence
+def structures_download(
+    identifier: str = typer.Argument(...),
+    source: str = typer.Option(..., "--source", help="rcsb_pdb | alphafold_db"),
+    external_id: str = typer.Option(..., "--external-id"),
+    model_version: str | None = typer.Option(None, "--model-version"),
+) -> None:
+    """Download a structure coordinate file into the derived cache."""
+    import asyncio
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = asyncio.run(
+            _intelligence(session).download_structure(
+                identifier,
+                source=source,
+                external_id=external_id,
+                model_version=model_version,
+            )
+        )
+    typer.echo(
+        f"downloaded {result['external_id']} ({result['classification']}) -> "
+        f"{result['coordinate_path']} sha256={result['coordinate_checksum']}"
+    )
+
+
+@structures_app.command("analyze")
+@_guard_intelligence
+def structures_analyze(
+    identifier: str = typer.Argument(...),
+    source: str = typer.Option(..., "--source", help="rcsb_pdb | alphafold_db"),
+    external_id: str = typer.Option(..., "--external-id"),
+    model_version: str | None = typer.Option(None, "--model-version"),
+) -> None:
+    """Parse + align a downloaded structure; report coverage/confidence."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _intelligence(session).analyze_structure(
+            identifier, source=source, external_id=external_id, model_version=model_version
+        )
+    table = Table(title=f"Structure analysis: {result['external_id']}")
+    table.add_column("Field")
+    table.add_column("Value")
+    table.add_row("classification", result["classification"])
+    table.add_row("best chain", result["best_chain"])
+    table.add_row("coverage", f"{result['coverage']:.3f}")
+    table.add_row("identical coverage", f"{result['identical_coverage']:.3f}")
+    table.add_row("confidence kind", result["confidence_kind"])
+    confidence = result["confidence"]
+    if confidence.get("count"):
+        table.add_row("confidence mean", f"{confidence['mean']:.2f}")
+    table.add_row("note", confidence.get("note") or "—")
+    console.print(table)
+
+
+@structures_app.command("status")
+@_guard_intelligence
+def structures_status(
+    protein_id: str | None = typer.Option(None, "--protein"),
+) -> None:
+    """Show stored structures (experimental and predicted listed separately)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        if protein_id:
+            protein = service.get_protein(protein_id)
+            rows = service.repo.structures_for(protein.id)
+            title = f"Structures for {protein_id}"
+        else:
+            rows = []
+            title = "Structures (use --protein to list)"
+    table = Table(title=title)
+    table.add_column("External id")
+    table.add_column("Source")
+    table.add_column("Class")
+    table.add_column("Mapping")
+    table.add_column("Coverage")
+    for row in rows:
+        table.add_row(
+            row.external_id,
+            row.source,
+            row.classification,
+            row.sequence_mapping_status,
+            "—" if row.coverage is None else f"{row.coverage:.3f}",
+        )
+    console.print(table)
+
+
+@intelligence_app.command("report")
+@_guard_intelligence
+def intelligence_report(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    output: str | None = typer.Option(None, "--output"),
+) -> None:
+    """Print (or write) the consolidated intelligence report as JSON."""
+    _, factory = _session_factory()
+    with factory() as session:
+        profile = _intelligence(session).get_profile(identifier)
+    if output:
+        from enzyme_x.protein_intelligence.consolidation.profile import export_profile_json
+
+        info = export_profile_json(profile, output)
+        typer.echo(f"wrote {info['path']} (sha256 {info['checksum_sha256']})")
+    else:
+        console.print_json(data=profile)
+
+
+@intelligence_app.command("export")
+@_guard_intelligence
+def intelligence_export(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    fmt: str = typer.Option("json", "--format", help="json | csv | npy"),
+    output: str = typer.Option(..., "--output", help="Output file or directory."),
+) -> None:
+    """Export labelled profile artifacts (JSON/CSV descriptors or NPY embedding)."""
+    from pathlib import Path
+
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        settings = _settings()
+        if fmt == "json":
+            from enzyme_x.protein_intelligence.consolidation.profile import export_profile_json
+
+            info = export_profile_json(service.get_profile(identifier), output)
+            typer.echo(f"wrote {info['path']} sha256={info['checksum_sha256']}")
+        elif fmt == "csv":
+            from enzyme_x.protein_intelligence.consolidation.profile import export_descriptors_csv
+
+            features = service.get_features(identifier)
+            if not features:
+                features_result = service.analyze_protein(identifier, save=True)
+                from enzyme_x.protein_intelligence.features.physicochemical import FeatureValue
+
+                features = [FeatureValue.model_validate(f) for f in features_result["features"]]
+            info = export_descriptors_csv(features, output)
+            typer.echo(
+                f"wrote {info['path']} sha256={info['checksum_sha256']} "
+                f"({info['descriptor_count']} descriptors)"
+            )
+        elif fmt == "npy":
+            from enzyme_x.protein_intelligence.consolidation.profile import export_embedding_bundle
+
+            protein = service.get_protein(identifier)
+            rows = service.repo.embeddings_for(protein.id)
+            if not rows:
+                typer.echo(
+                    "no embeddings stored for this protein (run embeddings generate first)",
+                    err=True,
+                )
+                raise typer.Exit(code=1)
+            record = {
+                "id": rows[0].id,
+                "protein_id": rows[0].protein_id,
+                "sequence_sha256": rows[0].sequence_sha256,
+                "model_name": rows[0].model_name,
+                "model_id": rows[0].model_id,
+                "model_revision": rows[0].model_revision,
+                "tokenizer_revision": rows[0].tokenizer_revision,
+                "dimension": rows[0].dimension,
+                "pooling": rows[0].pooling,
+                "layer_index": rows[0].layer_index,
+                "dtype": rows[0].dtype,
+                "model_type": rows[0].model_type,
+                "artifact_path": rows[0].artifact_path,
+                "artifact_checksum": rows[0].artifact_checksum,
+            }
+            info = export_embedding_bundle(record, settings.embeddings_dir, Path(output))
+            typer.echo(f"wrote {info['pooled']} (+metadata.json)")
+        else:
+            raise typer.BadParameter(f"unsupported format {fmt!r}; use json, csv or npy")

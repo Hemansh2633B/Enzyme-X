@@ -66,6 +66,8 @@ def init_database(settings: Settings | None = None) -> Engine:
     Alembic migrations are the canonical schema path; this helper creates the
     schema directly for fresh local databases and is also used by tests.
     """
+    import enzyme_x.database.protein_models  # noqa: F401 - register Phase 2 tables
+
     engine, _ = create_engine_and_sessionmaker(settings)
     Base.metadata.create_all(engine)
     return engine

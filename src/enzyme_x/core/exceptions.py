@@ -43,3 +43,23 @@ class NotFoundError(EnzymeXError):
         self.resource = resource
         self.identifier = identifier
         super().__init__(f"{resource} not found: {identifier!r}")
+
+
+class ProteinModelError(EnzymeXError):
+    """Base for protein-model (Phase 2) failures."""
+
+
+class ModelNotInstalledError(ProteinModelError):
+    """Raised when torch/transformers are not installed (optional extra)."""
+
+
+class ModelLoadError(ProteinModelError):
+    """Raised when a model cannot be loaded (device, weights, revision)."""
+
+
+class ModelInferenceError(ProteinModelError):
+    """Raised when embedding inference fails."""
+
+
+class StructureError(EnzymeXError):
+    """Raised when structural retrieval/parsing fails."""
