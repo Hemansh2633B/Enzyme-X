@@ -5,19 +5,25 @@ Optional deployment authentication plus always-on hardening:
 - **Authentication (opt-in):** when ``ENZYME_X_API_KEYS_JSON`` maps API keys
   to roles, requests must present `X-API-Key` (or `Authorization: Bearer`).
   Roles rank ``readonly < researcher < reviewer < admin``. Reads require
-  ``readonly``; mutations require ``researcher``; review/promotion/apply/
-  rollback/approve actions require ``reviewer``. With no keys configured the
-  API stays in local single-user mode (a startup warning fires in
-  ``production`` environments).
+  ``readonly``; mutations require ``researcher``; the privileged actions
+  enumerated in the explicit route policy table below (review, promote,
+  apply, rollback, champion selection) require ``reviewer``. Malformed
+  ``ENZYME_X_API_KEYS_JSON`` fails startup (fail closed). With no keys
+  configured the API stays in local single-user mode (a startup warning
+  fires in ``production`` environments).
 - **Always on:** request-id correlation, access logging (no bodies/keys),
-  body-size limit (413), per-IP fixed-window rate limits (429), security
-  response headers, and dependency-free Prometheus-style metrics counters.
+  body-size limit enforced both from Content-Length and while consuming
+  the request stream (413), per-IP fixed-window rate limits (429) keyed by
+  the trusted-proxy-aware client IP, security response headers, and
+  dependency-free Prometheus-style metrics counters.
 
 Health/meta endpoints stay public so probes work either way.
 """
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import secrets
 import time
 import uuid
@@ -33,18 +39,40 @@ from enzyme_x.logging import get_logger, request_id_var
 _LOG = get_logger("enzyme_x.api")
 
 ROLE_RANK = {"readonly": 0, "researcher": 1, "reviewer": 2, "admin": 3}
-_REVIEWER_MARKERS = ("/review", "/promote", "/apply", "/rollback", "/approve")
+# Explicit per-route authorization policy: (method, full-path pattern) pairs
+# requiring the reviewer role. This table is the source of truth — do not
+# §nfer privileges from URL substrings. A unit test audits this table
+# against the registered FastAPI routes so a new privileged endpoint cannot
+# slip §n unreviewed.
+_REVIEWER_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (method, re.compile(pattern))
+    for method, pattern in (
+        ("POST", r"/api/v1/evidence/[^/]+/review"),
+        ("POST", r"/api/v1/evidence/imports/[^/]+/records/[^/]+/review"),
+        ("POST", r"/api/v1/evidence/imports/[^/]+/review"),
+        ("POST", r"/api/v1/evidence/imports/[^/]+/promote"),
+        ("POST", r"/api/v1/prediction/models/champion"),
+        ("POST", r"/api/v1/prediction/models/[^/]+/promote"),
+        ("POST", r"/api/v1/research/claims/[^/]+/review"),
+        ("POST", r"/api/v1/research/claims/[^/]+/apply"),
+        ("POST", r"/api/v1/research/claims/[^/]+/rollback"),
+        ("POST", r"/api/v1/research/sessions/[^/]+/promote-champion"),
+        ("POST", r"/api/v1/research/models/[^/]+/promote"),
+        ("POST", r"/api/v1/active-learning/recommendations/[^/]+/candidates/[^/]+/review"),
+    )
+)
 _PUBLIC_PREFIXES = ("/health", "/docs", "/redoc", "/openapi.json")
 _PUBLIC_EXACT = {"/", "/api/v1/health", "/api/v1/meta/version"}
 
 
 def required_role(method: str, path: str) -> str:
-    """Minimum role for a request (method + path based classification)."""
-    if method.upper() in {"GET", "HEAD", "OPTIONS"}:
+    """Minimum role for a request, resolved from the explicit route policy."""
+    upper = method.upper()
+    for route_method, pattern in _REVIEWER_ROUTES:
+        if upper == route_method and pattern.fullmatch(path):
+            return "reviewer"
+    if upper in {"GET", "HEAD", "OPTIONS"}:
         return "readonly"
-    lowered = path.lower()
-    if any(marker in lowered for marker in _REVIEWER_MARKERS):
-        return "reviewer"
     return "researcher"
 
 
@@ -54,13 +82,41 @@ def is_public_path(path: str) -> bool:
     return any(path.startswith(prefix) for prefix in _PUBLIC_PREFIXES)
 
 
-def _client_ip(request: Request) -> str:
+def _is_trusted_proxy(
+    address: str,
+    networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...],
+) -> bool:
+    if not networks:
+        return False
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return any(ip.version == network.version and ip in network for network in networks)
+
+
+def client_ip(
+    request: Request,
+    trusted_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (),
+) -> str:
+    """Derive the client address used for rate limiting.
+
+    ``X-Forwarded-For`` is honoured only when the direct peer is a configured
+    trusted proxy (``ENZYME_X_TRUSTED_PROXIES``). The chain is then walked
+    right-to-left, skipping trusted hops, so a client-supplied spoofed first
+    entry is ignored. Untrusted peers always rate-limit by their own address.
+    """
+    peer = request.client.host if request.client is not None else "unknown"
+    if not _is_trusted_proxy(peer, trusted_networks):
+        return peer
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    if request.client is not None:
-        return request.client.host
-    return "unknown"
+    if not forwarded:
+        return peer
+    chain = [part.strip() for part in forwarded.split(",") if part.strip()]
+    for address in reversed(chain):
+        if not _is_trusted_proxy(address, trusted_networks):
+            return address
+    return chain[0] if chain else peer
 
 
 class SecurityMiddleware(BaseHTTPMiddleware):
@@ -76,6 +132,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         self._settings = settings
         self._metrics = metrics
         self._key_roles = settings.api_key_roles()
+        self._trusted_networks = settings.trusted_proxy_networks()
         self._buckets: dict[tuple[str, str, int], int] = {}
 
     # -- helpers ------------------------------------------------------------
@@ -101,7 +158,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         if limit <= 0:
             return False
         window = int(time.time() // 60)
-        key = (_client_ip(request), "mut" if mutating else "all", window)
+        key = (client_ip(request, self._trusted_networks), "mut" if mutating else "all", window)
         count = self._buckets.get(key, 0) + 1
         self._buckets[key] = count
         if len(self._buckets) > 10000:  # opportunistic prune of stale windows
@@ -146,6 +203,21 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                         403, f"role {role!r} may not perform this operation", request_id
                     )
                 request.state.role = role
+
+            # Streaming body-size limit: count bytes as they are consumed so
+            # chunked bodies without a Content-Length header are capped too.
+            # The buffered bytes (never more than the limit) are stored as the
+            # cached body, which Starlette replays to downstream handlers.
+            if mutating:
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in request.stream():
+                    total += len(chunk)
+                    if total > settings.max_request_bytes:
+                        return self._error(413, "request body too large", request_id)
+                    chunks.append(chunk)
+                request._body = b"".join(chunks)
+                request._stream_consumed = False
 
             # Rate limiting.
             if self._rate_limited(request, mutating=mutating):

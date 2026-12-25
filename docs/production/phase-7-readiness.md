@@ -38,7 +38,7 @@ environments. Nothing known is broken or stubbed.
 ## Residual risks carried to 1.0 (explicit, accepted)
 
 1. Docker image builds/runtime unverified — runbook in `docker.md`.
-2. Remote CI (GitHub Actions) first observed run pending; blocker = merge to `main` or first tag.
+2. Remote CI (GitHub Actions): **verified** — the first PR run completed after CI fixes (interpreter pinning via setup-python, dependency vulnerability upgrades, scoped pip-audit); all five jobs green (quality 3.11/3.12, frontend, security audit, package build). Docker builds and live PostgreSQL (items 1 and 3) remain the open items.
 3. PostgreSQL live paths (driver, dump/restore, FK parity) code-complete, sandbox-untested.
 4. API-key auth is a trusted-network control (TLS termination external); no sessions/JWT by design.
 5. Pickle model artifacts remain code-executing by nature — now checksum-verified + confined; never load unregistered artifacts.
@@ -49,6 +49,6 @@ environments. Nothing known is broken or stubbed.
 
 **RELEASE CANDIDATE READY** — the codebase is feature-complete for the
 1.0 scope, security-hardened with tested controls, reproducibly packaged,
-and honestly documented. Promote to STABLE after: one green remote CI run,
-one verified Docker build, one live-PostgreSQL restore drill, and the
-owner's release authorization.
+and honestly documented. Promote to STABLE after: one verified Docker
+build, one live-PostgreSQL restore drill, and the owner's release
+authorization. (The green remote CI run is done — see item 2 above.)
