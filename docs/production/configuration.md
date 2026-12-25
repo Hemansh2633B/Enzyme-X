@@ -18,9 +18,10 @@ DB passwords) must only ever come from the environment — never commit them.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ENZYME_X_API_KEYS_JSON` | unset (auth off) | JSON `{"key":"role"}`; roles readonly<researcher<reviewer<admin |
+| `ENZYME_X_API_KEYS_JSON` | unset (auth off) | JSON `{"key":"role"}`; roles readonly<researcher<reviewer<admin. Malformed non-empty values fail startup (fail closed) |
+| `ENZYME_X_TRUSTED_PROXIES` | empty (trust none) | comma-separated proxy IPs/CIDRs whose X-Forwarded-For is trusted for rate limiting; malformed values fail startup |
 | `ENZYME_X_CORS_ORIGINS` | empty (off) | comma-separated allowed origins |
-| `ENZYME_X_MAX_REQUEST_BYTES` | 67108864 | HTTP body cap → 413 |
+| `ENZYME_X_MAX_REQUEST_BYTES` | 67108864 | HTTP body cap → 413 (enforced via Content-Length and during streamed/chunked consumption) |
 | `ENZYME_X_MAX_IMPORT_BYTES` | 26214400 | decoded evidence import cap |
 | `ENZYME_X_RATE_LIMIT_PER_MINUTE` | 600 | per-IP request cap (0=off) |
 | `ENZYME_X_MUTATION_RATE_LIMIT_PER_MINUTE` | 120 | per-IP mutating-request cap (0=off) |

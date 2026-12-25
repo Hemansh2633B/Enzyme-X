@@ -1,30 +1,49 @@
 # Enzyme-X deployment profiles (Phase 7, §10).
 #
-# Default (local/shared, SQLite):
+# There is ONE backend service (`api`) for both database profiles, so the
+# nginx upstream `api:8000` in docker/nginx.conf is correct either way.
+# Only the database differs:
+#
+# Default (SQLite on the enzyme_data volume):
 #   docker compose -f compose/compose.yaml up --build
-# With PostgreSQL:
+#
+# With PostgreSQL (set the variables in your shell or a local .env first):
+#   export POSTGRES_PASSWORD='choose-a-strong-password'
+#   export INSTALL_POSTGRES_EXTRA=1
+#   export ENZYME_X_DATABASE_URL="postgresql+psycopg://enzyme:${POSTGRES_PASSWORD}@postgres:5432/enzyme_x"
 #   docker compose -f compose/compose.yaml --profile postgres up --build
+#
 # Worker shell for one-off CLI/training jobs:
 #   docker compose -f compose/compose.yaml --profile worker run --rm worker enzyme-x --help
 #
 # Secrets: set ENZYME_X_API_KEYS_JSON (JSON {"key":"role"}) and, for
 # PostgreSQL, POSTGRES_PASSWORD in your shell or a local .env (never commit).
+# Behind the bundled nginx, set ENZYME_X_TRUSTED_PROXIES to the Docker
+# network source CIDR of the web container if you need true-client-IP
+# rate limiting (otherwise requests are rate-limited by the proxy peer IP).
 services:
   api:
     build:
       context: ..
       dockerfile: docker/Dockerfile.api
+      args:
+        # Set to 1 when ENZYME_X_DATABASE_URL points at PostgreSQL.
+        INSTALL_POSTGRES_EXTRA: "${INSTALL_POSTGRES_EXTRA:-0}"
     environment:
       ENZYME_X_DATA_DIR: /data
       ENZYME_X_ENVIRONMENT: production
       ENZYME_X_API_KEYS_JSON: ${ENZYME_X_API_KEYS_JSON:-}
       ENZYME_X_CORS_ORIGINS: ${ENZYME_X_CORS_ORIGINS:-}
+      ENZYME_X_TRUSTED_PROXIES: ${ENZYME_X_TRUSTED_PROXIES:-}
       ENZYME_X_DATABASE_URL: ${ENZYME_X_DATABASE_URL:-sqlite:////data/enzyme_x.db}
     ports:
       - "8000:8000"
     volumes:
       - enzyme_data:/data
-    profiles: ["sqlite"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
 
   web:
     build:
@@ -34,27 +53,6 @@ services:
       - "8080:80"
     depends_on:
       - api
-    profiles: ["sqlite", "postgres"]
-
-  api-postgres:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.api
-      args:
-        INSTALL_POSTGRES_EXTRA: "1"
-    environment:
-      ENZYME_X_DATA_DIR: /data
-      ENZYME_X_ENVIRONMENT: production
-      ENZYME_X_API_KEYS_JSON: ${ENZYME_X_API_KEYS_JSON:-}
-      ENZYME_X_DATABASE_URL: postgresql+psycopg://enzyme:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/enzyme_x
-    ports:
-      - "8000:8000"
-    volumes:
-      - enzyme_data:/data
-    depends_on:
-      postgres:
-        condition: service_healthy
-    profiles: ["postgres"]
 
   postgres:
     image: postgres:16-alpine
