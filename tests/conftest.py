@@ -1,0 +1,254 @@
+"""Shared test fixtures.
+
+All tests run offline: external APIs are mocked with ``respx`` using
+fixtures transcribed from the real PAZy / UniProt / Europe PMC response
+schemas. No test depends on the network (``network`` marker is opt-in).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from sqlalchemy.orm import Session
+
+import enzyme_x.database.intelligence_models  # noqa: F401 - Phase 5+6 tables
+import enzyme_x.database.prediction_models  # noqa: F401 - Phase 3 tables
+import enzyme_x.database.protein_models  # noqa: F401 - Phase 2 tables
+import enzyme_x.database.research_models  # noqa: F401 - Phase 4 tables
+from enzyme_x.config import Settings
+from enzyme_x.database.models import Base
+from enzyme_x.database.session import create_engine_and_sessionmaker
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def load_fixture(name: str):
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+@pytest.fixture()
+def settings(tmp_path: Path) -> Settings:
+    return Settings(
+        environment="test",
+        data_dir=tmp_path / "data",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        request_timeout=5.0,
+        retry_count=2,
+        rate_limit_backoff=0.01,
+    )
+
+
+@pytest.fixture()
+def session_factory(settings: Settings):
+    engine, factory = create_engine_and_sessionmaker(settings)
+    Base.metadata.create_all(engine)
+    yield factory
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+@pytest.fixture()
+def db(session_factory) -> Iterator[Session]:
+    session = session_factory()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+@pytest.fixture()
+def pazy_page() -> dict:
+    return load_fixture("pazy_proteins_page.json")
+
+
+@pytest.fixture()
+def pazy_detail() -> dict:
+    return load_fixture("pazy_protein_detail.json")
+
+
+@pytest.fixture()
+def uniprot_entry() -> dict:
+    return load_fixture("uniprot_entry.json")
+
+
+@pytest.fixture()
+def europepmc_search() -> dict:
+    return load_fixture("europepmc_search.json")
+
+
+@pytest.fixture()
+def pazy_assays() -> dict:
+    return load_fixture("pazy_assays.json")
+
+
+@pytest.fixture()
+def rcsb_entry() -> dict:
+    return load_fixture("rcsb_entry_5XJH.json")
+
+
+@pytest.fixture()
+def rcsb_entity() -> dict:
+    return load_fixture("rcsb_polymer_entity_5XJH_1.json")
+
+
+@pytest.fixture()
+def alphafold_prediction() -> list:
+    return load_fixture("alphafold_prediction_A0A0K8P6T7.json")
+
+
+# 50-residue synthetic-but-consistent sequence (matches uniprot_entry fixture).
+FIXTURE_SEQUENCE = "MKTAYIAKQRQISFVKSHFSRQDILDLWIYHTQGYFPDPTNSRYQQKIKD"
+
+
+@pytest.fixture()
+def make_protein(db):
+    """Factory creating a stored protein via the Phase 1 ingestion service."""
+    from enzyme_x.core.schemas import ProteinRecord
+    from enzyme_x.services.ingestion import IngestionService
+
+    counter = {"n": 0}
+
+    def _make(
+        *,
+        accession: str = "A0A0K8P6T7",
+        sequence: str | None = FIXTURE_SEQUENCE,
+        name: str = "FixturePETase",
+        source: str = "uniprot",
+    ):
+        counter["n"] += 1
+        record = ProteinRecord(
+            source=source,
+            source_id=accession,
+            uniprot_accession=accession,
+            name=name,
+            sequence=sequence,
+        )
+        protein, _created = IngestionService(db).upsert_protein(record, commit=True)
+        return protein
+
+    return _make
+
+
+@pytest.fixture()
+def tiny_pdb(tmp_path: Path) -> Path:
+    """Synthetic 8-residue PDB (first 8 residues of FIXTURE_SEQUENCE).
+
+    CA atoms only; B-factor column carries values 95/92/88/45/40/78/90/93 so
+    tests can verify pLDDT-vs-B-factor namespace handling. Test data only —
+    not a representation of any real structure.
+    """
+    three = {
+        "A": "ALA",
+        "R": "ARG",
+        "N": "ASN",
+        "D": "ASP",
+        "C": "CYS",
+        "E": "GLU",
+        "Q": "GLN",
+        "G": "GLY",
+        "H": "HIS",
+        "I": "ILE",
+        "L": "LEU",
+        "K": "LYS",
+        "M": "MET",
+        "F": "PHE",
+        "P": "PRO",
+        "S": "SER",
+        "T": "THR",
+        "W": "TRP",
+        "Y": "TYR",
+        "V": "VAL",
+    }
+    bfac = [95.0, 92.0, 88.0, 45.0, 40.0, 78.0, 90.0, 93.0]
+    lines = ["HEADER    SYNTHETIC TEST FIXTURE", "EXPDTA    SYNTHETIC"]
+    for i, aa in enumerate(FIXTURE_SEQUENCE[:8]):
+        lines.append(
+            f"ATOM  {i + 1:>5}  CA  {three[aa]:<3} A{i + 1:>4}    "
+            f"{i * 3.8:8.3f}{0.0:8.3f}{0.0:8.3f}  1.00{bfac[i]:6.2f}           C"
+        )
+    lines.append("TER")
+    path = tmp_path / "tiny.pdb"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture()
+def tiny_cif(tmp_path: Path) -> Path:
+    """Synthetic 8-residue mmCIF twin of ``tiny_pdb`` (same CA/B-factor data)."""
+    three = {
+        "A": "ALA",
+        "R": "ARG",
+        "N": "ASN",
+        "D": "ASP",
+        "C": "CYS",
+        "E": "GLU",
+        "Q": "GLN",
+        "G": "GLY",
+        "H": "HIS",
+        "I": "ILE",
+        "L": "LEU",
+        "K": "LYS",
+        "M": "MET",
+        "F": "PHE",
+        "P": "PRO",
+        "S": "SER",
+        "T": "THR",
+        "W": "TRP",
+        "Y": "TYR",
+        "V": "VAL",
+    }
+    bfac = [95.0, 92.0, 88.0, 45.0, 40.0, 78.0, 90.0, 93.0]
+    cols = [
+        "group_PDB",
+        "id",
+        "type_symbol",
+        "label_atom_id",
+        "label_alt_id",
+        "label_comp_id",
+        "label_asym_id",
+        "label_entity_id",
+        "label_seq_id",
+        "pdbx_PDB_ins_code",
+        "Cartn_x",
+        "Cartn_y",
+        "Cartn_z",
+        "occupancy",
+        "B_iso_or_equiv",
+        "auth_seq_id",
+        "auth_comp_id",
+        "auth_asym_id",
+        "auth_atom_id",
+        "pdbx_PDB_model_num",
+    ]
+    lines = ["data_tiny", "_entry.id tiny", "loop_", *[f"_atom_site.{c}" for c in cols]]
+    for i, aa in enumerate(FIXTURE_SEQUENCE[:8]):
+        row = [
+            "ATOM",
+            str(i + 1),
+            "C",
+            "CA",
+            ".",
+            three[aa],
+            "A",
+            "1",
+            str(i + 1),
+            ".",
+            f"{i * 3.8:.3f}",
+            "0.0",
+            "0.0",
+            "1.00",
+            f"{bfac[i]:.2f}",
+            str(i + 1),
+            three[aa],
+            "A",
+            "CA",
+            "1",
+        ]
+        lines.append(" ".join(row))
+    lines.append("#")
+    path = tmp_path / "tiny.cif"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path

@@ -1,0 +1,26 @@
+[
+  {
+    "entryId": "AF-A0A0K8P6T7-F1",
+    "modelEntityId": "AF-A0A0K8P6T7-F1",
+    "latestVersion": 6,
+    "allVersions": [1, 2, 3, 4, 5, 6],
+    "sequence": "MKTAYIAKQRQISFVKSHFSRQDILDLWIYHTQGYFPDPTNSRYQQKIKD",
+    "uniprotSequence": "MKTAYIAKQRQISFVKSHFSRQDILDLWIYHTQGYFPDPTNSRYQQKIKD",
+    "sequenceChecksum": "01f2200f7ee015f602c95dce750c632d",
+    "cifUrl": "https://alphafold.ebi.ac.uk/files/AF-A0A0K8P6T7-F1-model_v6.cif",
+    "pdbUrl": "https://alphafold.ebi.ac.uk/files/AF-A0A0K8P6T7-F1-model_v6.pdb",
+    "bcifUrl": "https://alphafold.ebi.ac.uk/files/AF-A0A0K8P6T7-F1-model_v6.bcif",
+    "paeDocUrl": "https://alphafold.ebi.ac.uk/files/AF-A0A0K8P6T7-F1-predicted_aligned_error_v6.json",
+    "plddtDocUrl": "https://alphafold.ebi.ac.uk/files/AF-A0A0K8P6T7-F1-confidence_v6.json",
+    "globalMetricValue": 94.19,
+    "fractionPlddtVeryLow": 0.024,
+    "fractionPlddtLow": 0.069,
+    "fractionPlddtConfident": 0.003,
+    "fractionPlddtVeryHigh": 0.903,
+    "uniprotAccession": "A0A0K8P6T7",
+    "uniprotStart": 1,
+    "uniprotEnd": 50,
+    "gene": "petase",
+    "taxId": 193569
+  }
+]

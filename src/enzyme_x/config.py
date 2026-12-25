@@ -1,0 +1,355 @@
+"""Application configuration for Enzyme-X.
+
+Configuration is environment-driven (``.env`` or real environment variables).
+All values are optional and fall back to sensible defaults. No credentials are
+required for public source access (PAZy, UniProt, Europe PMC).
+
+The settings object can also be constructed directly with keyword arguments,
+which makes it trivial to override paths in tests without touching the
+environment.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_data_dir() -> Path:
+    """Resolve a writable data directory.
+
+    Order of preference:
+    1. ``ENZYME_X_DATA_DIR`` if set.
+    2. A ``./data`` directory inside the project root (when run from a checkout).
+    3. ``~/.enzyme-x`` as a last resort.
+    """
+    env = os.environ.get("ENZYME_X_DATA_DIR")
+    if env:
+        return Path(env).expanduser().resolve()
+    here = Path(__file__).resolve().parents[2]
+    candidate = here / "data"
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        return candidate
+    except (OSError, PermissionError):
+        fallback = Path.home() / ".enzyme-x"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
+class Settings(BaseSettings):
+    """Enzyme-X runtime settings.
+
+    All settings are prefixed with ``ENZYME_X_`` in the environment.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="ENZYME_X_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    environment: str = Field(default="development", description="development | test | production")
+    log_level: str = Field(default="INFO", description="Logging level")
+
+    data_dir: Path = Field(default_factory=_default_data_dir)
+
+    database_url: str | None = Field(
+        default=None,
+        description="SQLAlchemy URL. Defaults to a SQLite file inside data_dir.",
+    )
+
+    # Network reliability
+    request_timeout: float = Field(default=30.0, description="HTTP request timeout (seconds)")
+    retry_count: int = Field(default=4, description="Max retries with exponential backoff")
+    rate_limit_backoff: float = Field(default=5.0, description="Backoff seconds on HTTP 429")
+    max_records: int = Field(
+        default=0, description="Max records to retrieve per sync (0 = unlimited)"
+    )
+    verify_ssl: bool = Field(default=True, description="Verify TLS certificates for HTTPX")
+
+    # -- Protein intelligence (Phase 2) -------------------------------------
+    # Default protein language model. Weights are downloaded lazily (only
+    # when embeddings are requested) into derived/models and are never
+    # committed to Git. Set protein_local_files_only to disable downloads.
+    protein_model_id: str = Field(
+        default="facebook/esm2_t33_650M_UR50D",
+        description="Default protein model id (ESM-2 650M flagship).",
+    )
+    protein_model_revision: str | None = Field(
+        default=None, description="Pinned model revision (commit hash); None = resolve latest"
+    )
+    protein_device: str = Field(default="auto", description="auto | cpu | cuda | cuda:N")
+    protein_dtype: str = Field(default="auto", description="auto | float32 | float16 | bfloat16")
+    protein_batch_size: int = Field(default=4, description="Inference batch size")
+    protein_max_residues_per_window: int = Field(
+        default=1000, description="Max residues per embedding window"
+    )
+    protein_window_overlap: int = Field(
+        default=128, description="Overlap (residues) between windows for long sequences"
+    )
+    protein_pooling: str = Field(default="mean", description="mean | max")
+    protein_layer: int | None = Field(
+        default=None, description="Transformer layer index; None = last hidden layer"
+    )
+    protein_save_residue_embeddings: bool = Field(
+        default=False, description="Persist residue-level embeddings"
+    )
+    protein_local_files_only: bool = Field(
+        default=False, description="Never download model weights (local cache only)"
+    )
+    # Alternative PLM backends + structure-aware tokens (advanced models).
+    saprot_tokens_file: Path | None = Field(
+        default=None,
+        description="TSV file: UniProt accession <TAB> SaProt 3Di structure tokens",
+    )
+    saprot_trust_remote_code: bool = Field(
+        default=False,
+        description="Allow trust_remote_code when loading SaProt weights (off by default)",
+    )
+    # External structure/interaction tools (subprocess runners; optional).
+    openfold3_path: str | None = Field(
+        default=None, description="Path to run_openfold executable (default: from PATH)"
+    )
+    boltz_path: str | None = Field(
+        default=None, description="Path to boltz executable (default: from PATH)"
+    )
+    boltz_use_msa_server: bool = Field(
+        default=False,
+        description="Let Boltz build MSAs via its server (network) instead of single-sequence mode",
+    )
+    structure_tool_timeout_seconds: float = Field(
+        default=3600.0, description="Timeout for OpenFold3/Boltz subprocess runs"
+    )
+
+    # Prediction / regression (Phase 3). All optional; CPU-only by design.
+    prediction_random_seed: int = Field(default=42, description="Seed for splits and training")
+
+    # Autonomous research (Phase 4). LLM use is off unless an OpenAI-compatible
+    # endpoint + model are configured (llm_* above); deterministic mode is default.
+    research_max_iterations: int = Field(default=3, description="Max EGIR rounds per session")
+    research_max_searches_per_iteration: int = Field(
+        default=10, description="Bounded literature searches per iteration"
+    )
+    research_max_publications_per_iteration: int = Field(
+        default=25, description="Bounded publications processed per iteration"
+    )
+    research_max_llm_calls_per_session: int = Field(
+        default=50, description="Hard LLM-call budget per research session"
+    )
+    research_max_retries: int = Field(default=2, description="Max retries per agent task")
+    research_request_timeout: float = Field(
+        default=120.0, description="Provider/search request timeout seconds"
+    )
+    research_auto_promote_champion: bool = Field(
+        default=False,
+        description="Allow auto-promotion when Phase 3 criteria pass (default: human review)",
+    )
+    research_promotion_margin: float = Field(
+        default=0.02, description="Min relative OOF RMSE improvement to promote"
+    )
+    research_plateau_rounds: int = Field(
+        default=2, description="Consecutive no-progress rounds before termination"
+    )
+    prediction_min_observations: int = Field(
+        default=30, description="Min aggregated observations to consider training eligible"
+    )
+    prediction_min_proteins: int = Field(
+        default=10, description="Min independent proteins for training eligibility"
+    )
+    prediction_min_publications: int = Field(
+        default=3, description="Min publications for training eligibility"
+    )
+    prediction_sequence_identity_threshold: float = Field(
+        default=0.9,
+        description="Sequence-similarity threshold for leakage-safe clustering",
+    )
+    prediction_mmseqs2_path: str | None = Field(
+        default=None, description="Optional path to an mmseqs2 binary (else greedy fallback)"
+    )
+
+    # Optional local LLM (OpenAI-compatible). Leave blank to disable.
+    llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
+    llm_model: str | None = Field(default=None, description="Model identifier")
+    llm_api_key: str | None = Field(default=None, description="Optional API key")
+    llm_extra_headers: str | None = Field(
+        default=None, description="Optional JSON object string of extra headers"
+    )
+
+    # -- Deployment security & operations (Phase 7) --------------------------
+    # API keys for network deployments: JSON object {"<key>": "<role>"} with
+    # roles readonly < researcher < reviewer < admin. When unset/empty the API
+    # runs in local single-user mode (no authentication). Never commit real keys.
+    api_keys_json: str | None = Field(
+        default=None, description="JSON object mapping API keys to roles (Phase 7)"
+    )
+    cors_origins: str = Field(
+        default="", description="Comma-separated CORS origins (empty = CORS disabled)"
+    )
+    max_request_bytes: int = Field(
+        default=64 * 1024 * 1024, description="Max HTTP request body size in bytes (413 beyond)"
+    )
+    max_import_bytes: int = Field(
+        default=25 * 1024 * 1024, description="Max decoded evidence-import file size in bytes"
+    )
+    rate_limit_per_minute: int = Field(
+        default=600, description="Requests per minute per client IP (0 = disabled)"
+    )
+    mutation_rate_limit_per_minute: int = Field(
+        default=120, description="Mutating requests/min per IP (0 = disabled)"
+    )
+    allow_private_networks: bool = Field(
+        default=False,
+        description="Allow external retrieval to private/loopback IPs (SSRF guard; default deny)",
+    )
+    log_format: str = Field(default="text", description="Log format: text | json")
+
+    @model_validator(mode="after")
+    def _derive_paths(self) -> Settings:
+        # Ensure data_dir exists and derive sub-directories.
+        self.data_dir = Path(self.data_dir).expanduser().resolve()
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        for sub in ("cache", "raw", "datasets"):
+            (self.data_dir / sub).mkdir(parents=True, exist_ok=True)
+        for sub_path in (
+            Path("derived") / "models",
+            Path("derived") / "embeddings",
+            Path("derived") / "structures",
+            Path("derived") / "feature_sets",
+            Path("derived") / "prediction" / "datasets",
+            Path("derived") / "prediction" / "models",
+            Path("derived") / "prediction" / "runs",
+            Path("derived") / "research",
+        ):
+            (self.data_dir / sub_path).mkdir(parents=True, exist_ok=True)
+        return self
+
+    @property
+    def database_path(self) -> Path:
+        if self.database_url and self.database_url.startswith("sqlite"):
+            path_part = self.database_url.split("sqlite:///")[1]
+            return Path(path_part).expanduser().resolve()
+        return self.data_dir / "enzyme_x.db"
+
+    def api_key_roles(self) -> dict[str, str]:
+        """Parse ``api_keys_json`` into {key: normalised_role}; {} = auth disabled."""
+        if not self.api_keys_json:
+            return {}
+        try:
+            parsed = json.loads(self.api_keys_json)
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(parsed, dict):
+            return {}
+        roles = {"readonly", "researcher", "reviewer", "admin"}
+        out: dict[str, str] = {}
+        for key, role in parsed.items():
+            role_text = str(role).lower()
+            out[str(key)] = role_text if role_text in roles else "readonly"
+        return out
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return f"sqlite:///{self.data_dir / 'enzyme_x.db'}"
+
+    @property
+    def cache_dir(self) -> Path:
+        return self.data_dir / "cache"
+
+    @property
+    def raw_dir(self) -> Path:
+        return self.data_dir / "raw"
+
+    @property
+    def datasets_dir(self) -> Path:
+        return self.data_dir / "datasets"
+
+    @property
+    def derived_dir(self) -> Path:
+        return self.data_dir / "derived"
+
+    @property
+    def protein_models_dir(self) -> Path:
+        """Local cache directory for protein model weights (never in Git)."""
+        return self.derived_dir / "models"
+
+    @property
+    def embeddings_dir(self) -> Path:
+        return self.derived_dir / "embeddings"
+
+    @property
+    def structures_dir(self) -> Path:
+        return self.derived_dir / "structures"
+
+    @property
+    def feature_sets_dir(self) -> Path:
+        return self.derived_dir / "feature_sets"
+
+    @property
+    def prediction_dir(self) -> Path:
+        return self.derived_dir / "prediction"
+
+    @property
+    def prediction_datasets_dir(self) -> Path:
+        return self.prediction_dir / "datasets"
+
+    @property
+    def prediction_models_dir(self) -> Path:
+        return self.prediction_dir / "models"
+
+    @property
+    def prediction_runs_dir(self) -> Path:
+        return self.prediction_dir / "runs"
+
+    @property
+    def research_dir(self) -> Path:
+        return self.derived_dir / "research"
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.llm_base_url and self.llm_model)
+
+    def llm_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if not self.llm_extra_headers:
+            return headers
+        import json
+
+        try:
+            parsed = json.loads(self.llm_extra_headers)
+            if isinstance(parsed, dict):
+                headers.update({str(k): str(v) for k, v in parsed.items()})
+        except (ValueError, TypeError):
+            pass
+        return headers
+
+    def model_dump_public(self) -> dict[str, Any]:
+        """Return settings safe to log (no secrets)."""
+        data = self.model_dump()
+        data.pop("llm_api_key", None)
+        return data
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return a cached :class:`Settings` instance."""
+    return Settings()
+
+
+def reset_settings_cache() -> None:
+    """Clear the cached settings (used by tests)."""
+    get_settings.cache_clear()

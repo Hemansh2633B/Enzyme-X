@@ -1,0 +1,198 @@
+# Changelog
+
+All notable changes to Enzyme-X are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/); versions
+follow [Semantic Versioning](https://semver.org/).
+
+## [1.0.0-rc1] — Phases 5+6 (intelligence layer) and Phase 7 (production hardening)
+
+### Added
+
+- **Knowledge graph** (migration `301028cf559a`): typed entities/relationships
+  with per-edge provenance, diff-based incremental sync, bounded queries with
+  path explanations, NetworkX analytics, quality reports.
+- **Research intelligence dashboard**: React+TypeScript+Vite frontend (9 views,
+  Cytoscape graph explorer, light/dark themes) over live `/dashboard/*`
+  statistics APIs; predictions always labelled computational.
+- **Active learning**: candidate pools over stored proteins, five transparent
+  acquisition components, six strategies, persisted reproducible runs, human
+  reviews, offline true-label simulation with inconclusive guard.
+- **Evidence integration**: CSV/TSV/JSON imports with raw-file preservation +
+  SHA-256, explicit schema mapping, validation, review, promotion to trusted
+  experiments, immutable dataset-version changes with diffs.
+- **Production hardening**: optional API-key authentication with roles
+  (readonly/researcher/reviewer/admin), SSRF URL guard, upload size limits,
+  checksum-verified model artifact loading with path confinement, rate
+  limiting, security headers, structured (JSON) logging with secret
+  redaction, `/health/live|ready|dependencies` splits, `/metrics`,
+  `/api/v1/meta/version`, SQLite FK enforcement, cross-table integrity
+  checks (`enzyme-x database integrity`), backup/restore commands,
+  reproducibility bundles (`enzyme-x prediction bundle|replay-check`),
+  Docker + Compose profiles, CI security/package/frontend jobs, release
+  workflow with CycloneDX SBOM + checksums, single-source versioning.
+
+### Notes
+
+- Phase 6 evidence-record review CLI is `enzyme-x evidence review-record`
+  (Phase 1 keeps `evidence review` for claims).
+- Authentication is opt-in for shared deployments; local single-user mode
+  is unchanged. No breaking API/schema changes in 1.0.0-rc1.
+
+## [Unreleased]
+
+### Added
+
+- Phase 4 autonomous research (`enzyme_x.research` orchestrator +
+  `enzyme_x.research_agents`, migration `79ba096aca52`, 13 tables):
+  resumable EGIR sessions/iterations with deterministic knowledge-gap
+  detection, template-based question planning, bounded Europe PMC retrieval
+  with publication/claim deduplication, staged candidate claims, a
+  deterministic verification + data-quality-audit pipeline (endpoint/unit/
+  duplicate/contradiction checks), dataset-change proposals, and per-area
+  progress scorecards (no aggregate grade). Eight agents (supervisor,
+  researcher, protein analyst, extractor, critic, auditor, predictor,
+  synthesizer) with SHA-versioned prompts and strict schemas run
+  deterministically by default; optional OpenAI-compatible providers are
+  budget-capped with every execution recorded, and LLM output is advisory
+  only. Governance keeps humans in charge: review → apply (raw values
+  preserved) → rollback (archive, never delete), champion promotion defaults
+  to human review with a configurable margin, contradictions are stored
+  never hidden, and hypotheses are dataset-relative proposals. New CLI
+  surface: `enzyme-x research query|start|run|status|sessions|gaps|
+  questions|hypotheses|claims|review|apply|rollback|promote|promote-auto|
+  cancel|report` and `enzyme-x agents providers|prompts|explain`; API under
+  `/api/v1/research/*`. Docs: `docs/autonomous-research/` (18 files) and
+  `docs/phase-4-readiness.md`.
+
+- Phase 3 prediction subsystem (`enzyme_x.prediction`, migration
+  `3ec3d483934f`): target registry (`pet_mass_loss`, `tpa_release`,
+  `mhet_release`; oligomer assays ineligible for polymer targets),
+  unit-aware normalization with recorded conversions (unknown/incompatible
+  units and censored values excluded, originals preserved), structured
+  condition extraction, and a versioned dataset engine with replicate
+  aggregation, Phase 2 descriptor/embedding/structure joins (embeddings
+  read-only from cache), sequence clustering (MMseqs2 optional, greedy
+  fallback), and minimum-evidence eligibility gates.
+- Leakage-safe modelling: sequence-cluster / publication /
+  combined-strict grouped CV, locked test sets excluded from selection,
+  diagnostic-only random splits, and fold-fit sklearn pipelines
+  (imputation/scaling/one-hot/PCA inside folds). Model catalog: Dummy
+  baselines, Ridge, ElasticNet, RandomForest, ExtraTrees, SVR,
+  HistGradientBoosting, GaussianProcess, plus optional CatBoost/XGBoost
+  (`prediction`/`modeling` extras). Eight feature-group ablations (A–H).
+- Evaluation & trust layers: OOF MAE/RMSE/median-AE/R²/Spearman/bias with
+  per-cluster/per-publication breakdowns and residual plots; split-conformal
+  prediction intervals (+ forest ensemble spread); applicability-domain
+  assessment (`in_domain|borderline|out_of_domain|insufficient_data`).
+- Append-only run/model registry: every training run (including failures)
+  retained with pickled artifact + SHA-256; champion promotion archives
+  (never deletes) incumbents; served predictions audit-logged.
+- PAZy archive import (`prediction data import-pazy`) resolving the latest
+  snapshot from the official manifest with SHA-256 verification.
+- CLI group `prediction` (targets, audit, data build/list/show, train,
+  runs, models list/show/champion/promote/predict) and FastAPI routes
+  under `/api/v1/prediction/*`. Docs under `docs/prediction/` and
+  `docs/phase-3-readiness.md`.
+
+### Changed
+
+- Default ESM-2 checkpoint upgraded from the 8M model to the flagship
+  `facebook/esm2_t33_650M_UR50D` (650M params, 33 layers, 1280-dim) in
+  settings, `EmbeddingModelConfig`, and `.env.example`. All ESM-2 sizes
+  are now registered as distinct models (`esm2-650m`, `esm2-150m`,
+  `esm2-35m`, `esm2-8m`, `esm2-3b`); selecting a variant by name or full
+  checkpoint id pins that checkpoint, while generic `esm2` follows
+  `ENZYME_X_PROTEIN_MODEL_ID`. Existing 8M embeddings are unaffected
+  (content-addressed by checkpoint revision).
+
+## [0.2.0] — Phase 2 (protein intelligence)
+
+### Added
+
+- Sequence validation & identity: documented normalization (whitespace/
+  case/single trailing `*`), SHA-256 checksums alongside Phase 1 MD5,
+  structured validation reports (ambiguous-residue warnings, invalid-symbol
+  and internal-stop errors, model-capacity warnings), duplicate-sequence
+  grouping, and streaming FASTA read/write preserving originals.
+- Physicochemical feature registry (v1.0.0) + extractor: 43 sequence
+  descriptors (composition, entropy/compression/low-complexity, Biopython
+  ProtParam where standard-only) with per-value provenance and honest
+  `null` missing-value policy.
+- ESM-2 embeddings (`facebook/esm2_t6_8M_UR50D`) via a lazy, CPU-first
+  HF Transformers adapter (`trust_remote_code=False`, resolved-revision
+  recording, dynamic hidden size, BOS/EOS/padding-excluded mean/max
+  pooling), overlapping-window coverage for long sequences with averaged
+  residue reconstruction, an opt-in residue-embedding mode, and a
+  deterministic offline fixture model for CI.
+- Content-addressed embedding store (`.npy` + metadata under
+  `data/derived/embeddings/<model>/<revision>/<sequence_sha256>/`),
+  resumable failure-isolated batches with `model_executions` audit rows,
+  and a model registry (`esm2`, `fixture-test`).
+- RCSB PDB (Search/Data/files APIs) and AlphaFold DB (current prediction
+  API) adapters with cached, checksummed coordinate storage; experimental
+  and predicted structures strictly separated.
+- Structural analysis: Biopython chain parsing, global-alignment residue
+  mapping to stored sequences, coverage/identical-coverage and
+  missing-region ranges, pLDDT summaries for predictions vs B-factor
+  summaries for experimental structures, PAE summaries.
+- Consolidated protein profiles with labelled categories and JSON/CSV/NPY
+  exports carrying provenance checksums.
+- Database: migration `b9311f03f31b` adding `sequence_analyses`,
+  `protein_feature_sets`, `protein_embeddings`, `protein_structures`,
+  `structure_analyses`, `model_executions` (Phase 1 schema untouched).
+- CLI: `proteins validate|analyze|profile`, `features extract`,
+  `embeddings models|info|generate|status`,
+  `structures search|download|analyze|status`,
+  `intelligence report|export`, `doctor --check-protein-models`.
+- API: per-protein `sequence-analysis|features|embeddings|structures|
+  intelligence`, `POST /proteins/{id}/analyze`, structure
+  search/download/analyze actions, `GET /models`,
+  `GET /model-executions`, non-blocking `POST /embeddings/generate`.
+- Optional dependency extras: `protein` (torch/transformers/safetensors),
+  `structure` (Biopython); base install never requires torch and no model
+  weights are committed.
+- Docs: `docs/phase-2-readiness.md` audit + `docs/protein-intelligence/`
+  guide set (12 files).
+
+## [0.1.0] — Phase 1
+
+### Added
+
+- Project foundation: `src/`-layout package (`enzyme_x`), `uv` packaging,
+  Typer CLI entry point `enzyme-x`, environment-based configuration, and
+  structured logging.
+- Source adapters with retry/backoff/caching HTTP client:
+  PAZy (proteins, counts, filters, organisms, substrates, literature,
+  FASTA/CSV/JSON exports, assay dataset download), UniProtKB
+  (accession enrichment), Europe PMC (search, DOI/PMID import, OA full text).
+- PAZy assay dataset importer (schema v4.2) preserving original
+  values/units, dataset version, checksum, and validation reports.
+- Normalized SQLAlchemy model set (proteins, organisms, substrates,
+  publications, experiments, evidence claims, sources, ingestion runs,
+  provenance, imported datasets, annotation conflicts) with Alembic
+  migrations; SQLite default, PostgreSQL-ready.
+- Idempotent ingestion service: strong-identifier upserts, conflict
+  recording, checksum-deduplicated provenance.
+- Research coordinator: topic → PAZy → UniProt → Europe PMC → matching →
+  deterministic evidence extraction → storage, with graceful degradation.
+- Evidence extraction: deterministic extractor + optional local-LLM
+  interface (disabled by default; machine claims always pending review,
+  never experimental ground truth).
+- FastAPI application (`/api/v1`) with validated schemas, pagination,
+  filters, and evidence-review endpoint.
+- CLI commands: `init`, `doctor`, `version`, `sources list|status`,
+  `sync pazy|uniprot`, `literature search|import`, `research`,
+  `proteins list|show`, `evidence list|review`, `datasets list|export|import-pazy-assays`,
+  `database status`, `serve`.
+- Dataset CSV/JSON exporters with SHA-256 checksums; offline demo script
+  (`scripts/demo_offline.py`).
+- Test suite (unit + offline integration, respx-mocked HTTP, real-schema
+  fixtures), GitHub Actions CI (ruff, format, mypy, tests, coverage,
+  migration check), pre-commit config, and documentation under `docs/`.
+
+### Scientific-integrity notes
+
+- Oligomer-only PAZy associations are preserved and never upgraded to
+  polymer-degradation evidence.
+- No unit conversion in Phase 1; original reported values/units retained.
+- No fabricated proteins, sequences, measurements, or publications.

@@ -1,0 +1,711 @@
+"""PAZy experimental dataset engine (Phase 3 §5).
+
+Builds immutable, versioned modelling datasets from Phase 1 ``Experiment``
+records for one registered target at a time. Rules enforced here:
+
+- Original values/units preserved; normalized values are *added* with a
+  recorded conversion method (see ``data.units``).
+- Distinct endpoints/targets are never merged; oligomer-material assays are
+  ineligible for polymer targets (target registry).
+- Unknown/incompatible units and non-numeric/censored values are excluded
+  with explicit reasons — never guessed.
+- Replicates (same protein + publication + normalized conditions) are
+  aggregated into one observation with full provenance; they are never
+  treated as independent proteins.
+- Sequence clusters are computed for leakage-safe grouping (§7).
+- Cached Phase 2 embeddings are reused read-only; this module never runs
+  a transformer (generate embeddings first via the Phase 2 CLI/service).
+- Eligibility gates (minimum observations / proteins / publications) are
+  evaluated and stored; an ineligible build is still persisted with its
+  reasons so the decision trail is auditable.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import re
+import statistics
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from sqlalchemy.orm import Session
+
+from enzyme_x.config import Settings
+from enzyme_x.core.exceptions import EnzymeXError
+from enzyme_x.database.models import Experiment
+from enzyme_x.database.prediction_models import DatasetObservation, PredictionDataset
+from enzyme_x.database.repositories import PredictionRepository, ProteinIntelligenceRepository
+from enzyme_x.prediction.data.conditions import extract_conditions
+from enzyme_x.prediction.data.units import convert
+from enzyme_x.prediction.splits.clustering import cluster_sequences
+from enzyme_x.prediction.targets.registry import get_target, map_endpoint
+from enzyme_x.protein_intelligence.sequence.validation import (
+    normalize_sequence_for_analysis,
+    sequence_sha256,
+)
+
+BUILDER_VERSION = "prediction-dataset-1.0.0"
+AGGREGATIONS = ("median", "mean", "first")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _substrate_abbreviation(experiment: Experiment) -> str | None:
+    substrate = experiment.substrate
+    if substrate is not None:
+        abbr = abbreviation_of(substrate)
+        if abbr:
+            return str(abbr)
+    props = experiment.substrate_properties or {}
+    for key in ("abbreviation", "substrate_abbreviation", "material_abbreviation"):
+        if props.get(key):
+            return str(props[key])
+    material = str(experiment.material_name or "").upper()
+    if re.search(r"\bPET\b", material):
+        return "PET"
+    return None
+
+
+def abbreviation_of(substrate: Any) -> str | None:
+    return getattr(substrate, "abbreviation", None)
+
+
+def _numeric_value(experiment: Experiment) -> tuple[float | None, str | None]:
+    """Return (value, unit) to normalize, preferring stored normalized fields."""
+    if experiment.normalized_value is not None and experiment.normalized_unit:
+        return float(experiment.normalized_value), str(experiment.normalized_unit)
+    if experiment.value is not None:
+        return float(experiment.value), experiment.unit
+    if experiment.value_text:
+        try:
+            return float(str(experiment.value_text).strip()), experiment.unit
+        except ValueError:
+            return None, experiment.unit  # censored/free-text: excluded by caller
+    return None, experiment.unit
+
+
+def _replicate_key(
+    *,
+    protein_id: str,
+    publication_id: str | None,
+    conditions: dict[str, Any],
+) -> str:
+    def rounded(value: Any) -> Any:
+        return round(float(value), 6) if isinstance(value, (int, float)) else value
+
+    signature = {
+        "protein_id": protein_id,
+        "publication_id": publication_id or "unknown_publication",
+        "temperature_c": rounded(conditions.get("temperature_c")),
+        "ph": rounded(conditions.get("ph")),
+        "duration_hours": rounded(conditions.get("duration_hours")),
+        "enzyme_loading": (
+            rounded(conditions.get("enzyme_loading_normalized")),
+            conditions.get("enzyme_loading_unit"),
+        ),
+        "substrate_concentration": (
+            rounded(conditions.get("substrate_concentration_normalized")),
+            conditions.get("substrate_concentration_unit"),
+        ),
+        "assay_method": conditions.get("assay_method"),
+        "material_name": conditions.get("material_name"),
+        "material_category": conditions.get("material_category"),
+    }
+    payload = json.dumps(signature, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _aggregate(values: list[float], method: str) -> float:
+    if method == "mean":
+        return float(statistics.fmean(values))
+    if method == "first":
+        return float(values[0])
+    return float(statistics.median(values))
+
+
+class DatasetBuilder:
+    """Builds versioned per-target datasets from stored experiments."""
+
+    def __init__(self, session: Session, settings: Settings) -> None:
+        self.session = session
+        self.settings = settings
+        self.prediction_repo = PredictionRepository(session)
+        self.intelligence_repo = ProteinIntelligenceRepository(session)
+        self._descriptor_cache: dict[str, tuple[dict[str, float], str]] = {}
+        self._structure_cache: dict[str, dict[str, Any]] = {}
+        self._embedding_cache: dict[tuple[str, str], np.ndarray | None] = {}
+
+    # -- Phase 2 lookups --------------------------------------------------------
+    def _descriptors_for(self, protein: Any) -> tuple[dict[str, float], str]:
+        if protein.id in self._descriptor_cache:
+            return self._descriptor_cache[protein.id]
+        descriptors: dict[str, float] = {}
+        source = "unavailable"
+        normalized = normalize_sequence_for_analysis(protein.sequence)
+        digest = sequence_sha256(normalized) if normalized else None
+        # 1) Stored Phase 2 feature-set artifact.
+        if digest:
+            from enzyme_x.core.enums import FeatureCategory
+            from enzyme_x.protein_intelligence.features.physicochemical import (
+                FEATURE_SCHEMA_VERSION,
+            )
+
+            row = self.intelligence_repo.feature_set(
+                protein.id,
+                digest,
+                FEATURE_SCHEMA_VERSION,
+                FeatureCategory.SEQUENCE_DESCRIPTOR.value,
+            )
+            if row is not None and row.artifact_path:
+                path = self.settings.data_dir / row.artifact_path
+                if path.exists():
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    for item in data.get("features", []):
+                        value = item.get("value")
+                        if isinstance(value, (int, float)) and not isinstance(value, bool):
+                            descriptors[item["name"]] = float(value)
+                    if descriptors:
+                        source = "stored_feature_set"
+        # 2) Deterministic on-the-fly extraction (pure function; not persisted).
+        if not descriptors and normalized:
+            from enzyme_x.protein_intelligence.features.physicochemical import (
+                extract_physicochemical_features,
+                features_as_dict,
+            )
+
+            computed = features_as_dict(extract_physicochemical_features(normalized))
+            descriptors = {
+                k: float(v)
+                for k, v in computed.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
+            if descriptors:
+                source = "computed_on_fly"
+        result = (descriptors, source)
+        self._descriptor_cache[protein.id] = result
+        return result
+
+    def _structure_for(self, protein_id: str) -> dict[str, Any]:
+        if protein_id in self._structure_cache:
+            return self._structure_cache[protein_id]
+        features: dict[str, Any] = {
+            "structure_coverage": None,
+            "mean_plddt": None,
+            "bfactor_mean": None,
+        }
+        try:
+            structures = self.intelligence_repo.structures_for(protein_id)
+        except Exception:  # noqa: BLE001 - structure block is optional
+            structures = []
+        for structure in structures:
+            analyses = self.intelligence_repo.structure_analyses_for(structure.id)
+            chosen = next(
+                (a for a in analyses if a.coverage is not None), analyses[0] if analyses else None
+            )
+            if chosen is None:
+                continue
+            features["structure_coverage"] = chosen.coverage
+            summary = chosen.confidence_summary or {}
+            mean = summary.get("mean")
+            if summary.get("kind") == "plddt" and isinstance(mean, (int, float)):
+                features["mean_plddt"] = float(mean)
+            elif summary.get("kind") == "bfactor" and isinstance(mean, (int, float)):
+                features["bfactor_mean"] = float(mean)
+            break
+        self._structure_cache[protein_id] = features
+        return features
+
+    def _embedding_for(
+        self, protein: Any, *, model_name: str | None, expected_dim: int | None
+    ) -> np.ndarray | None:
+        if not model_name:
+            return None
+        cache_key = (protein.id, model_name)
+        if cache_key in self._embedding_cache:
+            cached = self._embedding_cache[cache_key]
+            if cached is not None and expected_dim is not None and cached.shape[0] != expected_dim:
+                return None
+            return cached
+        vector: np.ndarray | None = None
+        rows = self.intelligence_repo.embeddings_for(protein.id)
+        from enzyme_x.protein_intelligence.sequence.validation import (
+            normalize_sequence_for_analysis as _norm,
+        )
+
+        digest = sequence_sha256(_norm(protein.sequence))
+        for row in rows:
+            if row.model_name != model_name:
+                continue
+            if digest and row.sequence_sha256 != digest:
+                continue
+            try:
+                from enzyme_x.protein_intelligence.embeddings.store import EmbeddingStore
+
+                store = EmbeddingStore(self.settings.embeddings_dir)
+                loaded = np.asarray(store.load_pooled(row.artifact_path), dtype=float)
+            except Exception:  # noqa: BLE001 - missing/corrupt artifact -> missing embedding
+                continue
+            if expected_dim is not None and loaded.shape[0] != expected_dim:
+                continue
+            vector = loaded
+            break
+        self._embedding_cache[cache_key] = vector
+        return vector
+
+    # -- main build ---------------------------------------------------------------------
+    def build(
+        self,
+        target_key: str,
+        *,
+        aggregation: str = "median",
+        embedding_model_name: str | None = None,
+        cluster_threshold: float | None = None,
+    ) -> dict[str, Any]:
+        target = get_target(target_key)
+        if target is None or not target.enabled:
+            raise EnzymeXError(f"unknown or disabled prediction target {target_key!r}")
+        if aggregation not in AGGREGATIONS:
+            raise EnzymeXError(f"unsupported aggregation {aggregation!r}; expected {AGGREGATIONS}")
+        threshold = (
+            cluster_threshold
+            if cluster_threshold is not None
+            else float(self.settings.prediction_sequence_identity_threshold)
+        )
+        self.prediction_repo.upsert_target(
+            target_key=target.id,
+            name=target.name,
+            description=target.description,
+            dimension=target.dimension,
+            canonical_unit=target.canonical_unit,
+            definition=target.model_dump(mode="json"),
+            enabled=target.enabled,
+        )
+        self.session.flush()
+
+        experiments = self.session.query(Experiment).order_by(Experiment.id).all()
+        exclusions: list[dict[str, Any]] = []
+        exclusion_counter: Counter[str] = Counter()
+        other_target_count = 0
+
+        def exclude(experiment: Experiment, reason: str) -> None:
+            exclusion_counter[reason.split(":")[0]] += 1
+            exclusions.append(
+                {
+                    "experiment_id": experiment.id,
+                    "reason": reason,
+                    "endpoint": experiment.endpoint,
+                    "protein_id": experiment.protein_id,
+                }
+            )
+
+        # Pass 1: eligibility + normalization.
+        prepared: list[dict[str, Any]] = []
+        for experiment in experiments:
+            mapped, reason = map_endpoint(
+                experiment.endpoint,
+                substrate_abbreviation=_substrate_abbreviation(experiment),
+                material_category=experiment.material_category,
+            )
+            if mapped is None:
+                if reason.startswith("material_category_ineligible") or (
+                    mapped is None and _looks_like_target_endpoint(experiment.endpoint, target)
+                ):
+                    exclude(experiment, reason)
+                else:
+                    other_target_count += 1
+                continue
+            if mapped.id != target.id:
+                other_target_count += 1
+                continue
+            evidence_type = str(experiment.evidence_type or "").lower()
+            if evidence_type and "experiment" not in evidence_type:
+                exclude(experiment, f"non_experimental_evidence:{evidence_type}")
+                continue
+            value, unit = _numeric_value(experiment)
+            if value is None:
+                exclude(experiment, "non_numeric_or_missing_value")
+                continue
+            conversion = convert(
+                value,
+                unit,
+                expected_dimension=target.dimension,
+                expected_canonical_unit=target.canonical_unit,
+            )
+            if not conversion.ok:
+                exclude(experiment, conversion.reason or "unit_conversion_failed")
+                continue
+            protein: Any = experiment.protein
+            if protein is None:
+                exclude(experiment, "missing_protein")
+                continue
+            normalized_seq = normalize_sequence_for_analysis(protein.sequence)
+            if not normalized_seq:
+                exclude(experiment, "missing_sequence")
+                continue
+            conditions = extract_conditions(experiment)
+            prepared.append(
+                {
+                    "experiment": experiment,
+                    "protein": protein,
+                    "sequence": normalized_seq,
+                    "sequence_sha256": sequence_sha256(normalized_seq),
+                    "value_normalized": conversion.normalized_value,
+                    "conversion_method": conversion.method,
+                    "conditions": conditions,
+                }
+            )
+
+        # Pass 2: replicate grouping + aggregation.
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for item in prepared:
+            experiment = item["experiment"]
+            key = _replicate_key(
+                protein_id=experiment.protein_id,
+                publication_id=experiment.publication_id,
+                conditions=item["conditions"],
+            )
+            groups.setdefault(key, []).append(item)
+
+        aggregated: list[dict[str, Any]] = []
+        for key in sorted(groups):
+            items = sorted(
+                groups[key],
+                key=lambda i: str(i["experiment"].source_record_id or i["experiment"].id),
+            )
+            values = [float(i["value_normalized"]) for i in items]
+            first = items[0]
+            experiment = first["experiment"]
+            descriptors, descriptor_source = self._descriptors_for(first["protein"])
+            aggregated.append(
+                {
+                    "replicate_group_key": key,
+                    "protein": first["protein"],
+                    "sequence": first["sequence"],
+                    "sequence_sha256": first["sequence_sha256"],
+                    "publication_id": experiment.publication_id,
+                    "value_normalized": _aggregate(values, aggregation),
+                    "conversion_method": first["conversion_method"],
+                    "endpoint_raw": experiment.endpoint,
+                    "value_raw": experiment.value,
+                    "unit_raw": experiment.unit,
+                    "conditions": first["conditions"],
+                    "descriptors": descriptors,
+                    "descriptor_source": descriptor_source,
+                    "structure": self._structure_for(experiment.protein_id),
+                    "aggregation": {
+                        "method": aggregation,
+                        "n_replicates": len(items),
+                        "values": values,
+                        "experiment_ids": [i["experiment"].id for i in items],
+                    },
+                    "experiment_id": experiment.id,
+                }
+            )
+        aggregated.sort(
+            key=lambda r: (
+                r["protein"].uniprot_accession or r["protein"].id,
+                r["replicate_group_key"],
+            )
+        )
+
+        # Clustering (leakage-safe grouping).
+        sequences_by_protein: dict[str, str] = {}
+        for row in aggregated:
+            sequences_by_protein[row["protein"].id] = row["sequence"]
+        clustering = cluster_sequences(
+            sequences_by_protein,
+            threshold=threshold,
+            mmseqs_path=self.settings.prediction_mmseqs2_path,
+        )
+
+        # Embeddings (cached Phase 2 artifacts only).
+        embedding_dim: int | None = None
+        embedding_matrix: np.ndarray | None = None
+        if embedding_model_name:
+            probe: np.ndarray | None = None
+            for row in aggregated:
+                probe = self._embedding_for(
+                    row["protein"], model_name=embedding_model_name, expected_dim=None
+                )
+                if probe is not None:
+                    embedding_dim = int(probe.shape[0])
+                    break
+            if embedding_dim is not None:
+                embedding_matrix = np.full(
+                    (len(aggregated), embedding_dim), np.nan, dtype=np.float32
+                )
+                for index, row in enumerate(aggregated):
+                    vec = self._embedding_for(
+                        row["protein"],
+                        model_name=embedding_model_name,
+                        expected_dim=embedding_dim,
+                    )
+                    row["has_embedding"] = vec is not None
+                    if vec is not None:
+                        embedding_matrix[index] = vec.astype(np.float32)
+            else:
+                for row in aggregated:
+                    row["has_embedding"] = False
+        else:
+            for row in aggregated:
+                row["has_embedding"] = False
+
+        # Eligibility gates.
+        protein_ids = {r["protein"].id for r in aggregated}
+        publication_ids = {r["publication_id"] for r in aggregated if r["publication_id"]}
+        unknown_publication_rows = sum(1 for r in aggregated if not r["publication_id"])
+        embedding_coverage = (
+            float(np.mean([r["has_embedding"] for r in aggregated]))
+            if aggregated and embedding_model_name
+            else None
+        )
+        reasons: list[str] = []
+        if len(aggregated) < int(self.settings.prediction_min_observations):
+            reasons.append(
+                f"insufficient_aggregated_observations:{len(aggregated)}"
+                f"<{self.settings.prediction_min_observations}"
+            )
+        if len(protein_ids) < int(self.settings.prediction_min_proteins):
+            reasons.append(
+                f"insufficient_independent_proteins:{len(protein_ids)}"
+                f"<{self.settings.prediction_min_proteins}"
+            )
+        if len(publication_ids) < int(self.settings.prediction_min_publications):
+            reasons.append(
+                f"insufficient_linked_publications:{len(publication_ids)}"
+                f"<{self.settings.prediction_min_publications}"
+            )
+        if clustering["cluster_count"] < 3:
+            reasons.append(f"insufficient_sequence_clusters:{clustering['cluster_count']}<3")
+        status = "not_eligible" if reasons else "ready"
+        eligibility = {
+            "status": status,
+            "reasons": reasons,
+            "thresholds": {
+                "min_aggregated_observations": int(self.settings.prediction_min_observations),
+                "min_independent_proteins": int(self.settings.prediction_min_proteins),
+                "min_linked_publications": int(self.settings.prediction_min_publications),
+                "min_sequence_clusters": 3,
+            },
+            "counts": {
+                "aggregated_observations": len(aggregated),
+                "independent_proteins": len(protein_ids),
+                "linked_publications": len(publication_ids),
+                "sequence_clusters": int(clustering["cluster_count"]),
+                "unknown_publication_rows": unknown_publication_rows,
+            },
+        }
+
+        source_set = {str(item["experiment"].source) for group in groups.values() for item in group}
+        is_synthetic = source_set == {"synthetic_test"} and bool(source_set)
+
+        version = self.prediction_repo.latest_dataset_version(target.id) + 1
+        dataset = PredictionDataset(
+            target_key=target.id,
+            version=version,
+            status=status,
+            aggregation_method=aggregation,
+            embedding_model_name=embedding_model_name,
+            embedding_dim=embedding_dim,
+            observation_count=len(aggregated),
+            raw_experiment_count=len(experiments),
+            protein_count=len(protein_ids),
+            publication_count=len(publication_ids),
+            cluster_count=int(clustering["cluster_count"]),
+            embedding_coverage=embedding_coverage,
+            eligibility=eligibility,
+            summary={
+                "exclusion_reasons": dict(exclusion_counter.most_common()),
+                "exclusions": exclusions[:50],
+                "exclusion_count": len(exclusions),
+                "other_target_experiments_ignored": other_target_count,
+                "replicate_groups": len(groups),
+                "descriptor_sources": dict(Counter(r["descriptor_source"] for r in aggregated)),
+                "sources": sorted(source_set),
+            },
+            manifest={},
+            is_synthetic=is_synthetic,
+        )
+        self.session.add(dataset)
+        self.session.flush()
+
+        for index, row in enumerate(aggregated):
+            self.session.add(
+                DatasetObservation(
+                    dataset_id=dataset.id,
+                    row_index=index,
+                    experiment_id=row["experiment_id"],
+                    protein_id=row["protein"].id,
+                    protein_accession=row["protein"].uniprot_accession,
+                    publication_id=row["publication_id"],
+                    sequence_sha256=row["sequence_sha256"],
+                    cluster_key=clustering["assignments"].get(row["protein"].id),
+                    replicate_group_key=row["replicate_group_key"],
+                    endpoint_raw=row["endpoint_raw"],
+                    value_raw=row["value_raw"],
+                    unit_raw=row["unit_raw"],
+                    value_normalized=float(row["value_normalized"]),
+                    unit_canonical=target.canonical_unit,
+                    conversion_method=row["conversion_method"],
+                    aggregation=row["aggregation"],
+                    conditions=row["conditions"],
+                    descriptors=row["descriptors"],
+                    structure_features=row["structure"],
+                    has_embedding=bool(row.get("has_embedding")),
+                )
+            )
+
+        # Artifacts (rows JSON.gz + optional embedding matrix .npy).
+        out_dir = self.settings.prediction_datasets_dir / target.id / f"v{version}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        artifact_rows = []
+        for index, row in enumerate(aggregated):
+            artifact_rows.append(
+                {
+                    "row_index": index,
+                    "protein_id": row["protein"].id,
+                    "protein_accession": row["protein"].uniprot_accession,
+                    "publication_id": row["publication_id"],
+                    "experiment_id": row["experiment_id"],
+                    "sequence_sha256": row["sequence_sha256"],
+                    "cluster_key": clustering["assignments"].get(row["protein"].id),
+                    "replicate_group_key": row["replicate_group_key"],
+                    "y": float(row["value_normalized"]),
+                    "unit_canonical": target.canonical_unit,
+                    "endpoint_raw": row["endpoint_raw"],
+                    "value_raw": row["value_raw"],
+                    "unit_raw": row["unit_raw"],
+                    "conversion_method": row["conversion_method"],
+                    "aggregation": row["aggregation"],
+                    "conditions": row["conditions"],
+                    "descriptors": row["descriptors"],
+                    "structure": row["structure"],
+                    "has_embedding": bool(row.get("has_embedding")),
+                }
+            )
+        manifest = {
+            "builder_version": BUILDER_VERSION,
+            "built_at": datetime.now(UTC).isoformat(),
+            "target": target.model_dump(mode="json"),
+            "aggregation_method": aggregation,
+            "embedding_model_name": embedding_model_name,
+            "embedding_dim": embedding_dim,
+            "cluster_threshold": threshold,
+            "clustering_method": clustering["method"],
+            "cluster_assignments_protein_id": clustering["assignments"],
+            "observation_count": len(aggregated),
+            "exclusion_reasons": dict(exclusion_counter.most_common()),
+            "is_synthetic": is_synthetic,
+            "row_count": len(artifact_rows),
+        }
+        artifact_path = out_dir / "dataset.json.gz"
+        payload = json.dumps({"manifest": manifest, "rows": artifact_rows}, sort_keys=True).encode(
+            "utf-8"
+        )
+        with gzip.open(artifact_path, "wb") as handle:
+            handle.write(payload)
+        dataset.artifact_path = str(artifact_path.relative_to(self.settings.data_dir))
+        dataset.artifact_checksum = _sha256_file(artifact_path)
+        if embedding_matrix is not None:
+            emb_path = out_dir / "embeddings.npy"
+            np.save(emb_path, embedding_matrix, allow_pickle=False)
+            dataset.embedding_artifact_path = str(emb_path.relative_to(self.settings.data_dir))
+            dataset.embedding_artifact_checksum = _sha256_file(emb_path)
+        dataset.manifest = manifest
+        self.session.commit()
+        self.session.refresh(dataset)
+        return dataset_summary(dataset, self.session)
+
+
+def _looks_like_target_endpoint(endpoint: str | None, target: Any) -> bool:
+    aliases = {a.lower().replace("_", " ") for a in target.endpoint_aliases}
+    normalized = " ".join(str(endpoint or "").strip().lower().replace("_", " ").split())
+    return normalized in aliases
+
+
+def dataset_summary(dataset: PredictionDataset, session: Session) -> dict[str, Any]:
+    return {
+        "id": dataset.id,
+        "target_key": dataset.target_key,
+        "version": dataset.version,
+        "status": dataset.status,
+        "aggregation_method": dataset.aggregation_method,
+        "embedding_model_name": dataset.embedding_model_name,
+        "embedding_dim": dataset.embedding_dim,
+        "observation_count": dataset.observation_count,
+        "raw_experiment_count": dataset.raw_experiment_count,
+        "protein_count": dataset.protein_count,
+        "publication_count": dataset.publication_count,
+        "cluster_count": dataset.cluster_count,
+        "embedding_coverage": dataset.embedding_coverage,
+        "eligibility": dataset.eligibility,
+        "summary": dataset.summary,
+        "artifact_path": dataset.artifact_path,
+        "artifact_checksum": dataset.artifact_checksum,
+        "embedding_artifact_path": dataset.embedding_artifact_path,
+        "is_synthetic": dataset.is_synthetic,
+        "created_at": dataset.created_at.isoformat() if dataset.created_at else None,
+    }
+
+
+def load_dataset_rows(
+    session: Session, settings: Settings, dataset: PredictionDataset
+) -> list[dict[str, Any]]:
+    """Load modelling rows (artifact preferred, DB observations as fallback)."""
+    rows: list[dict[str, Any]] | None = None
+    if dataset.artifact_path:
+        path = settings.data_dir / dataset.artifact_path
+        if path.exists():
+            with gzip.open(path, "rt", encoding="utf-8") as handle:
+                payload = json.loads(handle.read())
+            rows = payload["rows"]
+    if rows is None:
+        observations = PredictionRepository(session).observations_for(dataset.id)
+        rows = [
+            {
+                "row_index": obs.row_index,
+                "protein_id": obs.protein_id,
+                "protein_accession": obs.protein_accession,
+                "publication_id": obs.publication_id,
+                "experiment_id": obs.experiment_id,
+                "sequence_sha256": obs.sequence_sha256,
+                "cluster_key": obs.cluster_key,
+                "replicate_group_key": obs.replicate_group_key,
+                "y": obs.value_normalized,
+                "unit_canonical": obs.unit_canonical,
+                "endpoint_raw": obs.endpoint_raw,
+                "value_raw": obs.value_raw,
+                "unit_raw": obs.unit_raw,
+                "conversion_method": obs.conversion_method,
+                "aggregation": obs.aggregation,
+                "conditions": obs.conditions,
+                "descriptors": obs.descriptors,
+                "structure": obs.structure_features,
+                "has_embedding": obs.has_embedding,
+            }
+            for obs in observations
+        ]
+    # Attach embeddings by row order.
+    matrix: np.ndarray | None = None
+    if dataset.embedding_artifact_path:
+        emb_path = settings.data_dir / dataset.embedding_artifact_path
+        if emb_path.exists():
+            matrix = np.load(emb_path, allow_pickle=False)
+    for index, row in enumerate(rows):
+        if matrix is not None and index < matrix.shape[0]:
+            vec = matrix[index].astype(float)
+            row["embedding"] = None if np.all(np.isnan(vec)) else vec
+        else:
+            row["embedding"] = None
+    return rows

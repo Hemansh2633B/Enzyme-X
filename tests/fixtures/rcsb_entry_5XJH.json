@@ -1,0 +1,30 @@
+{
+  "entry": {"id": "5XJH"},
+  "struct": {"title": "Crystal structure of PETase from Ideonella sakaiensis"},
+  "exptl": [{"method": "X-RAY DIFFRACTION"}],
+  "rcsb_entry_info": {
+    "experimental_method": "X-RAY DIFFRACTION",
+    "structure_determination_methodology": "experimental",
+    "resolution_combined": [1.54],
+    "deposited_polymer_monomer_count": 300,
+    "deposited_modeled_polymer_monomer_count": 263,
+    "deposited_unmodeled_polymer_monomer_count": 37,
+    "deposited_atom_count": 2073,
+    "status_code": "REL"
+  },
+  "rcsb_entry_container_identifiers": {
+    "entry_id": "5XJH",
+    "polymer_entity_ids": ["1"]
+  },
+  "citation": [
+    {
+      "title": "Structural basis of plastic degradation by PETase",
+      "pdbx_database_id_DOI": "10.1038/s41467-018-02881-1",
+      "pdbx_database_id_PubMed": "29374183",
+      "journal_abbrev": "Nat Commun",
+      "year": 2018
+    }
+  ],
+  "refine": [{"B_iso_mean": 16.121, "ls_d_res_high": 1.54}],
+  "rcsb_accession_info": {"initial_release_date": "2018-01-17"}
+}

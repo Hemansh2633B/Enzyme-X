@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Lint, typecheck, test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        # structure (Biopython) and prediction (scikit-learn/matplotlib)
+        # extras are installed so feature/modelling tests run; optional
+        # catboost/xgboost tests skip cleanly, as do torch-dependent tests
+        # without the heavy protein extra (see docs/protein-intelligence/).
+        run: uv sync --extra dev --extra structure --extra prediction --frozen
+
+      - name: Ruff lint
+        run: uv run ruff check src tests
+
+      - name: Ruff format check
+        run: uv run ruff format --check src tests
+
+      - name: Type check (mypy)
+        run: uv run mypy src/enzyme_x
+
+      - name: Unit tests
+        run: uv run pytest tests/unit -q
+
+      - name: Integration tests (offline fixtures)
+        run: uv run pytest tests/integration -q
+
+      - name: Full test suite with coverage
+        run: uv run pytest -q --cov=src/enzyme_x --cov-report=term-missing --cov-report=xml
+
+      - name: Verify migrations from an empty database
+        run: |
+          rm -rf /tmp/enzymex-mig && mkdir -p /tmp/enzymex-mig
+          ENZYME_X_DATABASE_URL=sqlite:////tmp/enzymex-mig/mig.db uv run alembic upgrade head
+
+      - name: Upload coverage report
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  frontend:
+    name: Frontend build (TypeScript + Vite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        working-directory: frontend
+        run: npx tsc -b
+      - name: Production build
+        working-directory: frontend
+        run: npm run build
+
+  security:
+    name: Dependency & code security audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Export pinned requirements
+        run: uv export --extra dev --extra structure --extra prediction --frozen --no-hashes --no-emit-project --output-file /tmp/requirements.txt
+      - name: pip-audit (known-vulnerability scan)
+        run: # --ignore-vuln CVE-2026-137940 (pillow): no fixed release exists yet
+          # (13.0.0 is the latest on PyPI); remove this ignore once upstream
+          # ships a patched pillow and the lockfile is refreshed.
+          uvx pip-audit --requirement /tmp/requirements.txt --format json --output pip-audit-report.json --strict --ignore-vuln CVE-2026-137940
+      - name: Bandit-style checks via Ruff (S rules)
+        # Hard gates: pickle (S301), shell/eval (S602/S605/S307), SQLi (S608).
+        # Accepted-with-review categories are ignored: S101 (internal asserts),
+        # S603 (list-form subprocess), S110/S112 (best-effort probes), S311 (retry jitter).
+        run: uv run --extra dev ruff check --select S --ignore S101,S112,S110,S311,S603 src/enzyme_x --exclude src/enzyme_x/database/migrations
+      - name: Secret scan (tracked files only)
+        run: |
+          if git ls-files | xargs grep -lE "(BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})" 2>/dev/null; then
+            echo "Potential committed secrets found" && exit 1
+          fi
+          echo "No committed secrets detected"
+
+  package:
+    name: Build & verify distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Build sdist + wheel
+        run: uv build
+      - name: Validate package metadata
+        run: uvx twine check dist/*
+      - name: Inspect artifact contents (no data/model files)
+        run: |
+          python3 - <<'PY'
+          import tarfile, zipfile, pathlib, sys
+          bad = []
+          for whl in pathlib.Path("dist").glob("*.whl"):
+              for n in zipfile.ZipFile(whl).namelist():
+                  if n.endswith((".db", ".pkl", ".pt", ".safetensors")) or n == ".env":
+                      bad.append(n)
+          for sdist in pathlib.Path("dist").glob("*.tar.gz"):
+              for n in tarfile.open(sdist).getnames():
+                  if n.endswith((".db", ".pkl", ".pt", ".safetensors")):
+                      bad.append(n)
+          print("forbidden artifacts:", bad)
+          sys.exit(1 if bad else 0)
+          PY
+      - name: Generate SBOM
+        run: |
+          uv sync --extra dev --frozen -q
+          uv run python scripts/generate_sbom.py --out dist/sbom.cdx.json
+      - name: Smoke-install wheel
+        run: |
+          uv venv /tmp/smoke-env --python 3.11 -q
+          VIRTUAL_ENV=/tmp/smoke-env uv pip install -q dist/*.whl
+          ENZYME_X_DATA_DIR=/tmp/smoke-data /tmp/smoke-env/bin/enzyme-x init
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-artifacts
+          path: dist/
+          if-no-files-found: error

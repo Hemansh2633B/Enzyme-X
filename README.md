@@ -1,1 +1,255 @@
 # Enzyme-X
+
+**Evidence-guided computational research platform for plastic-degrading enzymes.**
+
+Enzyme-X helps researchers discover PET-degrading enzymes, appraise the
+experimental evidence behind them, characterise proteins computationally,
+fit leakage-safe regression models of degradation endpoints, run governed
+autonomous research sessions, explore everything as a typed knowledge
+graph, prioritise the next measurements with active learning, and import
+new experimental evidence under human review — with provenance preserved
+at every step.
+
+Current release: **1.0.0rc1** (release candidate). See `CHANGELOG.md`.
+
+## Scientific objectives
+
+- Build a trustworthy, provenance-rich evidence base for plastic-degrading
+  enzymes (starting with PET/PETases).
+- Keep experimental measurements, literature claims, computational
+  predictions and hypotheses **visibly distinct** — never blended.
+- Make regression modelling of degradation endpoints reproducible and
+  leakage-safe, with calibrated uncertainty.
+- Let agents *propose* and deterministically-verified pipelines *stage*,
+  while humans *approve* anything that becomes trusted evidence.
+
+## Evidence classification — read this first
+
+| Kind | Meaning in Enzyme-X |
+|---|---|
+| Experimental measurement | Values reported by a study, stored verbatim with original units (+ a separately-computed normalised value). |
+| Literature claim | A statement extracted from a publication; may be unverified until reviewed. |
+| Computational prediction | Output of a registered Phase 3 regression model. Always labelled as such; never used as a training label. |
+| Hypothesis / recommendation | Research proposals (Phase 4/6). Leads for investigation, not findings. |
+
+High model uncertainty means *the model does not know* — never "high
+activity". Embedding distance is not functional proof. Graph centrality
+reflects research attention, not biological importance.
+
+## Implemented capabilities
+
+- **Phase 1 — Research ingestion & evidence DB:** PAZy / UniProt / Europe
+  PMC adapters (offline-fixture tested), protein/publication/experiment
+  records with unit normalisation, evidence claims with review workflow,
+  Alembic migrations, CLI + FastAPI.
+- **Phase 2 — Protein intelligence:** physicochemical features, cached
+  ESM-2 embeddings (lazy, `allow_pickle=False`), structure retrieval and
+  analysis (RCSB/AlphaFold), consolidated intelligence profiles.
+  Alternative backends: ProtT5 and structure-aware SaProt embeddings
+  (3Di tokens), OpenFold3 structure prediction, and Boltz-2
+  protein–ligand/protein–protein interaction hypotheses
+  (`docs/protein-intelligence/advanced-models.md`).
+- **Phase 3 — Leakage-safe regression:** dataset builder with
+  endpoint/unit governance, sequence-clustering/group/publication splits
+  with a locked test set, model registry with append-only champion
+  promotion, conformal uncertainty (90%), applicability-domain checks.
+  Targets: `tpa_release`, `pet_mass_loss`, `mhet_release`.
+- **Phase 4 — Autonomous research (EGIR):** deterministic-first agents
+  (knowledge gaps → questions → bounded retrieval → staged candidate
+  claims → verification → hypotheses → scorecards), optional
+  OpenAI-compatible LLM providers (advisory only, budget-capped), human
+  review/apply/rollback governance.
+- **Phase 5+6 — Knowledge graph, dashboard, active learning, evidence
+  integration:** typed graph projection with per-edge provenance and
+  bounded queries (NetworkX analytics); React dashboard (Cytoscape graph
+  explorer, live statistics); active-learning recommendations over stored
+  proteins with transparent acquisition components, persisted runs and
+  offline true-label simulations; evidence imports (CSV/TSV/JSON) with
+  raw-file preservation, validation, human review, promotion to trusted
+  experiments and immutable dataset versions.
+- **Phase 7 — Production hardening:** single-source versioning, verified
+  wheel/sdist installs, optional API-key authentication with roles,
+  SSRF/upload/artifact-checksum protections, rate limiting, structured
+  logging + metrics + health splits, integrity checks, backup/restore,
+  reproducibility bundles, Docker/Compose profiles, CI security/package
+  jobs, SBOM generation, and the full production/development doc sets.
+
+## Architecture
+
+```
+CLI (Typer) ─┐
+API (FastAPI) ─┼─► Services (ingestion · protein · prediction · research
+Dashboard ───┘      · graph · active-learning · evidence · reproducibility)
+                        │
+                   Repositories ──► SQLAlchemy ──► SQLite (local) / PostgreSQL
+                        │
+                   Files: data_dir (imports, artifacts, caches — checksummed)
+```
+
+Modular monolith; the relational DB is the source of truth and the
+knowledge graph is a rebuildable projection of it. Details:
+`docs/production/architecture.md`.
+
+## Installation
+
+Requires Python ≥ 3.11.
+
+```bash
+# Core (CLI, DB, API, research engine)
+pip install enzyme-x
+# or from a checkout:
+uv sync --extra dev
+
+enzyme-x init        # create data dir + apply migrations
+enzyme-x doctor      # configuration/dependency health report
+enzyme-x --help
+```
+
+### Installation profiles (extras)
+
+| Extra | Provides |
+|---|---|
+| *(core)* | CLI, config, database, ingestion, research, graph, API |
+| `research` | declared profile for literature/research deployments (runs on core deps) |
+| `dashboard` | declared profile; frontend is Node-built static assets (no Python deps) |
+| `protein` | PyTorch + Transformers + safetensors (ESM-2 inference) |
+| `structure` | Biopython structural parsing/analysis |
+| `prediction` | scikit-learn + matplotlib |
+| `modeling` | CatBoost + XGBoost regressors |
+| `postgres` | psycopg driver for PostgreSQL deployments |
+| `all` / `full` | everything above |
+| `dev` | pytest, ruff, mypy (development) |
+
+```bash
+pip install "enzyme-x[protein,prediction]"   # example composition
+```
+
+### CPU setup (default)
+
+Everything except optional ESM-2 embedding runs CPU-only with SQLite.
+No GPU, account, or API key is required for the core workflows.
+
+### GPU setup (optional)
+
+Install the `protein` extra with a PyTorch build matching your CUDA
+runtime, set `ENZYME_X_PROTEIN_DEVICE=cuda` (and pin
+`ENZYME_X_PROTEIN_MODEL_REVISION` for reproducibility). Embeddings cache
+under the data dir; CPU fallback is automatic. ESM-2 weights are
+downloaded lazily on first use — never bundled.
+
+## First run & demo
+
+```bash
+enzyme-x init
+uv run python scripts/demo_offline.py   # offline fixture demo (no network)
+enzyme-x graph sync                     # build the knowledge-graph projection
+```
+
+The demo is explicitly fixture-based; real-data eligibility (e.g. Phase 3
+training gates) is reported honestly (`not_eligible`) rather than faked.
+
+## CLI essentials
+
+```bash
+enzyme-x sources list
+enzyme-x proteins list --limit 5
+enzyme-x predict audit                 # dataset eligibility audit
+enzyme-x research status               # EGIR sessions/gaps
+enzyme-x graph validate                # graph quality report
+enzyme-x database integrity              # cross-table integrity checks (see below)
+enzyme-x database backup /backups/enzyme.db
+enzyme-x prediction bundle <run_id> --out bundle.json
+```
+
+(Full command list: `enzyme-x --help`.)
+
+## API
+
+```bash
+uvicorn enzyme_x.api.main:app --port 8000   # docs at /docs
+curl localhost:8000/health/ready
+curl localhost:8000/api/v1/graph/overview
+```
+
+Local single-user mode needs no credentials. For shared deployments set
+`ENZYME_X_API_KEYS_JSON='{"key":"reviewer"}'` — roles:
+readonly < researcher < reviewer < admin (see
+`docs/production/security-audit.md`).
+
+## Dashboard
+
+```bash
+cd frontend && npm ci && npm run dev   # http://localhost:5173
+```
+
+Views: Overview · Protein Explorer · Knowledge Graph (Cytoscape) ·
+Publications · Experimental Evidence · Predictions · Research Sessions ·
+Active Learning · Evidence Imports. Or use the Docker profile
+(`docs/production/docker.md`).
+
+## Data sources & attribution
+
+PAZy, UniProt (CC BY 4.0), Europe PMC, RCSB PDB, AlphaFold DB — fetched at
+runtime into *your* database with per-record provenance. Third-party terms
+per component: `docs/production/attribution.md`. Model weights and
+datasets are never bundled in Enzyme-X artifacts.
+
+## Reproducibility
+
+Dataset/model versions are immutable and checksummed; training runs record
+config, seed, splits and metrics. Export/verify a run with
+`enzyme-x prediction bundle` / `replay-check`
+(`docs/production/reproducibility.md`). Performance numbers:
+`docs/production/performance-baseline.md` (reproduce with
+`scripts/perf_baseline.py`).
+
+## Testing
+
+```bash
+uv run pytest -q        # offline suite (unit + integration), no network/GPU/LLM
+```
+
+See `docs/development/testing.md`.
+
+## Deployment
+
+Local, Docker/Compose (SQLite or PostgreSQL), shared-server and GPU
+profiles: `docs/production/deployment.md` + `docker.md`.
+
+## Current limitations
+
+- No bundled authentication UI — API-key auth is for trusted networks
+  behind TLS (see security audit residual risks).
+- Docker images are validated as manifests/YAML in CI-less sandbox
+  conditions; first Docker-host use should verify health checks.
+- Real-data Phase 3 eligibility depends on corpus size (gates: ≥30
+  observations, ≥10 proteins, ≥3 publications, ≥3 clusters per target).
+- Live source behaviour can drift from transcribed fixtures; adapters
+  parse defensively and degrade gracefully.
+
+## Roadmap
+
+Post-1.0: Neo4j graph backend (optional), embedding-projection views once
+embedding coverage is dense enough to be honest, multi-replica metrics,
+and corpus-scale SQL aggregations for dashboard statistics.
+
+## Documentation map
+
+- Production: `docs/production/` (architecture, security audit,
+  deployment, Docker, configuration, backup/restore, observability,
+  reproducibility, performance, troubleshooting, attribution).
+- Development: `docs/development/` (setup, testing, conventions, release
+  process, dependency policy, governance).
+- Feature docs: `docs/protein-intelligence/`, `docs/prediction/`,
+  `docs/autonomous-research/`, `docs/knowledge-graph/`,
+  `docs/dashboard/`, `docs/active-learning/`,
+  `docs/evidence-integration/`.
+
+## Contributing
+
+See `CONTRIBUTING.md` and `docs/development/contribution-guide.md`.
+
+## Licence
+
+MIT — see `LICENSE`. Third-party components retain their own licences
+(`docs/production/attribution.md`).

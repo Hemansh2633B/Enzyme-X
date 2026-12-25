@@ -1,0 +1,2562 @@
+"""Enzyme-X command-line interface (Typer).
+
+Every command validates its input, logs meaningfully, and uses predictable
+exit codes (0 success, 1 handled failure, 2 usage error from Typer/Click).
+Secrets and full raw payloads are never printed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from enzyme_x import __version__
+from enzyme_x.config import Settings, get_settings, reset_settings_cache
+from enzyme_x.core.enums import ReviewStatus
+from enzyme_x.core.exceptions import EnzymeXError, NotFoundError
+from enzyme_x.database.repositories import (
+    DatasetRepository,
+    EvidenceRepository,
+    IngestionRunRepository,
+    SourceRepository,
+)
+from enzyme_x.database.session import (
+    create_engine_and_sessionmaker,
+    init_database,
+)
+from enzyme_x.datasets.exporters import export_dataset
+from enzyme_x.datasets.importers.pazy_assays import (
+    PAZyAssayImporter,
+)
+from enzyme_x.logging import configure_logging, get_logger
+from enzyme_x.research.query import ResearchQuery
+from enzyme_x.services.ingestion import IngestionService
+from enzyme_x.services.proteins import ProteinService
+
+logger = get_logger(__name__)
+console = Console()
+
+app = typer.Typer(
+    name="enzyme-x",
+    help="Enzyme-X: evidence-driven research engine for plastic-degrading enzymes.",
+    add_completion=False,
+    no_args_is_help=True,
+)
+
+sources_app = typer.Typer(help="External data source status.")
+app.add_typer(sources_app, name="sources")
+
+sync_app = typer.Typer(help="Synchronize data from external sources.")
+app.add_typer(sync_app, name="sync")
+
+literature_app = typer.Typer(help="Scientific literature search and import.")
+app.add_typer(literature_app, name="literature")
+
+proteins_app = typer.Typer(help="Inspect stored protein records.")
+app.add_typer(proteins_app, name="proteins")
+
+evidence_app = typer.Typer(help="Review extracted evidence claims.")
+app.add_typer(evidence_app, name="evidence")
+
+datasets_app = typer.Typer(help="Import and export research datasets.")
+app.add_typer(datasets_app, name="datasets")
+
+database_app = typer.Typer(help="Database inspection and maintenance.")
+app.add_typer(database_app, name="database")
+
+features_app = typer.Typer(help="Physicochemical feature extraction (Phase 2).")
+app.add_typer(features_app, name="features")
+
+embeddings_app = typer.Typer(help="Protein embeddings (Phase 2).")
+app.add_typer(embeddings_app, name="embeddings")
+
+structures_app = typer.Typer(help="Experimental structures & AlphaFold predictions (Phase 2).")
+app.add_typer(structures_app, name="structures")
+
+intelligence_app = typer.Typer(help="Consolidated protein intelligence profiles (Phase 2).")
+app.add_typer(intelligence_app, name="intelligence")
+
+research_app = typer.Typer(help="Evidence-driven research workflows (Phases 1 + 4).")
+app.add_typer(research_app, name="research")
+
+agents_app = typer.Typer(help="Autonomous research agents & providers (Phase 4).")
+app.add_typer(agents_app, name="agents")
+
+interactions_app = typer.Typer(help="Protein interaction hypotheses via Boltz-2 (Phase 7+).")
+app.add_typer(interactions_app, name="interactions")
+
+
+def _root_version_callback(value: bool) -> None:
+    if value:
+        console.print(__version__)
+        raise typer.Exit()
+
+
+@app.callback()
+def main_callback(
+    version: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        help="Show the Enzyme-X version and exit.",
+        callback=_root_version_callback,
+        is_eager=True,
+    ),
+    log_level: str | None = typer.Option(
+        None, "--log-level", help="Logging level (DEBUG/INFO/WARNING/ERROR)."
+    ),
+) -> None:
+    _ = version  # handled by _root_version_callback during parsing
+    configure_logging(log_level)
+
+
+def _fail(message: str) -> None:
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(code=1)
+
+
+def _settings() -> Settings:
+    reset_settings_cache()
+    return get_settings()
+
+
+def _session_factory(settings: Settings | None = None):
+    return create_engine_and_sessionmaker(settings or _settings())
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        console.print(__version__)
+        raise typer.Exit()
+
+
+@app.command()
+def version(
+    _v: bool = typer.Option(
+        False, "--version", "-V", callback=_version_callback, is_eager=True, help="Show version."
+    ),
+) -> None:
+    """Show the Enzyme-X version."""
+    _ = _v
+    console.print(__version__)
+
+
+@app.command()
+def init(
+    database_url: str | None = typer.Option(
+        None, "--database-url", help="Override the database URL for this command."
+    ),
+) -> None:
+    """Initialize Enzyme-X (data directories + database schema)."""
+    settings = _settings()
+    if database_url:
+        settings = Settings(database_url=database_url, data_dir=settings.data_dir)
+    console.print(f"Data directory: {settings.data_dir}")
+    console.print(f"Database URL: {settings.resolved_database_url}")
+    try:
+        upgraded = _run_alembic_upgrade(settings)
+    except Exception as exc:  # noqa: BLE001 - fall back to create_all
+        logger.warning("Alembic upgrade failed (%s); creating schema directly", exc)
+        upgraded = False
+    if not upgraded:
+        init_database(settings)
+        console.print("Database schema created (direct DDL fallback).")
+    else:
+        console.print("Database migrations applied (alembic upgrade head).")
+    console.print("[green]Enzyme-X initialized.[/green] Run: enzyme-x doctor")
+
+
+def _run_alembic_upgrade(settings: Settings) -> bool:
+    """Run ``alembic upgrade head`` against the configured database URL."""
+    try:
+        import alembic.command as command
+        from alembic.config import Config
+
+        ini = Path.cwd() / "alembic.ini"
+        if ini.exists():
+            cfg = Config(str(ini))
+        else:
+            # Installed-package path: bundled migrations directory.
+            migrations_dir = Path(__file__).resolve().parents[1] / "database" / "migrations"
+            if not (migrations_dir / "env.py").exists():
+                return False
+            cfg = Config()
+            cfg.set_main_option("script_location", str(migrations_dir))
+        cfg.set_main_option("sqlalchemy.url", settings.resolved_database_url)
+        command.upgrade(cfg, "head")
+        return True
+    except Exception:
+        return False
+
+
+@app.command()
+def doctor(
+    check_protein_models: bool = typer.Option(
+        False,
+        "--check-protein-models",
+        help="Also check optional protein-model dependencies (no downloads).",
+    ),
+) -> None:
+    """Check installation, configuration, and database readiness."""
+    settings = _settings()
+    configure_logging(settings.log_level)
+    checks: list[tuple[str, bool, str]] = []
+
+    py_ok = sys.version_info >= (3, 11)
+    checks.append(("Python >= 3.11", py_ok, sys.version.split()[0]))
+
+    dirs_ok = all((settings.data_dir / sub).is_dir() for sub in ("cache", "raw", "datasets"))
+    checks.append(("Data directories", dirs_ok, str(settings.data_dir)))
+
+    db_ok = False
+    db_detail = settings.resolved_database_url
+    try:
+        engine, factory = create_engine_and_sessionmaker(settings)
+        with factory() as session:
+            from sqlalchemy import select
+
+            session.execute(select(1))
+        db_ok = True
+        _ = engine
+    except Exception as exc:  # noqa: BLE001
+        db_detail = f"{settings.resolved_database_url} ({exc})"
+    checks.append(("Database reachable", db_ok, db_detail))
+
+    llm_detail = "enabled" if settings.llm_enabled else "disabled (optional)"
+    checks.append(("Optional LLM", True, llm_detail))
+
+    if check_protein_models:
+        import importlib.util
+
+        for package, extra in (
+            ("torch", "--extra protein"),
+            ("transformers", "--extra protein"),
+            ("Bio", "--extra structure"),
+            ("numpy", "--extra protein"),
+        ):
+            present = importlib.util.find_spec(package) is not None
+            checks.append(
+                (
+                    f"Python package {package}",
+                    True,  # optional: absence is informational, not a failure
+                    "installed" if present else f"not installed (install with uv sync {extra})",
+                )
+            )
+        checks.append(
+            (
+                "Protein model configured",
+                True,
+                f"{settings.protein_model_id} (revision: "
+                f"{settings.protein_model_revision or 'unpinned'})",
+            )
+        )
+        derived_ok = settings.embeddings_dir.is_dir() and settings.structures_dir.is_dir()
+        checks.append(("Derived artifact directories", derived_ok, str(settings.derived_dir)))
+
+    table = Table(title="Enzyme-X doctor")
+    table.add_column("Check")
+    table.add_column("Status")
+    table.add_column("Detail")
+    for name, ok, detail in checks:
+        table.add_row(name, "[green]OK[/green]" if ok else "[red]FAIL[/red]", detail)
+    console.print(table)
+    if not all(ok for _, ok, _ in checks):
+        raise typer.Exit(code=1)
+
+
+# -- sources -------------------------------------------------------------------
+@sources_app.command("list")
+def sources_list() -> None:
+    """List configured/known data sources."""
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = SourceRepository(session).list()
+        table = Table(title="Data sources")
+        for col in ("Name", "Base URL", "Status", "Last success", "Last failure"):
+            table.add_column(col)
+        if not rows:
+            defaults = (
+                ("pazy", "https://api.pazy.eu/api"),
+                ("uniprot", "https://rest.uniprot.org/uniprotkb"),
+                ("europepmc", "https://www.ebi.ac.uk/europepmc/webservices/rest/"),
+            )
+            for name, url in defaults:
+                table.add_row(name, url, "unknown (not yet contacted)", "", "")
+        for row in rows:
+            table.add_row(
+                row.name,
+                row.base_url or "",
+                row.status,
+                row.last_successful_retrieval.isoformat() if row.last_successful_retrieval else "",
+                row.last_failed_retrieval.isoformat() if row.last_failed_retrieval else "",
+            )
+    console.print(table)
+
+
+@sources_app.command("status")
+def sources_status() -> None:
+    """Show the status of each data source (last recorded retrieval)."""
+    sources_list()
+
+
+# -- sync ------------------------------------------------------------------------
+@sync_app.command("pazy")
+def sync_pazy(
+    substrate: list[str] = typer.Option(
+        ["PET"], "--substrate", help="Substrate abbreviation; repeat for several."
+    ),
+    limit: int = typer.Option(0, "--limit", min=0, help="Max records (0 = all)."),
+    verified_only: bool = typer.Option(False, "--verified/--no-verified", help="Verified only."),
+    has_sequence: bool | None = typer.Option(
+        None, "--has-sequence/--no-has-sequence", help="Filter by sequence availability."
+    ),
+    exclude_oligomer_only: bool = typer.Option(
+        False, "--exclude-oligomer-only", help="Exclude oligomer-only associations."
+    ),
+    download_assays: bool = typer.Option(
+        False, "--download-assays", help="Also download and import the PAZy assay dataset."
+    ),
+) -> None:
+    """Synchronize protein records from PAZy (primary discovery)."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    session = factory()
+    try:
+        ingestion = IngestionService(session)
+        run = ingestion.start_run(
+            "pazy",
+            "sync",
+            {
+                "substrates": substrate,
+                "limit": limit,
+                "verified": verified_only or None,
+                "has_sequence": has_sequence,
+                "exclude_oligomer_only": exclude_oligomer_only,
+            },
+        )
+
+        async def _run() -> dict:
+            from enzyme_x.sources.pazy.client import PAZyAdapter
+
+            adapter = PAZyAdapter()
+            adapter.client.settings = settings
+            records = []
+            try:
+                async for record in adapter.iter_proteins(
+                    page_size=100,
+                    max_records=limit,
+                    substrates=substrate or None,
+                    verified=True if verified_only else None,
+                    has_sequence=has_sequence,
+                    exclude_oligomer_only=True if exclude_oligomer_only else None,
+                ):
+                    records.append(record)
+            finally:
+                await adapter.close()
+            return {"records": records}
+
+        try:
+            records = asyncio.run(_run())["records"]
+        except EnzymeXError as exc:
+            ingestion.record_source_status(
+                "pazy", base_url="https://api.pazy.eu/api", success=False
+            )
+            ingestion.finish_run(run, status="failed", errors=[str(exc)])
+            _fail(f"PAZy sync failed: {exc}. Check network/settings (ENZYME_X_REQUEST_TIMEOUT).")
+            return
+        ingestion.record_source_status("pazy", base_url="https://api.pazy.eu/api", success=True)
+        summary = ingestion.ingest_proteins(records, commit=True)
+        ingestion.finish_run(run, summary)
+        console.print(
+            f"PAZy sync complete: retrieved={summary.records_retrieved} "
+            f"created={summary.records_created} updated={summary.records_updated} "
+            f"skipped={summary.records_skipped}"
+        )
+        for error in summary.errors[:10]:
+            console.print(f"[yellow]Warning:[/yellow] {error}")
+        if download_assays:
+            _download_and_import_assays(settings, session)
+    finally:
+        session.close()
+
+
+def _download_and_import_assays(settings: Settings, session) -> None:  # type: ignore[no-untyped-def]
+    async def _download() -> Path:
+        from enzyme_x.sources.pazy.client import PAZyAdapter
+
+        adapter = PAZyAdapter()
+        adapter.client.settings = settings
+        try:
+            return await adapter.download_assay_dataset(
+                settings.raw_dir / "pazy_polymer_assays.json.gz"
+            )
+        finally:
+            await adapter.close()
+
+    try:
+        path = asyncio.run(_download())
+    except EnzymeXError as exc:
+        _fail(f"PAZy assay download failed: {exc}")
+        return
+    ingestion = IngestionService(session)
+    result = PAZyAssayImporter(ingestion).import_file(path)
+    console.print(f"PAZy assay dataset imported from {path}: {result.get('status')}")
+    if result.get("status") != "completed":
+        console.print(f"[yellow]Validation:[/yellow] {result.get('validation')}")
+
+
+@sync_app.command("uniprot")
+def sync_uniprot(
+    accession: list[str] = typer.Argument(
+        None, help="UniProt accession(s). If omitted, enriches stored proteins."
+    ),
+    limit: int = typer.Option(100, "--limit", min=1, help="Max stored proteins to enrich."),
+) -> None:
+    """Enrich proteins via UniProt (by accession; never by name similarity)."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    session = factory()
+    try:
+        targets: list[str] = []
+        if accession:
+            targets = [a.upper() for a in accession]
+        else:
+            proteins = ProteinService(session).list(limit=limit, offset=0)
+            targets = [p.uniprot_accession for p in proteins if p.uniprot_accession]
+        if not targets:
+            console.print("No UniProt accessions to enrich (none supplied or stored).")
+            return
+        ingestion = IngestionService(session)
+        run = ingestion.start_run("uniprot", "enrich", {"accessions": targets})
+
+        async def _fetch() -> list:
+            from enzyme_x.sources.uniprot.client import UniProtAdapter
+
+            adapter = UniProtAdapter()
+            adapter.client.settings = settings
+            out = []
+            try:
+                for acc in targets:
+                    try:
+                        out.append(await adapter.get_by_accession(acc))
+                    except EnzymeXError as exc:
+                        console.print(f"[yellow]Warning:[/yellow] skipping {acc}: {exc}")
+            finally:
+                await adapter.close()
+            return out
+
+        records = asyncio.run(_fetch())
+        ingestion.record_source_status(
+            "uniprot", base_url="https://rest.uniprot.org/uniprotkb", success=bool(records)
+        )
+        summary = ingestion.ingest_proteins(records, commit=True)
+        ingestion.finish_run(run, summary)
+        console.print(
+            f"UniProt enrichment complete: retrieved={summary.records_retrieved} "
+            f"created={summary.records_created} updated={summary.records_updated}"
+        )
+    finally:
+        session.close()
+
+
+# -- literature --------------------------------------------------------------------
+@literature_app.command("search")
+def literature_search(
+    query: str = typer.Argument(..., help="Europe PMC search query, e.g. PETase."),
+    limit: int = typer.Option(10, "--limit", min=1, help="Max publications to retrieve."),
+    store: bool = typer.Option(False, "--store", help="Store retrieved publications."),
+) -> None:
+    """Search Europe PMC for relevant publications."""
+    settings = _settings()
+
+    async def _search() -> list:
+        from enzyme_x.sources.europe_pmc.client import EuropePMCAdapter
+
+        adapter = EuropePMCAdapter()
+        adapter.client.settings = settings
+        try:
+            return await adapter.search(query, page_size=25, max_records=limit)
+        finally:
+            await adapter.close()
+
+    try:
+        publications = asyncio.run(_search())
+    except EnzymeXError as exc:
+        _fail(f"Europe PMC search failed: {exc}. Stored data remains available offline.")
+        return
+    table = Table(title=f"Europe PMC results for {query!r}")
+    for col in ("Year", "Title", "DOI", "PMID/PMCID"):
+        table.add_column(col)
+    for pub in publications:
+        table.add_row(
+            str(pub.publication_year or ""),
+            (pub.title or "")[:100],
+            pub.doi or "",
+            pub.pmid or pub.pmcid or "",
+        )
+    console.print(table)
+    if store and publications:
+        _, factory = _session_factory(settings)
+        with factory() as session:
+            ingestion = IngestionService(session)
+            ingestion.record_source_status(
+                "europepmc",
+                base_url="https://www.ebi.ac.uk/europepmc/webservices/rest/",
+                success=True,
+            )
+            summary = ingestion.ingest_publications(publications, commit=True)
+            console.print(
+                f"Stored publications: created={summary.records_created} "
+                f"updated={summary.records_updated} skipped={summary.records_skipped}"
+            )
+
+
+@literature_app.command("import")
+def literature_import(
+    doi: str | None = typer.Option(None, "--doi", help="Import a publication by DOI."),
+    pmid: str | None = typer.Option(None, "--pmid", help="Import a publication by PMID."),
+    pmcid: str | None = typer.Option(None, "--pmcid", help="Import a publication by PMCID."),
+) -> None:
+    """Import one publication from Europe PMC by DOI, PMID, or PMCID."""
+    if not (doi or pmid or pmcid):
+        _fail("Provide one of --doi, --pmid, or --pmcid.")
+    settings = _settings()
+
+    async def _fetch_one():
+        from enzyme_x.sources.europe_pmc.client import EuropePMCAdapter
+
+        adapter = EuropePMCAdapter()
+        adapter.client.settings = settings
+        try:
+            if doi:
+                return await adapter.get_by_doi(doi)
+            if pmid:
+                return await adapter.get_by_pmid(pmid)
+            return (await adapter.search(f"PMCID:{pmcid}", page_size=5))[0]
+        finally:
+            await adapter.close()
+
+    try:
+        publication = asyncio.run(_fetch_one())
+    except EnzymeXError as exc:
+        _fail(f"Europe PMC import failed: {exc}")
+        return
+    if publication is None:
+        _fail("Publication not found in Europe PMC.")
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        ingestion = IngestionService(session)
+        row, created = ingestion.upsert_publication(publication, commit=True)
+        console.print(
+            f"{'Created' if created else 'Updated'} publication {row.id} "
+            f"(doi={row.doi}, pmid={row.pmid}, pmcid={row.pmcid}): {(row.title or '')[:120]}"
+        )
+
+
+# -- research -------------------------------------------------------------------------
+@research_app.command("query")
+def research_query(
+    topic: str = typer.Argument(..., help="Research topic, e.g. 'PET-degrading enzymes'."),
+    substrate: list[str] = typer.Option(["PET"], "--substrate", help="Substrate(s)."),
+    limit: int = typer.Option(0, "--limit", min=0, help="Max PAZy proteins (0 = all)."),
+    literature_limit: int = typer.Option(
+        10, "--literature-limit", min=0, help="Max publications per search term."
+    ),
+    no_uniprot: bool = typer.Option(False, "--no-uniprot", help="Skip UniProt enrichment."),
+    no_literature: bool = typer.Option(False, "--no-literature", help="Skip literature search."),
+    full_text: bool = typer.Option(
+        False, "--full-text", help="Retrieve legally accessible open-access full text."
+    ),
+) -> None:
+    """Run the full research workflow for a topic."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    session = factory()
+    try:
+        query = ResearchQuery.from_topic(
+            topic,
+            substrates=substrate,
+            max_proteins=limit,
+            max_publications_per_term=literature_limit,
+            enrich_uniprot=not no_uniprot,
+            literature=not no_literature,
+            include_full_text=full_text,
+        )
+
+        async def _run():
+            from enzyme_x.research.coordinator import ResearchCoordinator
+
+            coordinator = ResearchCoordinator(session)
+            coordinator.pazy.client.settings = settings
+            coordinator.uniprot.client.settings = settings
+            coordinator.europe_pmc.client.settings = settings
+            try:
+                return await coordinator.run(query, max_proteins=limit)
+            finally:
+                await coordinator.close()
+
+        summary = asyncio.run(_run())
+        console.print(summary.as_text())
+        if (
+            summary.errors
+            and summary.proteins_retrieved == 0
+            and summary.publications_retrieved == 0
+        ):
+            raise typer.Exit(code=1)
+    finally:
+        session.close()
+
+
+# -- proteins ----------------------------------------------------------------------------
+@proteins_app.command("list")
+def proteins_list(
+    substrate: str | None = typer.Option(None, "--substrate", help="Filter by substrate."),
+    limit: int = typer.Option(50, "--limit", min=1),
+    offset: int = typer.Option(0, "--offset", min=0),
+) -> None:
+    """List stored proteins."""
+    _, factory = _session_factory()
+    with factory() as session:
+        proteins = ProteinService(session).list(limit=limit, offset=offset, substrate=substrate)
+        table = Table(title="Proteins")
+        for col in ("Name", "UniProt", "PAZy ID", "Length", "Substrates", "Organism", "Verified"):
+            table.add_column(col)
+        for protein in proteins:
+            subs = "; ".join(
+                (a.substrate.abbreviation or a.substrate.name) if a.substrate else "?"
+                for a in (protein.associations or [])
+            )
+            table.add_row(
+                protein.name or "",
+                protein.uniprot_accession or "",
+                protein.source_id or "",
+                str(protein.sequence_length or ""),
+                subs,
+                protein.organism.scientific_name if protein.organism else "",
+                "" if protein.verified is None else str(protein.verified),
+            )
+    console.print(table)
+
+
+@proteins_app.command("show")
+def proteins_show(
+    identifier: str = typer.Argument(
+        ..., help="Internal id, UniProt accession, or PAZy source id."
+    ),
+    sequence: bool = typer.Option(False, "--sequence", help="Include the full sequence."),
+) -> None:
+    """Show one stored protein and its supporting literature."""
+    _, factory = _session_factory()
+    with factory() as session:
+        service = ProteinService(session)
+        try:
+            protein = service.get(identifier)
+        except NotFoundError:
+            _fail(f"Protein not found: {identifier!r}")
+            return
+        console.print(f"[bold]{protein.name or protein.id}[/bold]")
+        console.print(f"Internal ID: {protein.id}")
+        console.print(f"UniProt accession: {protein.uniprot_accession or '-'}")
+        console.print(f"Source: {protein.source}:{protein.source_id}")
+        console.print(f"Sequence length: {protein.sequence_length or '-'}")
+        console.print(f"Sequence MD5: {protein.sequence_md5 or '-'}")
+        if protein.organism:
+            console.print(f"Organism: {protein.organism.scientific_name}")
+        if protein.associations:
+            console.print("Substrates:")
+            for assoc in protein.associations:
+                sub = assoc.substrate
+                label = (sub.abbreviation or sub.name) if sub else "?"
+                note = " (oligomer-only)" if assoc.oligomer_only else ""
+                console.print(f"  - {label}{note} [evidence={assoc.evidence_type}]")
+        if protein.publications:
+            console.print("Publications:")
+            for pub in protein.publications:
+                console.print(
+                    f"  - {(pub.title or '')[:110]} (doi={pub.doi or '-'}, pmid={pub.pmid or '-'})"
+                )
+        if sequence:
+            console.print(f"Sequence:\n{protein.sequence or ''}")
+
+
+# -- evidence ------------------------------------------------------------------------------
+@evidence_app.command("list")
+def evidence_list(
+    status: str | None = typer.Option(
+        None, "--status", help="pending|accepted|rejected|requires_clarification"
+    ),
+    limit: int = typer.Option(50, "--limit", min=1),
+    offset: int = typer.Option(0, "--offset", min=0),
+) -> None:
+    """List evidence claims."""
+    _, factory = _session_factory()
+    with factory() as session:
+        claims = EvidenceRepository(session).list(limit=limit, offset=offset, review_status=status)
+        table = Table(title="Evidence claims")
+        for col in ("Claim ID", "Type", "Substrate", "Evidence", "Review", "Protein"):
+            table.add_column(col)
+        for claim in claims:
+            table.add_row(
+                claim.claim_id,
+                claim.claim_type,
+                claim.substrate_name or "",
+                claim.evidence_type,
+                claim.review_status,
+                claim.protein_id or "",
+            )
+    console.print(table)
+
+
+@evidence_app.command("review")
+def evidence_review(
+    claim_id: str = typer.Argument(..., help="Claim id (claim_...)."),
+    status: str = typer.Option(..., "--status", help="accepted|rejected|requires_clarification"),
+    note: str | None = typer.Option(None, "--note", help="Review note."),
+) -> None:
+    """Set the review status of an evidence claim."""
+    try:
+        new_status = ReviewStatus.from_label(status)
+    except Exception:
+        _fail(f"Invalid status {status!r}; use accepted, rejected, or requires_clarification.")
+        return
+    if new_status == ReviewStatus.PENDING:
+        _fail("Review status must be accepted, rejected, or requires_clarification.")
+    _, factory = _session_factory()
+    with factory() as session:
+        repo = EvidenceRepository(session)
+        try:
+            claim = repo.get_or_404(claim_id)
+        except NotFoundError:
+            _fail(f"Evidence claim not found: {claim_id!r}")
+            return
+        claim.review_status = new_status.value
+        claim.review_note = note
+        session.commit()
+        console.print(f"Claim {claim.claim_id} -> {new_status.value}")
+
+
+# -- datasets --------------------------------------------------------------------------------
+@datasets_app.command("list")
+def datasets_list() -> None:
+    """List imported datasets and available exports."""
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = DatasetRepository(session).list()
+        runs = IngestionRunRepository(session).list(limit=10, offset=0)
+    table = Table(title="Imported datasets")
+    for col in ("Name", "Source", "Version", "Records", "Assays", "Checksum"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(
+            row.name,
+            row.source,
+            row.version or "",
+            str(row.record_count),
+            str(row.assay_count),
+            row.checksum[:16] + "…",
+        )
+    console.print(table)
+    if runs:
+        latest = runs[0]
+        console.print(
+            f"Recent ingestion runs: {len(runs)} "
+            f"(latest source={latest.source}, status={latest.status})"
+        )
+
+
+@datasets_app.command("export")
+def datasets_export(
+    format: str = typer.Option("csv", "--format", help="csv or json."),
+    table: str = typer.Option(
+        "proteins",
+        "--table",
+        help="proteins|publications|experiments|evidence|organisms|substrates|all",
+    ),
+    output: Path | None = typer.Option(
+        None, "--output", help="Output path (single-table exports)."
+    ),
+) -> None:
+    """Export stored research data to CSV/JSON with a SHA-256 checksum."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        try:
+            result = export_dataset(
+                session,
+                table=table,
+                format=format,
+                output_path=output,
+                settings_data_dir=settings.datasets_dir,
+            )
+        except EnzymeXError as exc:
+            _fail(str(exc))
+            return
+    for file_info in result["files"]:
+        console.print(
+            f"Exported {file_info['table']} -> {file_info['path']} "
+            f"({file_info['bytes']} bytes, sha256={file_info['checksum_sha256']})"
+        )
+
+
+@datasets_app.command("import-pazy-assays")
+def datasets_import_pazy_assays(
+    path: Path | None = typer.Argument(
+        None, help="Local assay file (.json/.json.gz). Omit with --download."
+    ),
+    download: bool = typer.Option(
+        False, "--download", help="Download the current PAZy assay dataset first."
+    ),
+) -> None:
+    """Import the versioned PAZy assay dataset (experimental measurements)."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    session = factory()
+    try:
+        ingestion = IngestionService(session)
+        if download:
+            raw_path = settings.raw_dir / "pazy_polymer_assays.json.gz"
+
+            async def _download() -> Path:
+                from enzyme_x.sources.pazy.client import PAZyAdapter
+
+                adapter = PAZyAdapter()
+                adapter.client.settings = settings
+                try:
+                    return await adapter.download_assay_dataset(raw_path)
+                finally:
+                    await adapter.close()
+
+            try:
+                path = asyncio.run(_download())
+            except EnzymeXError as exc:
+                _fail(f"PAZy assay download failed: {exc}")
+                return
+        if path is None:
+            _fail("Provide a file path or use --download.")
+            return
+        if not Path(path).exists():
+            _fail(f"File not found: {path}")
+            return
+        result = PAZyAssayImporter(ingestion).import_file(Path(path))
+        if result.get("status") != "completed":
+            console.print("[yellow]Import failed (original file preserved):[/yellow]")
+            console.print(str(result.get("validation")))
+            raise typer.Exit(code=1)
+        summary = result["ingestion"]
+        console.print(
+            f"PAZy assay import complete: retrieved={summary['records_retrieved']} "
+            f"created={summary['records_created']} updated={summary['records_updated']} "
+            f"skipped={summary['records_skipped']}"
+        )
+        console.print(f"Dataset checksum (sha256): {result['checksum']}")
+    finally:
+        session.close()
+
+
+# -- database -----------------------------------------------------------------------------------
+@database_app.command("status")
+def database_status() -> None:
+    """Show database URL, table counts, and migration status."""
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        from sqlalchemy import func, select, text
+
+        counts: dict[str, int] = {}
+        from enzyme_x.database.models import (
+            EvidenceClaim,
+            Experiment,
+            Protein,
+            Publication,
+        )
+
+        for model, label in [
+            (Protein, "proteins"),
+            (Publication, "publications"),
+            (Experiment, "experiments"),
+            (EvidenceClaim, "evidence_claims"),
+        ]:
+            counts[label] = int(session.scalar(select(func.count()).select_from(model)) or 0)
+        try:
+            rows = session.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
+            alembic_version = ", ".join(str(r) for r in rows) or "(none)"
+        except Exception:  # noqa: BLE001
+            alembic_version = "(not stamped - run enzyme-x init)"
+            session.rollback()
+    table = Table(title="Database status")
+    table.add_column("Item")
+    table.add_column("Value")
+    table.add_row("Database URL", settings.resolved_database_url)
+    table.add_row("Alembic version", alembic_version)
+    for label, count in counts.items():
+        table.add_row(label, str(count))
+    console.print(table)
+
+
+@database_app.command("integrity")
+def database_integrity() -> None:
+    """Run cross-table scientific data integrity checks (Phase 7)."""
+    from enzyme_x.database.integrity import run_integrity_checks
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        report = run_integrity_checks(session, settings.data_dir)
+    console.print_json(data=report)
+    if report["status"] != "ok":
+        _fail(f"{report['checks_failed']} integrity check(s) failed (see report).")
+
+
+@database_app.command("backup")
+def database_backup(
+    dest: str = typer.Argument(..., help="Destination backup file path."),
+) -> None:
+    """Back up the database (SQLite online copy or pg_dump) + sidecar manifest."""
+    from enzyme_x.database.backup import backup_database
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        manifest = backup_database(settings, Path(dest), session=session)
+    console.print_json(data=manifest)
+
+
+@database_app.command("restore")
+def database_restore(
+    src: str = typer.Argument(..., help="Backup file created by `database backup`."),
+    yes: bool = typer.Option(False, "--yes", help="Required for PostgreSQL restores."),
+) -> None:
+    """Restore a database backup (SQLite keeps a safety copy; then smoke-checked)."""
+    from enzyme_x.database.backup import restore_database
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    report = restore_database(settings, Path(src), confirm=yes, session_factory=factory)
+    console.print_json(data=report)
+
+
+@app.command()
+def serve(
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8000, "--port"),
+) -> None:
+    """Run the FastAPI server (uvicorn)."""
+    import uvicorn
+
+    uvicorn.run("enzyme_x.api.main:app", host=host, port=port, reload=False)
+
+
+def run_cli() -> None:
+    """Entrypoint used by the ``enzyme-x`` console script."""
+    try:
+        app()
+    except EnzymeXError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+if __name__ == "__main__":  # pragma: no cover
+    run_cli()
+
+
+# -- protein intelligence (Phase 2) ---------------------------------------------------
+def _guard_intelligence(func):  # type: ignore[no-untyped-def]
+    """Convert service EnzymeXErrors into clean CLI failures (no tracebacks)."""
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
+        from enzyme_x.core.exceptions import EnzymeXError
+
+        try:
+            return func(*args, **kwargs)
+        except EnzymeXError as exc:
+            _fail(str(exc))
+
+    return wrapper
+
+
+def _intelligence(session):  # type: ignore[no-untyped-def]
+    from enzyme_x.protein_intelligence.service import ProteinIntelligenceService
+
+    return ProteinIntelligenceService(session, settings=_settings())
+
+
+@proteins_app.command("validate")
+@_guard_intelligence
+def proteins_validate(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    save: bool = typer.Option(True, "--save/--no-save"),
+) -> None:
+    """Validate a stored protein sequence (original is never modified)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        report = _intelligence(session).validate_protein(identifier, save=save)
+    table = Table(title=f"Sequence validation: {identifier}")
+    table.add_column("Field")
+    table.add_column("Value")
+    for key in ("status", "is_valid", "length", "sequence_sha256", "sequence_md5_phase1"):
+        table.add_row(key, str(report.get(key)))
+    table.add_row("errors", "; ".join(report.get("errors") or []) or "—")
+    table.add_row("warnings", "; ".join(report.get("warnings") or []) or "—")
+    console.print(table)
+
+
+@proteins_app.command("analyze")
+@_guard_intelligence
+def proteins_analyze(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+) -> None:
+    """Validate + extract physicochemical descriptors."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _intelligence(session).analyze_protein(identifier, save=True)
+    typer.echo(
+        f"features: {len(result['features'])} descriptors "
+        f"(schema {result['feature_schema_version']}); "
+        f"validation: {result['validation'].get('status')}"
+    )
+
+
+@proteins_app.command("profile")
+@_guard_intelligence
+def proteins_profile(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    output: str | None = typer.Option(None, "--output", help="Write JSON profile to this path."),
+) -> None:
+    """Show the consolidated protein-intelligence profile."""
+    _, factory = _session_factory()
+    with factory() as session:
+        profile = _intelligence(session).get_profile(identifier)
+    if output:
+        from enzyme_x.protein_intelligence.consolidation.profile import export_profile_json
+
+        info = export_profile_json(profile, output)
+        typer.echo(f"wrote {info['path']} (sha256 {info['checksum_sha256']})")
+    else:
+        console.print_json(data=profile)
+
+
+@features_app.command("extract")
+@_guard_intelligence
+def features_extract(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+) -> None:
+    """Extract and persist physicochemical descriptors for a protein."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _intelligence(session).analyze_protein(identifier, save=True)
+    table = Table(title=f"Descriptors: {identifier}")
+    table.add_column("Feature")
+    table.add_column("Category")
+    table.add_column("Value")
+    table.add_column("Unit")
+    for feature in result["features"]:
+        table.add_row(
+            feature["name"],
+            feature["category"],
+            "null" if feature["value"] is None else str(feature["value"]),
+            feature.get("unit") or "",
+        )
+    console.print(table)
+
+
+@embeddings_app.command("models")
+def embeddings_models() -> None:
+    """List supported embedding models (registry only; nothing is downloaded)."""
+    from enzyme_x.protein_intelligence.embeddings.registry import list_model_definitions
+
+    table = Table(title="Embedding models")
+    table.add_column("Name")
+    table.add_column("Model id")
+    table.add_column("Size")
+    table.add_column("Licence")
+    table.add_column("Implemented")
+    for definition in list_model_definitions():
+        table.add_row(
+            definition["model_name"],
+            definition["model_id"],
+            definition.get("parameters", "—"),
+            definition["licence"],
+            "yes" if definition["implemented"] else "no",
+        )
+    console.print(table)
+
+
+@embeddings_app.command("info")
+def embeddings_info() -> None:
+    """Show configured embedding model settings (no download, no load)."""
+    from enzyme_x.protein_intelligence.embeddings.config import EmbeddingModelConfig
+
+    settings = _settings()
+    configured_name = EmbeddingModelConfig.from_settings(settings).model_name
+    table = Table(title="Embedding configuration")
+    table.add_column("Setting")
+    table.add_column("Value")
+    for key, value in (
+        ("model_name", configured_name),
+        ("model_id", settings.protein_model_id),
+        ("revision", settings.protein_model_revision or "unpinned (resolved at first download)"),
+        ("device", settings.protein_device),
+        ("dtype", settings.protein_dtype),
+        ("batch_size", settings.protein_batch_size),
+        ("max_residues_per_window", settings.protein_max_residues_per_window),
+        ("window_overlap", settings.protein_window_overlap),
+        ("pooling", settings.protein_pooling),
+        ("layer", settings.protein_layer or "final"),
+        ("save_residue_embeddings", settings.protein_save_residue_embeddings),
+        ("local_files_only", settings.protein_local_files_only),
+        ("embeddings_dir", settings.embeddings_dir),
+    ):
+        table.add_row(key, str(value))
+    console.print(table)
+
+
+@embeddings_app.command("generate")
+@_guard_intelligence
+def embeddings_generate(
+    identifiers: list[str] = typer.Argument([], help="Protein ids/accessions (repeatable)."),
+    all_with_sequence: bool = typer.Option(
+        False, "--all", help="Embed every protein with a sequence."
+    ),
+    model_name: str | None = typer.Option(None, "--model-name"),
+    model_id: str | None = typer.Option(None, "--model-id"),
+    revision: str | None = typer.Option(None, "--revision"),
+    device: str | None = typer.Option(None, "--device"),
+    dtype: str | None = typer.Option(None, "--dtype"),
+    force: bool = typer.Option(False, "--force", help="Recompute even if cached."),
+    saprot_tokens_file: str | None = typer.Option(
+        None,
+        "--saprot-tokens-file",
+        help="TSV accession<TAB>3Di-tokens for SaProt models (overrides settings).",
+    ),
+) -> None:
+    """Generate pooled embeddings (resumable, content-addressed cache)."""
+    import asyncio
+
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.protein_intelligence.embeddings.config import EmbeddingModelConfig
+
+    settings = _settings()
+    config = EmbeddingModelConfig.from_settings(settings)
+    updates: dict = {}
+    if model_name:
+        updates["model_name"] = model_name
+    if model_id:
+        updates["model_id"] = model_id
+    if revision:
+        updates["model_revision"] = revision
+    if device:
+        updates["device"] = device
+    if dtype:
+        updates["dtype"] = dtype
+    if saprot_tokens_file:
+        from enzyme_x.protein_intelligence.embeddings.saprot import load_tokens_file
+
+        updates["structure_tokens_by_accession"] = load_tokens_file(Path(saprot_tokens_file))
+    if updates:
+        config = config.model_copy(update=updates)
+
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        ids = list(identifiers)
+        if all_with_sequence:
+            ids = [p.id for p in service.proteins_with_sequences()]
+        if not ids:
+            raise typer.BadParameter("provide protein ids or --all")
+        try:
+            outcome = asyncio.run(_run_batch(service, ids, config, force))
+        except EnzymeXError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        typer.echo(
+            f"execution {outcome['execution_id']}: status={outcome['status']} "
+            f"success={outcome['success_count']} "
+            f"failed={outcome['failed_count']}/{outcome['input_count']}"
+        )
+        for error in outcome["errors"]:
+            typer.echo(f"  failed: {error}", err=True)
+
+
+async def _run_batch(service, ids, config, force):  # type: ignore[no-untyped-def]
+    return service.generate_embeddings_batch(ids, config=config, force=force)
+
+
+@embeddings_app.command("status")
+@_guard_intelligence
+def embeddings_status(
+    protein_id: str | None = typer.Option(None, "--protein", help="Only this protein."),
+) -> None:
+    """Show embedding executions and (optionally) a protein's embeddings."""
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        table = Table(title="Recent model executions")
+        table.add_column("Execution")
+        table.add_column("Model")
+        table.add_column("Status")
+        table.add_column("Success")
+        table.add_column("Failed")
+        table.add_column("Created")
+        for row in service.list_executions(limit=20):
+            table.add_row(
+                row["id"][:8],
+                row["model_name"],
+                row["status"],
+                str(row["success_count"]),
+                str(row["failed_count"]),
+                row["created_at"] or "",
+            )
+        console.print(table)
+        if protein_id:
+            service.get_protein(protein_id)
+            rows = service.repo.embeddings_for(service.get_protein(protein_id).id)
+            table2 = Table(title=f"Embeddings for {protein_id}")
+            table2.add_column("Model")
+            table2.add_column("Revision")
+            table2.add_column("Dim")
+            table2.add_column("Type")
+            table2.add_column("Chunked")
+            for row in rows:
+                table2.add_row(
+                    row.model_name,
+                    row.model_revision or "—",
+                    str(row.dimension),
+                    row.model_type,
+                    str(row.is_chunked),
+                )
+            console.print(table2)
+
+
+@structures_app.command("search")
+@_guard_intelligence
+def structures_search(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    sources: str = typer.Option("rcsb,alphafold", "--sources"),
+    sequence_search: bool = typer.Option(False, "--sequence-search"),
+    limit: int = typer.Option(5, "--limit"),
+) -> None:
+    """Search RCSB PDB and/or AlphaFold DB (experimental vs predicted kept separate)."""
+    import asyncio
+
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        results = asyncio.run(
+            service.search_structures(
+                identifier,
+                sources=tuple(s.strip() for s in sources.split(",") if s.strip()),
+                include_sequence_search=sequence_search,
+                limit=limit,
+            )
+        )
+    table = Table(title=f"Structures for {identifier}")
+    table.add_column("External id")
+    table.add_column("Source")
+    table.add_column("Class")
+    table.add_column("Method")
+    table.add_column("Resolution")
+    table.add_column("Version")
+    for row in results:
+        table.add_row(
+            row["external_id"],
+            row["source"],
+            row["classification"],
+            row.get("experimental_method") or "—",
+            "—" if row.get("resolution") is None else str(row["resolution"]),
+            row.get("model_version") or "—",
+        )
+    console.print(table)
+
+
+@structures_app.command("download")
+@_guard_intelligence
+def structures_download(
+    identifier: str = typer.Argument(...),
+    source: str = typer.Option(..., "--source", help="rcsb_pdb | alphafold_db"),
+    external_id: str = typer.Option(..., "--external-id"),
+    model_version: str | None = typer.Option(None, "--model-version"),
+) -> None:
+    """Download a structure coordinate file into the derived cache."""
+    import asyncio
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = asyncio.run(
+            _intelligence(session).download_structure(
+                identifier,
+                source=source,
+                external_id=external_id,
+                model_version=model_version,
+            )
+        )
+    typer.echo(
+        f"downloaded {result['external_id']} ({result['classification']}) -> "
+        f"{result['coordinate_path']} sha256={result['coordinate_checksum']}"
+    )
+
+
+@structures_app.command("analyze")
+@_guard_intelligence
+def structures_analyze(
+    identifier: str = typer.Argument(...),
+    source: str = typer.Option(..., "--source", help="rcsb_pdb | alphafold_db"),
+    external_id: str = typer.Option(..., "--external-id"),
+    model_version: str | None = typer.Option(None, "--model-version"),
+) -> None:
+    """Parse + align a downloaded structure; report coverage/confidence."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _intelligence(session).analyze_structure(
+            identifier, source=source, external_id=external_id, model_version=model_version
+        )
+    table = Table(title=f"Structure analysis: {result['external_id']}")
+    table.add_column("Field")
+    table.add_column("Value")
+    table.add_row("classification", result["classification"])
+    table.add_row("best chain", result["best_chain"])
+    table.add_row("coverage", f"{result['coverage']:.3f}")
+    table.add_row("identical coverage", f"{result['identical_coverage']:.3f}")
+    table.add_row("confidence kind", result["confidence_kind"])
+    confidence = result["confidence"]
+    if confidence.get("count"):
+        table.add_row("confidence mean", f"{confidence['mean']:.2f}")
+    table.add_row("note", confidence.get("note") or "—")
+    console.print(table)
+
+
+@structures_app.command("predict")
+@_guard_intelligence
+def structures_predict(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    engine: str = typer.Option("openfold3", "--engine", help="Prediction engine: openfold3"),
+) -> None:
+    """Predict a structure with OpenFold3; registers it as predicted (never experimental)."""
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.protein_intelligence.structure_prediction import (
+        predict_structure_openfold3,
+    )
+
+    if engine != "openfold3":
+        raise typer.BadParameter(f"unknown structure engine {engine!r}; available: openfold3")
+    settings = _settings()
+    _, factory = _session_factory()
+    with factory() as session:
+        try:
+            result = predict_structure_openfold3(session, settings, identifier)
+        except EnzymeXError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+    typer.echo(
+        f"predicted structure {result['external_id']} ({result['source']}, "
+        f"{result['classification']}) -> {result['coordinate_path']} "
+        f"sha256={result['coordinate_checksum']}"
+    )
+
+
+@interactions_app.command("predict")
+@_guard_intelligence
+def interactions_predict(
+    identifier: str = typer.Argument(..., help="Target protein internal id or accession."),
+    smiles: str | None = typer.Option(None, "--smiles", help="Ligand SMILES (protein-ligand run)."),
+    partner_protein: str | None = typer.Option(
+        None, "--partner-protein", help="Partner protein id/accession (protein-protein run)."
+    ),
+    use_msa_server: bool | None = typer.Option(
+        None, "--use-msa-server/--no-msa-server", help="Build MSAs via Boltz server (network)."
+    ),
+) -> None:
+    """Predict an interaction hypothesis with Boltz-2 (computational, not measured binding)."""
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.protein_intelligence.interactions import predict_interaction
+
+    if (smiles is None) == (partner_protein is None):
+        raise typer.BadParameter("provide exactly one of --smiles or --partner-protein")
+    settings = _settings()
+    _, factory = _session_factory()
+    with factory() as session:
+        try:
+            result = predict_interaction(
+                session,
+                settings,
+                identifier,
+                ligand_smiles=smiles,
+                partner_identifier=partner_protein,
+                use_msa_server=use_msa_server,
+            )
+        except EnzymeXError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+    typer.echo(f"execution {result['execution_id']}: status={result['status']}")
+    if result.get("structure_id"):
+        typer.echo(f"predicted complex structure: {result['structure_id']}")
+    affinity = result.get("affinity")
+    if affinity:
+        typer.echo(
+            "affinity_pred_value (log10 IC50 uM): "
+            f"{affinity.get('affinity_pred_value')} | "
+            f"affinity_probability_binary: {affinity.get('affinity_probability_binary')}"
+        )
+    confidence = result.get("confidence") or {}
+    if confidence:
+        typer.echo(f"confidence: {confidence}")
+    typer.echo("note: computational hypothesis, not experimental evidence")
+
+
+@structures_app.command("status")
+@_guard_intelligence
+def structures_status(
+    protein_id: str | None = typer.Option(None, "--protein"),
+) -> None:
+    """Show stored structures (experimental and predicted listed separately)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        if protein_id:
+            protein = service.get_protein(protein_id)
+            rows = service.repo.structures_for(protein.id)
+            title = f"Structures for {protein_id}"
+        else:
+            rows = []
+            title = "Structures (use --protein to list)"
+    table = Table(title=title)
+    table.add_column("External id")
+    table.add_column("Source")
+    table.add_column("Class")
+    table.add_column("Mapping")
+    table.add_column("Coverage")
+    for row in rows:
+        table.add_row(
+            row.external_id,
+            row.source,
+            row.classification,
+            row.sequence_mapping_status,
+            "—" if row.coverage is None else f"{row.coverage:.3f}",
+        )
+    console.print(table)
+
+
+@intelligence_app.command("report")
+@_guard_intelligence
+def intelligence_report(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    output: str | None = typer.Option(None, "--output"),
+) -> None:
+    """Print (or write) the consolidated intelligence report as JSON."""
+    _, factory = _session_factory()
+    with factory() as session:
+        profile = _intelligence(session).get_profile(identifier)
+    if output:
+        from enzyme_x.protein_intelligence.consolidation.profile import export_profile_json
+
+        info = export_profile_json(profile, output)
+        typer.echo(f"wrote {info['path']} (sha256 {info['checksum_sha256']})")
+    else:
+        console.print_json(data=profile)
+
+
+@intelligence_app.command("export")
+@_guard_intelligence
+def intelligence_export(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    fmt: str = typer.Option("json", "--format", help="json | csv | npy"),
+    output: str = typer.Option(..., "--output", help="Output file or directory."),
+) -> None:
+    """Export labelled profile artifacts (JSON/CSV descriptors or NPY embedding)."""
+    from pathlib import Path
+
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _intelligence(session)
+        settings = _settings()
+        if fmt == "json":
+            from enzyme_x.protein_intelligence.consolidation.profile import export_profile_json
+
+            info = export_profile_json(service.get_profile(identifier), output)
+            typer.echo(f"wrote {info['path']} sha256={info['checksum_sha256']}")
+        elif fmt == "csv":
+            from enzyme_x.protein_intelligence.consolidation.profile import export_descriptors_csv
+
+            features = service.get_features(identifier)
+            if not features:
+                features_result = service.analyze_protein(identifier, save=True)
+                from enzyme_x.protein_intelligence.features.physicochemical import FeatureValue
+
+                features = [FeatureValue.model_validate(f) for f in features_result["features"]]
+            info = export_descriptors_csv(features, output)
+            typer.echo(
+                f"wrote {info['path']} sha256={info['checksum_sha256']} "
+                f"({info['descriptor_count']} descriptors)"
+            )
+        elif fmt == "npy":
+            from enzyme_x.protein_intelligence.consolidation.profile import export_embedding_bundle
+
+            protein = service.get_protein(identifier)
+            rows = service.repo.embeddings_for(protein.id)
+            if not rows:
+                typer.echo(
+                    "no embeddings stored for this protein (run embeddings generate first)",
+                    err=True,
+                )
+                raise typer.Exit(code=1)
+            record = {
+                "id": rows[0].id,
+                "protein_id": rows[0].protein_id,
+                "sequence_sha256": rows[0].sequence_sha256,
+                "model_name": rows[0].model_name,
+                "model_id": rows[0].model_id,
+                "model_revision": rows[0].model_revision,
+                "tokenizer_revision": rows[0].tokenizer_revision,
+                "dimension": rows[0].dimension,
+                "pooling": rows[0].pooling,
+                "layer_index": rows[0].layer_index,
+                "dtype": rows[0].dtype,
+                "model_type": rows[0].model_type,
+                "artifact_path": rows[0].artifact_path,
+                "artifact_checksum": rows[0].artifact_checksum,
+            }
+            info = export_embedding_bundle(record, settings.embeddings_dir, Path(output))
+            typer.echo(f"wrote {info['pooled']} (+metadata.json)")
+        else:
+            raise typer.BadParameter(f"unsupported format {fmt!r}; use json, csv or npy")
+
+
+# -- prediction / regression (Phase 3) -------------------------------------------------
+prediction_app = typer.Typer(help="Regression modelling & prediction (Phase 3).")
+app.add_typer(prediction_app, name="prediction")
+
+prediction_data_app = typer.Typer(help="Experimental dataset engine (Phase 3).")
+prediction_app.add_typer(prediction_data_app, name="data")
+
+prediction_models_app = typer.Typer(help="Model registry & champion models (Phase 3).")
+prediction_app.add_typer(prediction_models_app, name="models")
+
+
+def _guard_prediction(func):  # type: ignore[no-untyped-def]
+    """Convert service EnzymeXErrors into clean CLI failures (no tracebacks)."""
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
+        from enzyme_x.core.exceptions import EnzymeXError
+
+        try:
+            return func(*args, **kwargs)
+        except EnzymeXError as exc:
+            _fail(str(exc))
+
+    return wrapper
+
+
+def _prediction(session):  # type: ignore[no-untyped-def]
+    from enzyme_x.prediction.service import PredictionService
+
+    return PredictionService(session, settings=_settings())
+
+
+def _split_csv(value: str | None) -> list[str] | None:
+    if not value:
+        return None
+    items = [part.strip() for part in value.split(",") if part.strip()]
+    return items or None
+
+
+@prediction_app.command("targets")
+@_guard_prediction
+def prediction_targets() -> None:
+    """List registered prediction targets (code registry synced to DB)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        targets = _prediction(session).register_targets()
+    table = Table(title="Prediction targets")
+    table.add_column("Target key")
+    table.add_column("Name")
+    table.add_column("Dimension")
+    table.add_column("Canonical unit")
+    table.add_column("Enabled")
+    for target in targets:
+        table.add_row(
+            target["target_key"],
+            target["name"],
+            target["dimension"],
+            target["canonical_unit"],
+            "yes" if target["enabled"] else "no",
+        )
+    console.print(table)
+
+
+@prediction_app.command("audit")
+@_guard_prediction
+def prediction_audit() -> None:
+    """Audit stored experimental data for modelling readiness (read-only)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        report = _prediction(session).audit()
+    console.print_json(data=report)
+
+
+@prediction_data_app.command("import-pazy")
+@_guard_prediction
+def prediction_data_import_pazy() -> None:
+    """Download the latest PAZy assay archive (checksum-verified) and import it."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).import_pazy()
+    console.print_json(data=result)
+
+
+@prediction_data_app.command("build")
+@_guard_prediction
+def prediction_data_build(
+    target: str = typer.Option(..., "--target", help="Target key, e.g. pet_mass_loss."),
+    aggregation: str = typer.Option("median", "--aggregation", help="median | mean | first."),
+    embedding_model: str | None = typer.Option(
+        None, "--embedding-model", help="Cached Phase 2 embedding model_name to attach."
+    ),
+) -> None:
+    """Build a versioned modelling dataset for one target from stored experiments."""
+    _, factory = _session_factory()
+    with factory() as session:
+        summary = _prediction(session).build_dataset(
+            target, aggregation=aggregation, embedding_model_name=embedding_model
+        )
+    console.print_json(data=summary)
+
+
+@prediction_data_app.command("list")
+@_guard_prediction
+def prediction_data_list(
+    target: str | None = typer.Option(None, "--target"),
+) -> None:
+    """List built prediction datasets."""
+    _, factory = _session_factory()
+    with factory() as session:
+        datasets = _prediction(session).list_datasets(target)
+    table = Table(title="Prediction datasets")
+    table.add_column("Id")
+    table.add_column("Target")
+    table.add_column("Version")
+    table.add_column("Status")
+    table.add_column("Obs")
+    table.add_column("Proteins")
+    table.add_column("Publications")
+    for row in datasets:
+        table.add_row(
+            row["id"],
+            row["target_key"],
+            str(row["version"]),
+            row["status"],
+            str(row["observation_count"]),
+            str(row["protein_count"]),
+            str(row["publication_count"]),
+        )
+    console.print(table)
+
+
+@prediction_data_app.command("show")
+@_guard_prediction
+def prediction_data_show(dataset_id: str) -> None:
+    """Show one dataset's eligibility, exclusions and provenance summary."""
+    _, factory = _session_factory()
+    with factory() as session:
+        summary = _prediction(session).get_dataset(dataset_id)
+    console.print_json(data=summary)
+
+
+@prediction_app.command("train")
+@_guard_prediction
+def prediction_train(
+    target: str = typer.Option(..., "--target"),
+    dataset_id: str | None = typer.Option(None, "--dataset-id"),
+    dataset_version: int | None = typer.Option(None, "--dataset-version"),
+    models: str | None = typer.Option(None, "--models", help="Comma-separated model keys."),
+    configs: str | None = typer.Option(None, "--configs", help="Comma-separated config ids A-H."),
+    strategy: str = typer.Option("sequence_cluster", "--strategy"),
+    transform: str = typer.Option("identity", "--transform", help="identity | log1p."),
+    seed: int | None = typer.Option(None, "--seed"),
+    locked_test_fraction: float = typer.Option(0.0, "--locked-test-fraction"),
+    evaluate_locked_test: bool = typer.Option(False, "--evaluate-locked-test"),
+) -> None:
+    """Train/evaluate regressors with leakage-safe CV; every run is retained."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).train_runs(
+            target_key=target,
+            dataset_id=dataset_id,
+            dataset_version=dataset_version,
+            model_keys=_split_csv(models),
+            feature_config_ids=_split_csv(configs),
+            split_strategy=strategy,
+            target_transform=transform,
+            seed=seed,
+            locked_test_fraction=locked_test_fraction,
+            evaluate_locked_test=evaluate_locked_test,
+        )
+    if result.get("status") == "not_eligible":
+        typer.echo(f"NOT ELIGIBLE: {result.get('reasons')}")
+        raise typer.Exit(code=1)
+    table = Table(title=f"Training runs ({target})")
+    table.add_column("Model")
+    table.add_column("Config")
+    table.add_column("Strategy")
+    table.add_column("Status")
+    table.add_column("RMSE (OOF)")
+    table.add_column("MAE (OOF)")
+    table.add_column("R² (OOF)")
+    for run in result.get("runs", []):
+        oof = run.get("oof_metrics") or {}
+        table.add_row(
+            run["model_key"],
+            run["feature_config_id"],
+            run["split_strategy"],
+            run["status"],
+            "—" if oof.get("rmse") is None else f"{oof['rmse']:.4g}",
+            "—" if oof.get("mae") is None else f"{oof['mae']:.4g}",
+            "—" if oof.get("r2") is None else f"{oof['r2']:.3f}",
+        )
+    console.print(table)
+    for warning in result.get("warnings", []):
+        typer.echo(f"warning: {warning}", err=True)
+
+
+@prediction_app.command("bundle")
+@_guard_intelligence
+def prediction_bundle_cmd(
+    run_id: str = typer.Argument(..., help="Training run id."),
+    out: str | None = typer.Option(None, "--out", help="Write bundle JSON to this file."),
+) -> None:
+    """Export a reproducibility bundle for a training run (Phase 7)."""
+    from enzyme_x.reproducibility.bundle import build_run_bundle
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        bundle = build_run_bundle(session, settings, run_id)
+        if out:
+            Path(out).write_text(json.dumps(bundle, indent=2), encoding="utf-8")
+            console.print(f"Bundle written to {out}")
+    if not out:
+        console.print_json(data=bundle)
+
+
+@prediction_app.command("replay-check")
+@_guard_intelligence
+def prediction_replay_check_cmd(
+    run_id: str = typer.Argument(..., help="Training run id."),
+) -> None:
+    """Verify a run's dataset/artifact references still resolve (replay check)."""
+    from enzyme_x.reproducibility.bundle import build_run_bundle, verify_run_bundle
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        bundle = build_run_bundle(session, settings, run_id)
+        report = verify_run_bundle(session, settings, bundle)
+    console.print_json(data=report)
+    if not report["replayable"]:
+        _fail("replay check issues: " + "; ".join(report["issues"]))
+
+
+@prediction_app.command("runs")
+@_guard_prediction
+def prediction_runs(
+    target: str | None = typer.Option(None, "--target"),
+    limit: int = typer.Option(50, "--limit"),
+) -> None:
+    """List retained training runs (including failures)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        runs = _prediction(session).list_runs(target, limit=limit)
+    table = Table(title="Training runs")
+    table.add_column("Run id")
+    table.add_column("Target")
+    table.add_column("Model")
+    table.add_column("Config")
+    table.add_column("Strategy")
+    table.add_column("Status")
+    for run in runs:
+        table.add_row(
+            run["id"][:13],
+            run["target_key"],
+            run["model_key"],
+            run["feature_config_id"],
+            run["split_strategy"],
+            run["status"] + (f" ({run['error']})" if run.get("error") else ""),
+        )
+    console.print(table)
+
+
+@prediction_models_app.command("list")
+@_guard_prediction
+def prediction_models_list(
+    target: str | None = typer.Option(None, "--target"),
+    status: str | None = typer.Option(None, "--status"),
+) -> None:
+    """List registered models."""
+    _, factory = _session_factory()
+    with factory() as session:
+        models = _prediction(session).list_models(target, status=status)
+    table = Table(title="Registered models")
+    table.add_column("Model key")
+    table.add_column("Target")
+    table.add_column("Version")
+    table.add_column("Status")
+    table.add_column("Source model")
+    table.add_column("Config")
+    for model in models:
+        table.add_row(
+            model["model_key"],
+            model["target_key"],
+            str(model["version"]),
+            model["status"],
+            model.get("source_model_key") or "—",
+            model.get("feature_config_id") or "—",
+        )
+    console.print(table)
+
+
+@prediction_models_app.command("show")
+@_guard_prediction
+def prediction_models_show(model_id: str) -> None:
+    """Show one registered model's manifest (without the full domain reference)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        summary = _prediction(session).get_model(model_id)
+    console.print_json(data=summary)
+
+
+@prediction_models_app.command("champion")
+@_guard_prediction
+def prediction_models_champion(
+    target: str = typer.Option(..., "--target"),
+    metric: str = typer.Option(
+        "rmse", "--metric", help="rmse | mae | median_absolute_error | r2 | spearman."
+    ),
+) -> None:
+    """Register + promote the best leakage-safe run as champion for a target."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).select_champion(target, metric=metric)
+    console.print_json(data=result)
+
+
+@prediction_models_app.command("promote")
+@_guard_prediction
+def prediction_models_promote(model_id: str) -> None:
+    """Promote an existing registered model to champion (previous archived)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).promote_model(model_id)
+    console.print_json(data=result)
+
+
+@prediction_models_app.command("predict")
+@_guard_prediction
+def prediction_models_predict(
+    model_id: str = typer.Argument(..., help="Registered model id or model_key."),
+    protein: str = typer.Option(..., "--protein", help="Protein id or UniProt accession."),
+    temperature_c: float | None = typer.Option(None, "--temperature-c"),
+    ph: float | None = typer.Option(None, "--ph"),
+    duration_hours: float | None = typer.Option(None, "--duration-hours"),
+    duration_value: float | None = typer.Option(None, "--duration-value"),
+    duration_unit: str | None = typer.Option(None, "--duration-unit"),
+    enzyme_value: float | None = typer.Option(None, "--enzyme-value"),
+    enzyme_unit: str | None = typer.Option(None, "--enzyme-unit"),
+    assay_method: str | None = typer.Option(None, "--assay-method"),
+    material_category: str | None = typer.Option(None, "--material-category"),
+) -> None:
+    """Predict with a registered model; prints interval + applicability domain."""
+    conditions: dict = {}
+    for key, value in {
+        "temperature_c": temperature_c,
+        "ph": ph,
+        "duration_hours": duration_hours,
+        "duration_value": duration_value,
+        "duration_unit": duration_unit,
+        "enzyme_loading_value": enzyme_value,
+        "enzyme_loading_unit": enzyme_unit,
+        "assay_method": assay_method,
+        "material_category": material_category,
+    }.items():
+        if value is not None:
+            conditions[key] = value
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).predict(
+            protein_id=protein, model_id=model_id, conditions=conditions
+        )
+    console.print_json(data=result)
+
+
+# -- autonomous research (Phase 4) -----------------------------------------------------
+def _research_orchestrator(session):  # type: ignore[no-untyped-def]
+    from enzyme_x.research.orchestrator import ResearchOrchestrator
+
+    return ResearchOrchestrator(session, settings=_settings())
+
+
+def _guard_research(func):  # type: ignore[no-untyped-def]
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
+        from enzyme_x.core.exceptions import EnzymeXError
+
+        try:
+            return func(*args, **kwargs)
+        except EnzymeXError as exc:
+            _fail(str(exc))
+
+    return wrapper
+
+
+@research_app.command("start")
+@_guard_research
+def research_start(
+    objective: str = typer.Argument(..., help="Research objective statement."),
+    iterations: int | None = typer.Option(
+        None, "--iterations", min=1, help="Max EGIR iterations (default from settings)."
+    ),
+    llm: bool = typer.Option(
+        False, "--llm", help="Enable configured LLM providers (default: deterministic)."
+    ),
+) -> None:
+    """Start and run a new autonomous-research session."""
+    _, factory = _session_factory()
+    with factory() as session:
+        orchestrator = _research_orchestrator(session)
+        created = orchestrator.create_session(objective, config={"enabled": llm})
+        console.print(f"Session {created.id} created (llm_enabled={created.llm_enabled}).")
+        finished = orchestrator.run(created.id, max_iterations=iterations)
+        console.print_json(data=orchestrator.session_summary(finished.id))
+
+
+@research_app.command("run")
+@_guard_research
+def research_run(
+    session_id: str = typer.Argument(...),
+    iterations: int | None = typer.Option(None, "--iterations", min=1),
+) -> None:
+    """Resume/run an existing research session (completed steps are skipped)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        orchestrator = _research_orchestrator(session)
+        finished = orchestrator.run(session_id, max_iterations=iterations)
+        console.print_json(data=orchestrator.session_summary(finished.id))
+
+
+@research_app.command("status")
+@_guard_research
+def research_status(session_id: str = typer.Argument(...)) -> None:
+    """Print a research-session summary as JSON."""
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=_research_orchestrator(session).session_summary(session_id))
+
+
+@research_app.command("sessions")
+@_guard_research
+def research_sessions(
+    limit: int = typer.Option(20, "--limit", min=1),
+    offset: int = typer.Option(0, "--offset", min=0),
+) -> None:
+    """List research sessions."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).list_sessions(limit=limit, offset=offset)
+    table = Table(title="Research sessions")
+    for col in ("Session", "Status", "Iteration", "Objective"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(row.id, row.status, str(row.current_iteration), (row.objective or "")[:80])
+    console.print(table)
+
+
+@research_app.command("gaps")
+@_guard_research
+def research_gaps(session_id: str = typer.Argument(...)) -> None:
+    """List knowledge gaps for a session."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).gaps_for(session_id, limit=100)
+    table = Table(title="Knowledge gaps")
+    for col in ("Priority", "Score", "Category", "Status", "Title"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(
+            row.priority, f"{row.priority_score:.2f}", row.category, row.status, row.title
+        )
+    console.print(table)
+
+
+@research_app.command("questions")
+@_guard_research
+def research_questions(session_id: str = typer.Argument(...)) -> None:
+    """List research questions for a session."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).questions_for(session_id, limit=100)
+    table = Table(title="Research questions")
+    for col in ("Priority", "Status", "Question"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(row.priority, row.status, (row.question or "")[:100])
+    console.print(table)
+
+
+@research_app.command("hypotheses")
+@_guard_research
+def research_hypotheses_cmd(session_id: str = typer.Argument(...)) -> None:
+    """List hypotheses for a session."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).hypotheses_for(session_id, limit=100)
+    table = Table(title="Hypotheses (not discoveries)")
+    for col in ("Status", "Confidence", "Statement"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(row.status, row.confidence, (row.statement or "")[:100])
+    console.print(table)
+
+
+@research_app.command("claims")
+@_guard_research
+def research_claims(
+    session_id: str | None = typer.Argument(None, help="Session id (omit for all sessions)."),
+    status: str | None = typer.Option(None, "--status"),
+    review_status: str | None = typer.Option(None, "--review-status"),
+    limit: int = typer.Option(50, "--limit", min=1),
+) -> None:
+    """List candidate research claims (staged, unverified by default)."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).claims_for(
+            session_id, status=status, review_status=review_status, limit=limit
+        )
+    table = Table(title="Candidate claims")
+    for col in ("Claim", "Status", "Review", "Endpoint", "Value", "Unit"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(
+            row.id,
+            row.status,
+            row.review_status,
+            str(row.endpoint or ""),
+            "" if row.value is None else str(row.value),
+            str(row.unit or ""),
+        )
+    console.print(table)
+
+
+@research_app.command("review")
+@_guard_research
+def research_review(
+    claim_id: str = typer.Argument(...),
+    action: str = typer.Option(
+        ...,
+        "--action",
+        help="accepted|rejected|needs_clarification|contradictory|deferred",
+    ),
+    reviewer: str = typer.Option("local-reviewer", "--reviewer"),
+    reason: str = typer.Option("", "--reason"),
+) -> None:
+    """Record a human review decision on a candidate claim."""
+    from enzyme_x.research.governance import review_claim
+
+    _, factory = _session_factory()
+    with factory() as session:
+        review = review_claim(session, claim_id, reviewer=reviewer, action=action, rationale=reason)
+    console.print(f"Review recorded: claim {claim_id} -> {action} (review {review.id}).")
+
+
+@research_app.command("apply")
+@_guard_research
+def research_apply(
+    claim_id: str = typer.Argument(...),
+    actor: str = typer.Option("local-reviewer", "--actor"),
+) -> None:
+    """Apply a verified+approved candidate claim as a trusted experiment."""
+    from enzyme_x.research.governance import apply_claim
+
+    _, factory = _session_factory()
+    with factory() as session:
+        experiment = apply_claim(session, claim_id, actor=actor)
+    console.print(f"Experiment {experiment.id} created from claim {claim_id}.")
+
+
+@research_app.command("rollback")
+@_guard_research
+def research_rollback(
+    claim_id: str = typer.Argument(...),
+    actor: str = typer.Option("local-reviewer", "--actor"),
+    reason: str = typer.Option("", "--reason"),
+) -> None:
+    """Rollback an applied claim (archives the experiment, never deletes)."""
+    from enzyme_x.research.governance import rollback_claim
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = rollback_claim(session, claim_id, actor=actor, rationale=reason)
+    console.print_json(data=result)
+
+
+@research_app.command("promote")
+@_guard_research
+def research_promote(
+    model_id: str = typer.Argument(..., help="Registered model id to promote to champion."),
+    actor: str = typer.Option("local-reviewer", "--actor"),
+) -> None:
+    """Manually promote a registered model to champion (human decision)."""
+    from enzyme_x.research.governance import promote_model_manual
+
+    _, factory = _session_factory()
+    with factory() as session:
+        model = promote_model_manual(session, model_id, actor=actor)
+    console.print(f"Model {model.model_key} ({model.id}) is now champion for {model.target_key}.")
+
+
+@research_app.command("promote-auto")
+@_guard_research
+def research_promote_auto(
+    session_id: str = typer.Argument(..., help="Session to attribute the decision to."),
+) -> None:
+    """Evaluate champion-promotion policy (human review unless configured)."""
+    from enzyme_x.research.governance import maybe_promote_champion
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = maybe_promote_champion(session, settings=_settings(), session_id=session_id)
+    console.print_json(data=result)
+
+
+@research_app.command("cancel")
+@_guard_research
+def research_cancel(
+    session_id: str = typer.Argument(...),
+    reason: str = typer.Option("", "--reason"),
+) -> None:
+    """Cancel a research session."""
+    _, factory = _session_factory()
+    with factory() as session:
+        row = _research_orchestrator(session).cancel_session(session_id, reason=reason)
+    console.print(f"Session {row.id} cancelled ({row.status}).")
+
+
+@research_app.command("report")
+@_guard_research
+def research_report(session_id: str = typer.Argument(...)) -> None:
+    """Print the full session report (indicators, iterations, synthesis)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=_research_orchestrator(session).session_summary(session_id))
+
+
+@agents_app.command("providers")
+@_guard_research
+def agents_providers() -> None:
+    """Describe provider configuration (never prints secrets)."""
+    from enzyme_x.research_agents.providers import ProviderRegistry
+
+    registry = ProviderRegistry(settings=_settings())
+    console.print_json(data=registry.describe())
+    console.print("DeterministicProvider is the default when LLM is disabled.")
+
+
+@agents_app.command("prompts")
+@_guard_research
+def agents_prompts() -> None:
+    """List versioned agent prompts."""
+    from enzyme_x.research_agents.prompts import list_prompts
+
+    table = Table(title="Agent prompts")
+    for col in ("Role", "Prompt", "Version"):
+        table.add_column(col)
+    for item in list_prompts():
+        table.add_row(item["role"], item["file"], item["version"])
+    console.print(table)
+
+
+@agents_app.command("explain")
+@_guard_research
+def agents_explain(role: str = typer.Argument(...)) -> None:
+    """Print the prompt text for an agent role."""
+    from enzyme_x.research_agents.prompts import load_prompt
+
+    try:
+        text, version = load_prompt(role)
+    except Exception as exc:  # noqa: BLE001
+        _fail(str(exc))
+    console.print(f"[bold]{role}[/bold] (v{version})\n{text}")
+
+
+# -- knowledge graph / dashboard / active learning / evidence (Phase 5+6) --------------
+graph_app = typer.Typer(help="Scientific knowledge graph (Phase 5).")
+app.add_typer(graph_app, name="graph")
+
+active_learning_app = typer.Typer(help="Active learning recommendations (Phase 6).")
+app.add_typer(active_learning_app, name="active-learning")
+
+
+@graph_app.command("build")
+@_guard_intelligence
+def graph_build() -> None:
+    """Full graph build (diff-sync in full mode)."""
+    from enzyme_x.knowledge_graph.builder import sync_graph
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = sync_graph(session, mode="full")
+    console.print_json(data=result)
+
+
+@graph_app.command("sync")
+@_guard_intelligence
+def graph_sync() -> None:
+    """Incremental graph synchronization."""
+    from enzyme_x.knowledge_graph.builder import sync_graph
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = sync_graph(session, mode="incremental")
+    console.print_json(data=result)
+
+
+@graph_app.command("validate")
+@_guard_intelligence
+def graph_validate() -> None:
+    """Print the graph quality report."""
+    from enzyme_x.knowledge_graph.builder import validate_graph
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=validate_graph(session))
+
+
+@graph_app.command("stats")
+@_guard_intelligence
+def graph_stats() -> None:
+    """Print graph statistics (NetworkX analytics)."""
+    from enzyme_x.knowledge_graph.analytics import graph_statistics
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=graph_statistics(session))
+
+
+@graph_app.command("inspect")
+@_guard_intelligence
+def graph_inspect(node_id: str = typer.Argument(...)) -> None:
+    """Inspect one graph node with its incoming/outgoing edges."""
+    from enzyme_x.knowledge_graph.query import get_node
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=get_node(session, node_id))
+
+
+@graph_app.command("neighbors")
+@_guard_intelligence
+def graph_neighbors_cmd(
+    node_id: str = typer.Argument(...),
+    depth: int = typer.Option(1, "--depth", min=0, max=4),
+) -> None:
+    """Print a bounded neighbourhood subgraph around a node."""
+    from enzyme_x.knowledge_graph.query import subgraph
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=subgraph(session, node_id, depth=depth))
+
+
+@graph_app.command("export")
+@_guard_intelligence
+def graph_export(
+    output: str = typer.Option("graph.json", "--output"),
+) -> None:
+    """Export the full graph projection as JSON."""
+    import json
+    from pathlib import Path
+
+    from enzyme_x.knowledge_graph.query import list_edges, search_nodes
+
+    _, factory = _session_factory()
+    with factory() as session:
+        nodes = search_nodes(session, limit=500)
+        edges = list_edges(session, limit=500)
+    payload = {"nodes": nodes["items"], "edges": edges["items"]}
+    Path(output).write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+    console.print(
+        f"Wrote {len(payload['nodes'])} nodes / {len(payload['edges'])} edges to {output}"
+    )
+
+
+dashboard_app = typer.Typer(help="Research intelligence dashboard backend checks (Phase 5).")
+app.add_typer(dashboard_app, name="dashboard")
+
+
+@dashboard_app.command("doctor")
+@_guard_intelligence
+def dashboard_doctor() -> None:
+    """Verify dashboard data endpoints have live database backing."""
+    from enzyme_x.knowledge_graph.dashboard import overview, research_statistics
+
+    _, factory = _session_factory()
+    with factory() as session:
+        data = overview(session)
+        research = research_statistics(session)
+    console.print_json(data={"overview": data, "research": research})
+    console.print("Dashboard backend OK. Start the frontend with: npm --prefix frontend run dev")
+
+
+@active_learning_app.command("candidates")
+@_guard_intelligence
+def al_candidates(
+    target: str | None = typer.Option(None, "--target"),
+) -> None:
+    """List the active-learning candidate pool."""
+    from enzyme_x.active_learning.candidates import build_candidate_pool
+
+    _, factory = _session_factory()
+    with factory() as session:
+        pool = build_candidate_pool(session, target_key=target)
+    table = Table(title="Active-learning candidates")
+    for col in ("Accession", "Family", "Experiments", "Reasons"):
+        table.add_column(col)
+    for candidate in pool[:100]:
+        table.add_row(
+            candidate["accession"] or candidate["protein_id"],
+            candidate["family"] or "",
+            str(candidate["experiment_count"]),
+            ", ".join(candidate["reasons"]),
+        )
+    console.print(table)
+    console.print(f"{len(pool)} candidates in pool.")
+
+
+@active_learning_app.command("recommend")
+@_guard_intelligence
+def al_recommend_cmd(
+    target: str | None = typer.Option(None, "--target"),
+    batch_size: int = typer.Option(10, "--batch-size", min=1),
+    strategy: str = typer.Option("combined", "--strategy"),
+    no_predictions: bool = typer.Option(False, "--no-predictions"),
+) -> None:
+    """Run an acquisition strategy and persist ranked recommendations."""
+    from enzyme_x.active_learning.service import recommend, run_summary
+
+    _, factory = _session_factory()
+    with factory() as session:
+        run = recommend(
+            session,
+            _settings(),
+            target_key=target,
+            strategy=strategy,
+            batch_size=batch_size,
+            use_predictions=not no_predictions,
+        )
+        console.print_json(data=run_summary(session, run.id))
+
+
+@active_learning_app.command("simulate")
+@_guard_intelligence
+def al_simulate(
+    target: str = typer.Option("tpa_release", "--target"),
+    rounds: int = typer.Option(4, "--rounds", min=1),
+    batch_size: int = typer.Option(3, "--batch-size", min=1),
+) -> None:
+    """Run the offline true-label-reveal simulation."""
+    from enzyme_x.active_learning.simulation import run_simulation
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = run_simulation(session, target_key=target, rounds=rounds, batch_size=batch_size)
+    console.print_json(data=result)
+    if result.get("status") == "inconclusive":
+        console.print(f"Inconclusive: {result.get('reason')}")
+
+
+@active_learning_app.command("history")
+@_guard_intelligence
+def al_history(limit: int = typer.Option(20, "--limit", min=1)) -> None:
+    """List past acquisition runs."""
+    from enzyme_x.database.repositories import IntelligenceRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        runs = IntelligenceRepository(session).list_runs(limit=limit)
+    table = Table(title="Acquisition runs")
+    for col in ("Run", "Target", "Strategy", "Candidates", "Selected"):
+        table.add_column(col)
+    for run in runs:
+        table.add_row(
+            run.id, run.target_key, run.strategy, str(run.candidate_count), str(run.selected_count)
+        )
+    console.print(table)
+
+
+@evidence_app.command("import")
+@_guard_intelligence
+def evidence_import_cmd(
+    file: str = typer.Argument(..., help="CSV/TSV/JSON file to import."),
+    source: str = typer.Option("manual_upload", "--source"),
+    source_url: str | None = typer.Option(None, "--source-url"),
+    license: str | None = typer.Option(None, "--license"),
+    doi: str | None = typer.Option(None, "--doi"),
+    dataset_version: str | None = typer.Option(None, "--dataset-version"),
+) -> None:
+    """Import a raw evidence file (preserved + checksummed, not yet validated)."""
+    from pathlib import Path as _Path
+
+    from enzyme_x.evidence_integration.service import create_import
+
+    path = _Path(file)
+    if not path.exists():
+        _fail(f"file not found: {file}")
+    _, factory = _session_factory()
+    with factory() as session:
+        row = create_import(
+            session,
+            settings=_settings(),
+            filename=path.name,
+            raw=path.read_bytes(),
+            source_name=source,
+            source_url=source_url,
+            license=license,
+            doi=doi,
+            dataset_version=dataset_version,
+        )
+    console.print(
+        f"Import {row.id}: {row.format}, {len(row.detected_fields)} fields, status={row.status}"
+    )
+    console.print_json(data=row.report)
+
+
+@evidence_app.command("preview")
+@_guard_intelligence
+def evidence_preview(import_id: str = typer.Argument(...)) -> None:
+    """Show detected fields, proposed mapping and first records."""
+    from enzyme_x.database.repositories import IntelligenceRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        repo = IntelligenceRepository(session)
+        row = repo.get_import(import_id)
+        if row is None:
+            _fail(f"evidence import not found: {import_id}")
+        assert row is not None
+        records = repo.import_records(import_id, limit=5)
+    console.print_json(
+        data={
+            "import_id": row.id,
+            "detected_fields": row.detected_fields,
+            "schema_mapping": row.schema_mapping,
+            "report": row.report,
+            "sample_records": [
+                {"row_number": r.row_number, "raw": r.raw, "mapped": r.mapped} for r in records
+            ],
+        }
+    )
+
+
+@evidence_app.command("validate")
+@_guard_intelligence
+def evidence_validate(import_id: str = typer.Argument(...)) -> None:
+    """Validate imported records (identity, endpoint, unit, duplicates)."""
+    from enzyme_x.evidence_integration.service import validate_import
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=validate_import(session, import_id))
+
+
+@evidence_app.command("review-record")
+@_guard_intelligence
+def evidence_review_cmd(
+    record_id: str = typer.Argument(...),
+    action: str = typer.Option(..., "--action", help="accept|reject"),
+    reviewer: str = typer.Option("local-reviewer", "--reviewer"),
+    note: str = typer.Option("", "--note"),
+) -> None:
+    """Record a human review decision on one imported record."""
+    from enzyme_x.evidence_integration.service import review_record
+
+    _, factory = _session_factory()
+    with factory() as session:
+        record = review_record(session, record_id, action=action, reviewer=reviewer, note=note)
+    console.print(f"Record {record.id} -> {record.status}")
+
+
+@evidence_app.command("promote")
+@_guard_intelligence
+def evidence_promote_cmd(
+    import_id: str = typer.Argument(...),
+    actor: str = typer.Option("local-reviewer", "--actor"),
+    rebuild: bool = typer.Option(
+        False, "--rebuild", help="Rebuild Phase 3 datasets for affected targets."
+    ),
+) -> None:
+    """Promote accepted records to trusted experiments."""
+    from enzyme_x.evidence_integration.service import promote_import
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = promote_import(
+            session, import_id, settings=_settings(), actor=actor, rebuild=rebuild
+        )
+    console.print_json(data=result)
+
+
+@datasets_app.command("versions")
+@_guard_intelligence
+def datasets_versions_cmd(limit: int = typer.Option(20, "--limit", min=1)) -> None:
+    """List Phase 3 dataset versions + Phase 6 version-change records."""
+    from enzyme_x.database.repositories import IntelligenceRepository, PredictionRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        datasets = PredictionRepository(session).list_datasets(limit=limit)
+        changes = IntelligenceRepository(session).version_changes(limit=limit)
+    table = Table(title="Dataset versions")
+    for col in ("Dataset", "Target", "Version", "Status", "Observations"):
+        table.add_column(col)
+    for dataset in datasets:
+        table.add_row(
+            dataset.id,
+            dataset.target_key,
+            str(dataset.version),
+            dataset.status,
+            str(dataset.observation_count),
+        )
+    console.print(table)
+    console.print(f"{len(changes)} evidence-driven version-change record(s).")
+
+
+@datasets_app.command("diff")
+@_guard_intelligence
+def datasets_diff_cmd(
+    old_dataset: str = typer.Argument(...),
+    new_dataset: str = typer.Argument(...),
+) -> None:
+    """Diff two dataset versions by experiment membership."""
+    from enzyme_x.evidence_integration.service import diff_dataset_versions
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=diff_dataset_versions(session, old_dataset, new_dataset))
