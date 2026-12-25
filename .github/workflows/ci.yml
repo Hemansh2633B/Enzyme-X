@@ -108,7 +108,7 @@ jobs:
         # Hard gates: pickle (S301), shell/eval (S602/S605/S307), SQLi (S608).
         # Accepted-with-review categories are ignored: S101 (internal asserts),
         # S603 (list-form subprocess), S110/S112 (best-effort probes), S311 (retry jitter).
-        run: uv run ruff check --select S --ignore S101,S112,S110,S311,S603 src/enzyme_x --exclude src/enzyme_x/database/migrations
+        run: uv run --extra dev ruff check --select S --ignore S101,S112,S110,S311,S603 src/enzyme_x --exclude src/enzyme_x/database/migrations
       - name: Secret scan (tracked files only)
         run: |
           if git ls-files | xargs grep -lE "(BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})" 2>/dev/null; then
