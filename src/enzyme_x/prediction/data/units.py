@@ -113,9 +113,7 @@ def convert(
         dim = "temperature"
         if expected_dimension and expected_dimension != dim:
             return ConversionResult(False, None, None, dim, "none", "dimension_mismatch")
-        return ConversionResult(
-            True, float(value) - 273.15, "C", dim, "kelvin_to_celsius"
-        )
+        return ConversionResult(True, float(value) - 273.15, "C", dim, "kelvin_to_celsius")
     if lower in {"c", "°c", "celsius", "degc"}:
         dim = "temperature"
         if expected_dimension and expected_dimension != dim:
@@ -126,20 +124,17 @@ def convert(
         return ConversionResult(False, None, None, None, "none", f"unknown_unit:{unit}")
     dimension, factor, method = entry
     if expected_dimension and dimension != expected_dimension:
-        return ConversionResult(
-            False, None, None, dimension, "none", "dimension_mismatch"
-        )
+        return ConversionResult(False, None, None, dimension, "none", "dimension_mismatch")
     canonical = _CANONICAL_UNIT[dimension]
-    if expected_canonical_unit and dimension == "molar_concentration":
-        # Only mM canonical is supported for molar targets today.
-        if expected_canonical_unit != "mM":
-            return ConversionResult(
-                False, None, None, dimension, "none", "unsupported_canonical_unit"
-            )
+    # Only mM canonical is supported for molar targets today.
+    if (
+        expected_canonical_unit
+        and dimension == "molar_concentration"
+        and expected_canonical_unit != "mM"
+    ):
+        return ConversionResult(False, None, None, dimension, "none", "unsupported_canonical_unit")
     if method == "fraction_to_percent" and not (0.0 <= float(value) <= 1.0):
-        return ConversionResult(
-            False, None, canonical, dimension, method, "fraction_out_of_range"
-        )
+        return ConversionResult(False, None, canonical, dimension, method, "fraction_out_of_range")
     return ConversionResult(True, float(value) * factor, canonical, dimension, method)
 
 

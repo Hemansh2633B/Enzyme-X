@@ -81,6 +81,12 @@ app.add_typer(structures_app, name="structures")
 intelligence_app = typer.Typer(help="Consolidated protein intelligence profiles (Phase 2).")
 app.add_typer(intelligence_app, name="intelligence")
 
+research_app = typer.Typer(help="Evidence-driven research workflows (Phases 1 + 4).")
+app.add_typer(research_app, name="research")
+
+agents_app = typer.Typer(help="Autonomous research agents & providers (Phase 4).")
+app.add_typer(agents_app, name="agents")
+
 
 @app.callback()
 def main_callback(
@@ -535,8 +541,8 @@ def literature_import(
 
 
 # -- research -------------------------------------------------------------------------
-@app.command()
-def research(
+@research_app.command("query")
+def research_query(
     topic: str = typer.Argument(..., help="Research topic, e.g. 'PET-degrading enzymes'."),
     substrate: list[str] = typer.Option(["PET"], "--substrate", help="Substrate(s)."),
     limit: int = typer.Option(0, "--limit", min=0, help="Max PAZy proteins (0 = all)."),
@@ -1701,3 +1707,314 @@ def prediction_models_predict(
             protein_id=protein, model_id=model_id, conditions=conditions
         )
     console.print_json(data=result)
+
+
+# -- autonomous research (Phase 4) -----------------------------------------------------
+def _research_orchestrator(session):  # type: ignore[no-untyped-def]
+    from enzyme_x.research.orchestrator import ResearchOrchestrator
+
+    return ResearchOrchestrator(session, settings=_settings())
+
+
+def _guard_research(func):  # type: ignore[no-untyped-def]
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
+        from enzyme_x.core.exceptions import EnzymeXError
+
+        try:
+            return func(*args, **kwargs)
+        except EnzymeXError as exc:
+            _fail(str(exc))
+
+    return wrapper
+
+
+@research_app.command("start")
+@_guard_research
+def research_start(
+    objective: str = typer.Argument(..., help="Research objective statement."),
+    iterations: int | None = typer.Option(
+        None, "--iterations", min=1, help="Max EGIR iterations (default from settings)."
+    ),
+    llm: bool = typer.Option(
+        False, "--llm", help="Enable configured LLM providers (default: deterministic)."
+    ),
+) -> None:
+    """Start and run a new autonomous-research session."""
+    _, factory = _session_factory()
+    with factory() as session:
+        orchestrator = _research_orchestrator(session)
+        created = orchestrator.create_session(objective, config={"enabled": llm})
+        console.print(f"Session {created.id} created (llm_enabled={created.llm_enabled}).")
+        finished = orchestrator.run(created.id, max_iterations=iterations)
+        console.print_json(data=orchestrator.session_summary(finished.id))
+
+
+@research_app.command("run")
+@_guard_research
+def research_run(
+    session_id: str = typer.Argument(...),
+    iterations: int | None = typer.Option(None, "--iterations", min=1),
+) -> None:
+    """Resume/run an existing research session (completed steps are skipped)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        orchestrator = _research_orchestrator(session)
+        finished = orchestrator.run(session_id, max_iterations=iterations)
+        console.print_json(data=orchestrator.session_summary(finished.id))
+
+
+@research_app.command("status")
+@_guard_research
+def research_status(session_id: str = typer.Argument(...)) -> None:
+    """Print a research-session summary as JSON."""
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=_research_orchestrator(session).session_summary(session_id))
+
+
+@research_app.command("sessions")
+@_guard_research
+def research_sessions(
+    limit: int = typer.Option(20, "--limit", min=1),
+    offset: int = typer.Option(0, "--offset", min=0),
+) -> None:
+    """List research sessions."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).list_sessions(limit=limit, offset=offset)
+    table = Table(title="Research sessions")
+    for col in ("Session", "Status", "Iteration", "Objective"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(row.id, row.status, str(row.current_iteration), (row.objective or "")[:80])
+    console.print(table)
+
+
+@research_app.command("gaps")
+@_guard_research
+def research_gaps(session_id: str = typer.Argument(...)) -> None:
+    """List knowledge gaps for a session."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).gaps_for(session_id, limit=100)
+    table = Table(title="Knowledge gaps")
+    for col in ("Priority", "Score", "Category", "Status", "Title"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(
+            row.priority, f"{row.priority_score:.2f}", row.category, row.status, row.title
+        )
+    console.print(table)
+
+
+@research_app.command("questions")
+@_guard_research
+def research_questions(session_id: str = typer.Argument(...)) -> None:
+    """List research questions for a session."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).questions_for(session_id, limit=100)
+    table = Table(title="Research questions")
+    for col in ("Priority", "Status", "Question"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(row.priority, row.status, (row.question or "")[:100])
+    console.print(table)
+
+
+@research_app.command("hypotheses")
+@_guard_research
+def research_hypotheses_cmd(session_id: str = typer.Argument(...)) -> None:
+    """List hypotheses for a session."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).hypotheses_for(session_id, limit=100)
+    table = Table(title="Hypotheses (not discoveries)")
+    for col in ("Status", "Confidence", "Statement"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(row.status, row.confidence, (row.statement or "")[:100])
+    console.print(table)
+
+
+@research_app.command("claims")
+@_guard_research
+def research_claims(
+    session_id: str | None = typer.Argument(None, help="Session id (omit for all sessions)."),
+    status: str | None = typer.Option(None, "--status"),
+    review_status: str | None = typer.Option(None, "--review-status"),
+    limit: int = typer.Option(50, "--limit", min=1),
+) -> None:
+    """List candidate research claims (staged, unverified by default)."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        rows = ResearchRepository(session).claims_for(
+            session_id, status=status, review_status=review_status, limit=limit
+        )
+    table = Table(title="Candidate claims")
+    for col in ("Claim", "Status", "Review", "Endpoint", "Value", "Unit"):
+        table.add_column(col)
+    for row in rows:
+        table.add_row(
+            row.id,
+            row.status,
+            row.review_status,
+            str(row.endpoint or ""),
+            "" if row.value is None else str(row.value),
+            str(row.unit or ""),
+        )
+    console.print(table)
+
+
+@research_app.command("review")
+@_guard_research
+def research_review(
+    claim_id: str = typer.Argument(...),
+    action: str = typer.Option(
+        ...,
+        "--action",
+        help="accepted|rejected|needs_clarification|contradictory|deferred",
+    ),
+    reviewer: str = typer.Option("local-reviewer", "--reviewer"),
+    reason: str = typer.Option("", "--reason"),
+) -> None:
+    """Record a human review decision on a candidate claim."""
+    from enzyme_x.research.governance import review_claim
+
+    _, factory = _session_factory()
+    with factory() as session:
+        review = review_claim(session, claim_id, reviewer=reviewer, action=action, rationale=reason)
+    console.print(f"Review recorded: claim {claim_id} -> {action} (review {review.id}).")
+
+
+@research_app.command("apply")
+@_guard_research
+def research_apply(
+    claim_id: str = typer.Argument(...),
+    actor: str = typer.Option("local-reviewer", "--actor"),
+) -> None:
+    """Apply a verified+approved candidate claim as a trusted experiment."""
+    from enzyme_x.research.governance import apply_claim
+
+    _, factory = _session_factory()
+    with factory() as session:
+        experiment = apply_claim(session, claim_id, actor=actor)
+    console.print(f"Experiment {experiment.id} created from claim {claim_id}.")
+
+
+@research_app.command("rollback")
+@_guard_research
+def research_rollback(
+    claim_id: str = typer.Argument(...),
+    actor: str = typer.Option("local-reviewer", "--actor"),
+    reason: str = typer.Option("", "--reason"),
+) -> None:
+    """Rollback an applied claim (archives the experiment, never deletes)."""
+    from enzyme_x.research.governance import rollback_claim
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = rollback_claim(session, claim_id, actor=actor, rationale=reason)
+    console.print_json(data=result)
+
+
+@research_app.command("promote")
+@_guard_research
+def research_promote(
+    model_id: str = typer.Argument(..., help="Registered model id to promote to champion."),
+    actor: str = typer.Option("local-reviewer", "--actor"),
+) -> None:
+    """Manually promote a registered model to champion (human decision)."""
+    from enzyme_x.research.governance import promote_model_manual
+
+    _, factory = _session_factory()
+    with factory() as session:
+        model = promote_model_manual(session, model_id, actor=actor)
+    console.print(f"Model {model.model_key} ({model.id}) is now champion for {model.target_key}.")
+
+
+@research_app.command("promote-auto")
+@_guard_research
+def research_promote_auto(
+    session_id: str = typer.Argument(..., help="Session to attribute the decision to."),
+) -> None:
+    """Evaluate champion-promotion policy (human review unless configured)."""
+    from enzyme_x.research.governance import maybe_promote_champion
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = maybe_promote_champion(session, settings=_settings(), session_id=session_id)
+    console.print_json(data=result)
+
+
+@research_app.command("cancel")
+@_guard_research
+def research_cancel(
+    session_id: str = typer.Argument(...),
+    reason: str = typer.Option("", "--reason"),
+) -> None:
+    """Cancel a research session."""
+    _, factory = _session_factory()
+    with factory() as session:
+        row = _research_orchestrator(session).cancel_session(session_id, reason=reason)
+    console.print(f"Session {row.id} cancelled ({row.status}).")
+
+
+@research_app.command("report")
+@_guard_research
+def research_report(session_id: str = typer.Argument(...)) -> None:
+    """Print the full session report (indicators, iterations, synthesis)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=_research_orchestrator(session).session_summary(session_id))
+
+
+@agents_app.command("providers")
+@_guard_research
+def agents_providers() -> None:
+    """Describe provider configuration (never prints secrets)."""
+    from enzyme_x.research_agents.providers import ProviderRegistry
+
+    registry = ProviderRegistry(settings=_settings())
+    console.print_json(data=registry.describe())
+    console.print("DeterministicProvider is the default when LLM is disabled.")
+
+
+@agents_app.command("prompts")
+@_guard_research
+def agents_prompts() -> None:
+    """List versioned agent prompts."""
+    from enzyme_x.research_agents.prompts import list_prompts
+
+    table = Table(title="Agent prompts")
+    for col in ("Role", "Prompt", "Version"):
+        table.add_column(col)
+    for item in list_prompts():
+        table.add_row(item["role"], item["file"], item["version"])
+    console.print(table)
+
+
+@agents_app.command("explain")
+@_guard_research
+def agents_explain(role: str = typer.Argument(...)) -> None:
+    """Print the prompt text for an agent role."""
+    from enzyme_x.research_agents.prompts import load_prompt
+
+    try:
+        text, version = load_prompt(role)
+    except Exception as exc:  # noqa: BLE001
+        _fail(str(exc))
+    console.print(f"[bold]{role}[/bold] (v{version})\n{text}")

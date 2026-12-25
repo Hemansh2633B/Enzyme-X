@@ -43,15 +43,11 @@ def extract_conditions(experiment: Any) -> dict[str, Any]:
 
     enz_value = _as_float(getattr(experiment, "enzyme_concentration_value", None))
     enz_unit = getattr(experiment, "enzyme_concentration_unit", None)
-    enz_conv = (
-        convert(enz_value, enz_unit) if enz_value is not None and enz_unit else None
-    )
+    enz_conv = convert(enz_value, enz_unit) if enz_value is not None and enz_unit else None
 
     temp_value = _as_float(getattr(experiment, "temperature_c", None))
     if temp_value is None:
-        temp_value = _as_float(
-            _pick(conditions, "temperature_c", "temperature", "temp_c")
-        )
+        temp_value = _as_float(_pick(conditions, "temperature_c", "temperature", "temp_c"))
     ph_value = _as_float(getattr(experiment, "ph", None))
     if ph_value is None:
         ph_value = _as_float(_pick(conditions, "ph", "pH"))
@@ -87,9 +83,9 @@ def extract_conditions(experiment: Any) -> dict[str, Any]:
         _pick(substrate_props, "particle_size", "particle_size_um")
         or _pick(conditions, "particle_size", "particle_size_um")
     )
-    pretreatment = _pick(
-        conditions, "pretreatment", "pre_treatment", "treatment"
-    ) or _pick(substrate_props, "pretreatment", "pre_treatment")
+    pretreatment = _pick(conditions, "pretreatment", "pre_treatment", "treatment") or _pick(
+        substrate_props, "pretreatment", "pre_treatment"
+    )
     buffer_info = _pick(conditions, "buffer", "buffer_system")
 
     assay_method = getattr(experiment, "assay_method", None)
@@ -111,9 +107,7 @@ def extract_conditions(experiment: Any) -> dict[str, Any]:
         "substrate_concentration_normalized": (
             substrate_conv.normalized_value if substrate_conv else None
         ),
-        "substrate_concentration_unit": (
-            substrate_conv.canonical_unit if substrate_conv else None
-        ),
+        "substrate_concentration_unit": (substrate_conv.canonical_unit if substrate_conv else None),
         "substrate_concentration_value_raw": substrate_conc_value,
         "substrate_concentration_unit_raw": substrate_conc_unit,
         "crystallinity": crystallinity,

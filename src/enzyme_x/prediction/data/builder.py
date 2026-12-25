@@ -156,10 +156,10 @@ class DatasetBuilder:
         digest = sequence_sha256(normalized) if normalized else None
         # 1) Stored Phase 2 feature-set artifact.
         if digest:
+            from enzyme_x.core.enums import FeatureCategory
             from enzyme_x.protein_intelligence.features.physicochemical import (
                 FEATURE_SCHEMA_VERSION,
             )
-            from enzyme_x.core.enums import FeatureCategory
 
             row = self.intelligence_repo.feature_set(
                 protein.id,
@@ -184,9 +184,7 @@ class DatasetBuilder:
                 features_as_dict,
             )
 
-            computed = features_as_dict(
-                extract_physicochemical_features(normalized)
-            )
+            computed = features_as_dict(extract_physicochemical_features(normalized))
             descriptors = {
                 k: float(v)
                 for k, v in computed.items()
@@ -278,9 +276,7 @@ class DatasetBuilder:
         if target is None or not target.enabled:
             raise EnzymeXError(f"unknown or disabled prediction target {target_key!r}")
         if aggregation not in AGGREGATIONS:
-            raise EnzymeXError(
-                f"unsupported aggregation {aggregation!r}; expected {AGGREGATIONS}"
-            )
+            raise EnzymeXError(f"unsupported aggregation {aggregation!r}; expected {AGGREGATIONS}")
         threshold = (
             cluster_threshold
             if cluster_threshold is not None
@@ -297,11 +293,7 @@ class DatasetBuilder:
         )
         self.session.flush()
 
-        experiments = (
-            self.session.query(Experiment)
-            .order_by(Experiment.id)
-            .all()
-        )
+        experiments = self.session.query(Experiment).order_by(Experiment.id).all()
         exclusions: list[dict[str, Any]] = []
         exclusion_counter: Counter[str] = Counter()
         other_target_count = 0
@@ -495,17 +487,13 @@ class DatasetBuilder:
                 f"<{self.settings.prediction_min_publications}"
             )
         if clustering["cluster_count"] < 3:
-            reasons.append(
-                f"insufficient_sequence_clusters:{clustering['cluster_count']}<3"
-            )
+            reasons.append(f"insufficient_sequence_clusters:{clustering['cluster_count']}<3")
         status = "not_eligible" if reasons else "ready"
         eligibility = {
             "status": status,
             "reasons": reasons,
             "thresholds": {
-                "min_aggregated_observations": int(
-                    self.settings.prediction_min_observations
-                ),
+                "min_aggregated_observations": int(self.settings.prediction_min_observations),
                 "min_independent_proteins": int(self.settings.prediction_min_proteins),
                 "min_linked_publications": int(self.settings.prediction_min_publications),
                 "min_sequence_clusters": 3,
@@ -519,11 +507,7 @@ class DatasetBuilder:
             },
         }
 
-        source_set = {
-            str(item["experiment"].source)
-            for group in groups.values()
-            for item in group
-        }
+        source_set = {str(item["experiment"].source) for group in groups.values() for item in group}
         is_synthetic = source_set == {"synthetic_test"} and bool(source_set)
 
         version = self.prediction_repo.latest_dataset_version(target.id) + 1
@@ -547,9 +531,7 @@ class DatasetBuilder:
                 "exclusion_count": len(exclusions),
                 "other_target_experiments_ignored": other_target_count,
                 "replicate_groups": len(groups),
-                "descriptor_sources": dict(
-                    Counter(r["descriptor_source"] for r in aggregated)
-                ),
+                "descriptor_sources": dict(Counter(r["descriptor_source"] for r in aggregated)),
                 "sources": sorted(source_set),
             },
             manifest={},
@@ -585,9 +567,7 @@ class DatasetBuilder:
             )
 
         # Artifacts (rows JSON.gz + optional embedding matrix .npy).
-        out_dir = (
-            self.settings.prediction_datasets_dir / target.id / f"v{version}"
-        )
+        out_dir = self.settings.prediction_datasets_dir / target.id / f"v{version}"
         out_dir.mkdir(parents=True, exist_ok=True)
         artifact_rows = []
         for index, row in enumerate(aggregated):
@@ -630,9 +610,9 @@ class DatasetBuilder:
             "row_count": len(artifact_rows),
         }
         artifact_path = out_dir / "dataset.json.gz"
-        payload = json.dumps(
-            {"manifest": manifest, "rows": artifact_rows}, sort_keys=True
-        ).encode("utf-8")
+        payload = json.dumps({"manifest": manifest, "rows": artifact_rows}, sort_keys=True).encode(
+            "utf-8"
+        )
         with gzip.open(artifact_path, "wb") as handle:
             handle.write(payload)
         dataset.artifact_path = str(artifact_path.relative_to(self.settings.data_dir))
@@ -640,9 +620,7 @@ class DatasetBuilder:
         if embedding_matrix is not None:
             emb_path = out_dir / "embeddings.npy"
             np.save(emb_path, embedding_matrix, allow_pickle=False)
-            dataset.embedding_artifact_path = str(
-                emb_path.relative_to(self.settings.data_dir)
-            )
+            dataset.embedding_artifact_path = str(emb_path.relative_to(self.settings.data_dir))
             dataset.embedding_artifact_checksum = _sha256_file(emb_path)
         dataset.manifest = manifest
         self.session.commit()

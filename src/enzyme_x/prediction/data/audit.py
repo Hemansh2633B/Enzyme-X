@@ -18,9 +18,7 @@ from enzyme_x.prediction.targets.registry import map_endpoint
 
 def audit_experiments(session: Session) -> dict[str, Any]:
     experiments = session.query(Experiment).all()
-    proteins_with_seq = (
-        session.query(Protein).filter(Protein.sequence.is_not(None)).count()
-    )
+    proteins_with_seq = session.query(Protein).filter(Protein.sequence.is_not(None)).count()
     report: dict[str, Any] = {
         "total_experiments": len(experiments),
         "experiments_with_numeric_value": 0,

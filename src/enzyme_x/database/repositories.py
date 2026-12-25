@@ -717,3 +717,194 @@ class PredictionRepository:
             )
         )
         return int(version or 0)
+
+
+class ResearchRepository:
+    """Phase 4 lookups: sessions, iterations, gaps, questions, claims, events."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def get_session(self, session_id: str) -> Any | None:
+        from enzyme_x.database.research_models import ResearchSession
+
+        return self.session.get(ResearchSession, session_id)
+
+    def list_sessions(self, limit: int = 50, offset: int = 0) -> Sequence[Any]:
+        from enzyme_x.database.research_models import ResearchSession
+
+        return list(
+            self.session.scalars(
+                select(ResearchSession)
+                .order_by(ResearchSession.created_at.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        )
+
+    def iterations_for(self, session_id: str) -> Sequence[Any]:
+        from enzyme_x.database.research_models import ResearchIteration
+
+        return list(
+            self.session.scalars(
+                select(ResearchIteration)
+                .where(ResearchIteration.session_id == session_id)
+                .order_by(ResearchIteration.number)
+            )
+        )
+
+    def iteration_by_number(self, session_id: str, number: int) -> Any | None:
+        from enzyme_x.database.research_models import ResearchIteration
+
+        return self.session.scalar(
+            select(ResearchIteration).where(
+                ResearchIteration.session_id == session_id,
+                ResearchIteration.number == number,
+            )
+        )
+
+    def tasks_for(self, session_id: str, iteration_id: str | None = None) -> Sequence[Any]:
+        from enzyme_x.database.research_models import ResearchTask
+
+        stmt = select(ResearchTask).where(ResearchTask.session_id == session_id)
+        if iteration_id:
+            stmt = stmt.where(ResearchTask.iteration_id == iteration_id)
+        return list(self.session.scalars(stmt.order_by(ResearchTask.created_at)))
+
+    def executions_for(self, session_id: str, limit: int = 200) -> Sequence[Any]:
+        from enzyme_x.database.research_models import AgentExecution
+
+        return list(
+            self.session.scalars(
+                select(AgentExecution)
+                .where(AgentExecution.session_id == session_id)
+                .order_by(AgentExecution.created_at.desc())
+                .limit(limit)
+            )
+        )
+
+    def gaps_for(
+        self, session_id: str | None = None, status: str | None = None, limit: int = 200
+    ) -> Sequence[Any]:
+        from enzyme_x.database.research_models import KnowledgeGap
+
+        stmt = select(KnowledgeGap).order_by(KnowledgeGap.priority_score.desc())
+        if session_id:
+            stmt = stmt.where(KnowledgeGap.session_id == session_id)
+        if status:
+            stmt = stmt.where(KnowledgeGap.status == status)
+        return list(self.session.scalars(stmt.limit(limit)))
+
+    def gap_by_key(self, session_id: str | None, gap_key: str) -> Any | None:
+        from enzyme_x.database.research_models import KnowledgeGap
+
+        stmt = select(KnowledgeGap).where(KnowledgeGap.gap_key == gap_key)
+        if session_id:
+            stmt = stmt.where(KnowledgeGap.session_id == session_id)
+        else:
+            stmt = stmt.where(KnowledgeGap.session_id.is_(None))
+        return self.session.scalar(stmt)
+
+    def questions_for(self, session_id: str | None = None, limit: int = 200) -> Sequence[Any]:
+        from enzyme_x.database.research_models import ResearchQuestion
+
+        stmt = select(ResearchQuestion).order_by(ResearchQuestion.priority_score.desc())
+        if session_id:
+            stmt = stmt.where(ResearchQuestion.session_id == session_id)
+        return list(self.session.scalars(stmt.limit(limit)))
+
+    def hypotheses_for(self, session_id: str | None = None, limit: int = 200) -> Sequence[Any]:
+        from enzyme_x.database.research_models import ResearchHypothesis
+
+        stmt = select(ResearchHypothesis).order_by(ResearchHypothesis.created_at.desc())
+        if session_id:
+            stmt = stmt.where(ResearchHypothesis.session_id == session_id)
+        return list(self.session.scalars(stmt.limit(limit)))
+
+    def searches_for(self, session_id: str, limit: int = 200) -> Sequence[Any]:
+        from enzyme_x.database.research_models import ResearchSearch
+
+        return list(
+            self.session.scalars(
+                select(ResearchSearch)
+                .where(ResearchSearch.session_id == session_id)
+                .order_by(ResearchSearch.created_at.desc())
+                .limit(limit)
+            )
+        )
+
+    def claims_for(
+        self,
+        session_id: str | None = None,
+        status: str | None = None,
+        review_status: str | None = None,
+        limit: int = 200,
+    ) -> Sequence[Any]:
+        from enzyme_x.database.research_models import CandidateClaim
+
+        stmt = select(CandidateClaim).order_by(CandidateClaim.created_at.desc())
+        if session_id:
+            stmt = stmt.where(CandidateClaim.session_id == session_id)
+        if status:
+            stmt = stmt.where(CandidateClaim.status == status)
+        if review_status:
+            stmt = stmt.where(CandidateClaim.review_status == review_status)
+        return list(self.session.scalars(stmt.limit(limit)))
+
+    def claim_by_dedup(self, dedup_key: str) -> Any | None:
+        from enzyme_x.database.research_models import CandidateClaim
+
+        return self.session.scalar(
+            select(CandidateClaim).where(CandidateClaim.dedup_key == dedup_key)
+        )
+
+    def get_claim(self, claim_id: str) -> Any | None:
+        from enzyme_x.database.research_models import CandidateClaim
+
+        return self.session.get(CandidateClaim, claim_id)
+
+    def contradictory_claims(self, limit: int = 200) -> Sequence[Any]:
+        from enzyme_x.database.research_models import CandidateClaim
+
+        return list(
+            self.session.scalars(
+                select(CandidateClaim)
+                .where(CandidateClaim.status == "contradictory")
+                .order_by(CandidateClaim.created_at.desc())
+                .limit(limit)
+            )
+        )
+
+    def decisions_for(self, session_id: str) -> Sequence[Any]:
+        from enzyme_x.database.research_models import ResearchDecision
+
+        return list(
+            self.session.scalars(
+                select(ResearchDecision)
+                .where(ResearchDecision.session_id == session_id)
+                .order_by(ResearchDecision.created_at)
+            )
+        )
+
+    def proposals_for(self, session_id: str) -> Sequence[Any]:
+        from enzyme_x.database.research_models import DatasetChangeProposal
+
+        return list(
+            self.session.scalars(
+                select(DatasetChangeProposal)
+                .where(DatasetChangeProposal.session_id == session_id)
+                .order_by(DatasetChangeProposal.created_at.desc())
+            )
+        )
+
+    def events_for(self, session_id: str, limit: int = 200) -> Sequence[Any]:
+        from enzyme_x.database.research_models import ResearchEvent
+
+        return list(
+            self.session.scalars(
+                select(ResearchEvent)
+                .where(ResearchEvent.session_id == session_id)
+                .order_by(ResearchEvent.created_at.desc())
+                .limit(limit)
+            )
+        )

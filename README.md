@@ -139,6 +139,26 @@ scientific evidence without human review (`enzyme-x evidence review ...`).
 * New CLI group (`prediction targets|audit|data|train|runs|models`) and
   API routes under `/api/v1/prediction/*`. Details: `docs/prediction/`.
 
+## Current Phase 4 capabilities (autonomous research)
+
+* **EGIR loop** (`enzyme-x research start|run|status|report`): audits
+  knowledge, detects deterministic gaps, plans budgeted questions, retrieves
+  Europe PMC literature (metadata-only ingestion, DOI/PMID/title dedup),
+  extracts *candidate claims*, verifies them deterministically (endpoint
+  mapping, unit conversion via Phase 3 rules, duplicate + contradiction
+  checks), audits eligibility, rebuilds Phase 3 datasets, retrains
+  leakage-safe models, and records a per-area scorecard — no aggregate score.
+* **Eight agents** (supervisor, researcher, protein analyst, extractor,
+  critic, auditor, predictor, synthesizer) with versioned prompts and strict
+  output schemas. Deterministic mode (no LLM) is the default; optional
+  OpenAI-compatible providers are budget-capped and every execution is
+  recorded. LLM output is advisory — never trusted truth.
+* **Governance**: human review (`research review`) → apply
+  (`research apply`, experiments keep raw values verbatim) → rollback archives
+  (never deletes). Champion promotion defaults to human review
+  (`research promote` / `promote-auto`). Hypotheses are dataset-relative
+  proposals, explicitly not discoveries. See `docs/autonomous-research/`.
+
 ## Supported data sources
 
 | Source | Role | Docs |
@@ -352,11 +372,12 @@ run using `scripts/demo_offline.py` is labelled **offline fixture demo**.
 ## Planned future phases
 
 Implemented so far: Phase 1 (research database), Phase 2 (protein
-intelligence) and Phase 3 (leakage-safe regression/prediction with
-uncertainty and applicability-domain checks; see `docs/prediction/`).
+intelligence), Phase 3 (leakage-safe regression/prediction with uncertainty
+and applicability-domain checks; see `docs/prediction/`) and Phase 4
+(bounded autonomous evidence-gap research with deterministic verification
+and human-governed promotion; see `docs/autonomous-research/`).
 Planned next: an interactive research dashboard over the evidence graph,
-model predictions and dataset-readiness findings, plus evidence-gap
-analysis that proposes (never auto-executes) literature searches.
+model predictions and dataset-readiness findings.
 
 ## Documentation
 
@@ -371,6 +392,11 @@ analysis that proposes (never auto-executes) literature searches.
   sequence validation, features, ESM-2, embeddings, model registry,
   structures, structural analysis, feature store, API, CLI, troubleshooting)
 * `docs/phase-3-readiness.md` — Phase 2→3 compatibility audit
+* `docs/phase-4-readiness.md` — Phase 3→4 compatibility audit
+* `docs/autonomous-research/` — Phase 4 guides (overview, architecture,
+  agents/providers, prompts, retrieval, gaps, planning, extraction,
+  verification, data-quality audit, hypotheses, scoring, governance,
+  orchestration/resume, Phase 3 integration, API, CLI, troubleshooting)
 * `docs/prediction/` — Phase 3 guides (overview, readiness/audit, targets,
   units, dataset engine, features, ablation groups A–H, leakage-safe
   splits, models, evaluation, uncertainty, applicability domain, registry,

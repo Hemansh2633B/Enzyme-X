@@ -231,3 +231,147 @@ class ModelExecutionStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     PARTIAL = "partial"
+
+
+# -- Phase 4: autonomous research ---------------------------------------------------
+
+
+class ResearchSessionState(str, Enum):
+    CREATED = "created"
+    INITIALIZING = "initializing"
+    AUDITING_KNOWLEDGE = "auditing_knowledge"
+    IDENTIFYING_GAPS = "identifying_gaps"
+    PLANNING_RESEARCH = "planning_research"
+    RETRIEVING_EVIDENCE = "retrieving_evidence"
+    EXTRACTING_EVIDENCE = "extracting_evidence"
+    VERIFYING_EVIDENCE = "verifying_evidence"
+    AUDITING_DATA = "auditing_data"
+    UPDATING_KNOWLEDGE = "updating_knowledge"
+    EVALUATING_MODELS = "evaluating_models"
+    COMPARING_RESULTS = "comparing_results"
+    SYNTHESIZING = "synthesizing"
+    COMPLETED = "completed"
+    COMPLETED_WITH_LIMITATIONS = "completed_with_limitations"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+TERMINAL_RESEARCH_STATES = {
+    ResearchSessionState.COMPLETED,
+    ResearchSessionState.COMPLETED_WITH_LIMITATIONS,
+    ResearchSessionState.FAILED,
+    ResearchSessionState.CANCELLED,
+}
+
+
+class ResearchIterationResult(str, Enum):
+    NEW_EVIDENCE_DISCOVERED = "new_evidence_discovered"
+    DATA_QUALITY_IMPROVED = "data_quality_improved"
+    KNOWLEDGE_GAP_RESOLVED = "knowledge_gap_resolved"
+    PREDICTIVE_PERFORMANCE_IMPROVED = "predictive_performance_improved"
+    UNCERTAINTY_REDUCED = "uncertainty_reduced"
+    CONTRADICTION_IDENTIFIED = "contradiction_identified"
+    INCONCLUSIVE = "inconclusive"
+    NO_MEANINGFUL_PROGRESS = "no_meaningful_progress"
+
+
+class KnowledgeGapCategory(str, Enum):
+    PROTEIN = "protein"
+    EXPERIMENTAL_DATA = "experimental_data"
+    MACHINE_LEARNING = "machine_learning"
+    LITERATURE = "literature"
+
+
+class KnowledgeGapStatus(str, Enum):
+    IDENTIFIED = "identified"
+    UNDER_INVESTIGATION = "under_investigation"
+    RESOLVED = "resolved"
+    PARTIALLY_RESOLVED = "partially_resolved"
+    UNRESOLVED = "unresolved"
+    ARCHIVED = "archived"
+
+
+class ResearchQuestionStatus(str, Enum):
+    PROPOSED = "proposed"
+    PLANNED = "planned"
+    EXECUTED = "executed"
+    ANSWERED = "answered"
+    INCONCLUSIVE = "inconclusive"
+    ARCHIVED = "archived"
+
+
+class CandidateClaimStatus(str, Enum):
+    DISCOVERED = "discovered"
+    PENDING_VERIFICATION = "pending_verification"
+    VERIFIED = "verified"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    CONTRADICTORY = "contradictory"
+    INSUFFICIENT_INFORMATION = "insufficient_information"
+    SUPERSEDED = "superseded"
+
+
+class EvidenceCategory(str, Enum):
+    """What the source actually supports (not a universal quality ranking)."""
+
+    DIRECT_MEASUREMENT = "directly_retrieved_measurement"
+    PRIMARY_EXPERIMENTAL = "primary_publication_experimental"
+    CURATED_DATABASE = "curated_database"
+    SECONDARY_LITERATURE = "secondary_literature"
+    COMPUTATIONAL_PREDICTION = "computational_prediction"
+    MODEL_HYPOTHESIS = "model_generated_hypothesis"
+    UNKNOWN = "unknown"
+
+
+class HypothesisStatus(str, Enum):
+    PROPOSED = "proposed"
+    UNDER_INVESTIGATION = "under_investigation"
+    SUPPORTED_BY_EXISTING_EVIDENCE = "supported_by_existing_evidence"
+    CONTRADICTED = "contradicted"
+    INCONCLUSIVE = "inconclusive"
+    REQUIRES_EXPERIMENTAL_VALIDATION = "requires_experimental_validation"
+    ARCHIVED = "archived"
+
+
+class AgentRole(str, Enum):
+    SUPERVISOR = "supervisor"
+    RESEARCHER = "researcher"
+    PROTEIN_ANALYST = "protein_analyst"
+    EXTRACTOR = "extractor"
+    CRITIC = "critic"
+    AUDITOR = "auditor"
+    PREDICTOR = "predictor"
+    SYNTHESIZER = "synthesizer"
+
+
+class ResearchTaskStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    SKIPPED = "skipped"
+
+
+class AgentExecutionStatus(str, Enum):
+    COMPLETED = "completed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    INVALID_OUTPUT = "invalid_output"
+
+
+class ReviewAction(str, Enum):
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    NEEDS_CLARIFICATION = "needs_clarification"
+    CONTRADICTORY = "contradictory"
+    DEFERRED = "deferred"
+
+
+class ProposalStatus(str, Enum):
+    PROPOSED = "proposed"
+    UNDER_REVIEW = "under_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    APPLIED = "applied"
+    SUPERSEDED = "superseded"

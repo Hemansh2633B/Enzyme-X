@@ -877,3 +877,502 @@ def prediction_predict(
         )
     except Exception as exc:  # noqa: BLE001
         raise _prediction_error(exc) from exc
+
+
+# -- autonomous research (Phase 4) -----------------------------------------------------
+def _research_service(db: Session, settings: _Settings):  # type: ignore[no-untyped-def]
+    from enzyme_x.research.orchestrator import ResearchOrchestrator
+
+    return ResearchOrchestrator(db, settings=settings)
+
+
+def _research_error(exc: Exception) -> HTTPException:
+    from enzyme_x.core.exceptions import EnzymeXError, NotFoundError
+
+    if isinstance(exc, NotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, EnzymeXError):
+        return HTTPException(status_code=400, detail=str(exc))
+    return HTTPException(status_code=500, detail=str(exc))
+
+
+class ResearchSessionCreate(BaseModel):
+    objective: str
+    llm_enabled: bool = False
+
+
+class ResearchRunRequest(BaseModel):
+    max_iterations: int | None = None
+
+
+class ResearchReviewRequest(BaseModel):
+    action: str
+    reviewer: str = "local-reviewer"
+    rationale: str = ""
+
+
+class ResearchApplyRequest(BaseModel):
+    actor: str = "local-reviewer"
+
+
+class ResearchRollbackRequest(BaseModel):
+    actor: str = "local-reviewer"
+    rationale: str = ""
+
+
+class ResearchCancelRequest(BaseModel):
+    reason: str = ""
+
+
+class ResearchPromoteRequest(BaseModel):
+    actor: str = "local-reviewer"
+
+
+def _claim_out(claim) -> dict:  # type: ignore[no-untyped-def]
+    return {
+        "id": claim.id,
+        "session_id": claim.session_id,
+        "iteration_id": claim.iteration_id,
+        "publication_id": claim.publication_id,
+        "protein_id": claim.protein_id,
+        "substrate_id": claim.substrate_id,
+        "substrate_name": claim.substrate_name,
+        "material_category": claim.material_category,
+        "claim_type": claim.claim_type,
+        "endpoint": claim.endpoint,
+        "value": claim.value,
+        "value_text": claim.value_text,
+        "unit": claim.unit,
+        "conditions": claim.conditions,
+        "assay_method": claim.assay_method,
+        "degradation_products": claim.degradation_products,
+        "extracted_text": claim.extracted_text,
+        "evidence_type": claim.evidence_type,
+        "evidence_category": claim.evidence_category,
+        "extraction_method": claim.extraction_method,
+        "confidence": claim.confidence,
+        "status": claim.status,
+        "review_status": claim.review_status,
+        "verification": claim.verification,
+        "eligibility": claim.eligibility,
+        "applied_experiment_id": claim.applied_experiment_id,
+        "applied_evidence_claim_id": claim.applied_evidence_claim_id,
+        "created_at": claim.created_at.isoformat() if claim.created_at else None,
+        "updated_at": claim.updated_at.isoformat() if claim.updated_at else None,
+    }
+
+
+def _session_out(row) -> dict:  # type: ignore[no-untyped-def]
+    return {
+        "id": row.id,
+        "objective": row.objective,
+        "status": row.status,
+        "current_iteration": row.current_iteration,
+        "termination_reason": row.termination_reason,
+        "llm_enabled": row.llm_enabled,
+        "correlation_id": row.correlation_id,
+        "budgets": row.budgets,
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+    }
+
+
+@router.get("/research/sessions")
+def research_list_sessions(
+    db: Session = Depends(get_db),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        return [
+            _session_out(r)
+            for r in ResearchRepository(db).list_sessions(limit=limit, offset=offset)
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/sessions", status_code=201)
+def research_create_session(
+    payload: ResearchSessionCreate,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        row = _research_service(db, settings).create_session(
+            payload.objective, config={"enabled": payload.llm_enabled}
+        )
+        return _session_out(row)
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}")
+def research_get_session(
+    session_id: str,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        return _research_service(db, settings).session_summary(session_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/sessions/{session_id}/run")
+def research_run_session(
+    session_id: str,
+    payload: ResearchRunRequest | None = None,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        service = _research_service(db, settings)
+        max_iterations = payload.max_iterations if payload else None
+        finished = service.run(session_id, max_iterations=max_iterations)
+        return service.session_summary(finished.id)
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/sessions/{session_id}/cancel")
+def research_cancel_session(
+    session_id: str,
+    payload: ResearchCancelRequest | None = None,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        reason = payload.reason if payload else ""
+        return _session_out(
+            _research_service(db, settings).cancel_session(session_id, reason=reason)
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/gaps")
+def research_session_gaps(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        rows = ResearchRepository(db).gaps_for(session_id, limit=200)
+        return [
+            {
+                "id": g.id,
+                "gap_key": g.gap_key,
+                "category": g.category,
+                "title": g.title,
+                "description": g.description,
+                "priority": g.priority,
+                "priority_score": g.priority_score,
+                "status": g.status,
+                "related_target": g.related_target,
+                "related_protein_ids": g.related_protein_ids,
+            }
+            for g in rows
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/questions")
+def research_session_questions(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        rows = ResearchRepository(db).questions_for(session_id, limit=200)
+        return [
+            {
+                "id": q.id,
+                "question": q.question,
+                "objective": q.objective,
+                "status": q.status,
+                "priority": q.priority,
+                "priority_score": q.priority_score,
+                "gap_id": q.gap_id,
+                "search_queries": q.search_queries,
+                "result": q.result,
+            }
+            for q in rows
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/hypotheses")
+def research_session_hypotheses(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        rows = ResearchRepository(db).hypotheses_for(session_id, limit=200)
+        return [
+            {
+                "id": h.id,
+                "statement": h.statement,
+                "rationale": h.rationale,
+                "status": h.status,
+                "confidence": h.confidence,
+                "measurable_outcome": h.measurable_outcome,
+                "supporting_evidence": h.supporting_evidence,
+            }
+            for h in rows
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/claims")
+def research_session_claims(
+    session_id: str,
+    status: str | None = Query(None),
+    review_status: str | None = Query(None),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        rows = ResearchRepository(db).claims_for(
+            session_id, status=status, review_status=review_status, limit=500
+        )
+        return [_claim_out(c) for c in rows]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/iterations")
+def research_session_iterations(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        rows = ResearchRepository(db).iterations_for(session_id)
+        return [
+            {
+                "id": it.id,
+                "number": it.number,
+                "state": it.state,
+                "result": it.result,
+                "step_status": it.step_status,
+                "scorecard": it.scorecard,
+                "synthesis": it.synthesis,
+                "indicators_before": it.indicators_before,
+                "indicators_after": it.indicators_after,
+            }
+            for it in rows
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/events")
+def research_session_events(
+    session_id: str, db: Session = Depends(get_db), limit: int = Query(200, ge=1, le=500)
+) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        rows = ResearchRepository(db).events_for(session_id, limit=limit)
+        return [
+            {
+                "id": e.id,
+                "event_type": e.event_type,
+                "state_from": e.state_from,
+                "state_to": e.state_to,
+                "payload": e.payload,
+                "created_at": e.created_at.isoformat() if e.created_at else None,
+            }
+            for e in rows
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/decisions")
+def research_session_decisions(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        rows = ResearchRepository(db).decisions_for(session_id)
+        return [
+            {
+                "id": d.id,
+                "decision_type": d.decision_type,
+                "rationale": d.rationale,
+                "decided_by": d.decided_by,
+                "status": d.status,
+                "payload": d.payload,
+                "created_at": d.created_at.isoformat() if d.created_at else None,
+            }
+            for d in rows
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/proposals")
+def research_session_proposals(session_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        rows = ResearchRepository(db).proposals_for(session_id)
+        return [
+            {
+                "id": p.id,
+                "iteration_id": p.iteration_id,
+                "target_key": p.target_key,
+                "approval_status": p.approval_status,
+                "reason": p.reason,
+                "added_experiment_ids": p.added_experiment_ids,
+                "added_claim_ids": p.added_claim_ids,
+                "validation_report": p.validation_report,
+            }
+            for p in rows
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/claims")
+def research_list_claims(
+    session_id: str | None = Query(None),
+    status: str | None = Query(None),
+    review_status: str | None = Query(None),
+    db: Session = Depends(get_db),
+    limit: int = Query(200, ge=1, le=500),
+) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        rows = ResearchRepository(db).claims_for(
+            session_id, status=status, review_status=review_status, limit=limit
+        )
+        return [_claim_out(c) for c in rows]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/claims/contradictions")
+def research_contradictions(db: Session = Depends(get_db)) -> list[dict]:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        return [_claim_out(c) for c in ResearchRepository(db).contradictory_claims(limit=200)]
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/claims/{claim_id}/review")
+def research_review_claim(
+    claim_id: str, payload: ResearchReviewRequest, db: Session = Depends(get_db)
+) -> dict:
+    from enzyme_x.research.governance import review_claim
+
+    try:
+        review = review_claim(
+            db,
+            claim_id,
+            reviewer=payload.reviewer,
+            action=payload.action,
+            rationale=payload.rationale,
+        )
+        return {
+            "review_id": review.id,
+            "claim_id": claim_id,
+            "action": review.action,
+            "previous_status": review.previous_status,
+            "new_status": review.new_status,
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/claims/{claim_id}/apply")
+def research_apply_claim(
+    claim_id: str, payload: ResearchApplyRequest | None = None, db: Session = Depends(get_db)
+) -> dict:
+    from enzyme_x.research.governance import apply_claim
+
+    try:
+        actor = payload.actor if payload else "local-reviewer"
+        experiment = apply_claim(db, claim_id, actor=actor)
+        from enzyme_x.api.schemas import ExperimentOut
+
+        return ExperimentOut.model_validate(experiment).model_dump(mode="json")
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/claims/{claim_id}/rollback")
+def research_rollback_claim(
+    claim_id: str, payload: ResearchRollbackRequest | None = None, db: Session = Depends(get_db)
+) -> dict:
+    from enzyme_x.research.governance import rollback_claim
+
+    try:
+        actor = payload.actor if payload else "local-reviewer"
+        rationale = payload.rationale if payload else ""
+        return rollback_claim(db, claim_id, actor=actor, rationale=rationale)
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/sessions/{session_id}/promote-champion")
+def research_promote_champion(
+    session_id: str,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    from enzyme_x.research.governance import maybe_promote_champion
+
+    try:
+        return maybe_promote_champion(db, settings=settings, session_id=session_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/models/{Icecreamd}/promote")
+def research_promote_model(
+    Icecreamd: str,
+    payload: ResearchPromoteRequest | None = None,
+    db: Session = Depends(get_db),
+) -> dict:
+    from enzyme_x.research.governance import promote_model_manual
+
+    try:
+        actor = payload.actor if payload else "local-reviewer"
+        model = promote_model_manual(db, Icecreamd, actor=actor)
+        return {
+            "id": model.id,
+            "model_key": model.model_key,
+            "target_key": model.target_key,
+            "status": model.status,
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/agents/prompts")
+def research_agent_prompts() -> list[dict]:
+    from enzyme_x.research_agents.prompts import list_prompts
+
+    return list_prompts()
+
+
+@router.get("/research/agents/providers")
+def research_agent_providers(settings: _Settings = Depends(_get_settings_dep)) -> dict:
+    from enzyme_x.research_agents.providers import ProviderRegistry
+
+    return ProviderRegistry(settings=settings).describe()
+
+
+@router.get("/research/agents/{role}/prompt")
+def research_agent_prompt(role: str) -> dict:
+    from enzyme_x.research_agents.prompts import load_prompt
+
+    try:
+        text, version = load_prompt(role)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"role": role, "version": version, "prompt": text}

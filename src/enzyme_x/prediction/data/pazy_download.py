@@ -42,9 +42,7 @@ def resolve_latest_archive(*, timeout: float = 60.0) -> dict[str, Any]:
     return latest
 
 
-def download_latest_archive(
-    settings: Settings, *, timeout: float = 120.0
-) -> dict[str, Any]:
+def download_latest_archive(settings: Settings, *, timeout: float = 120.0) -> dict[str, Any]:
     """Download the latest PAZy archive, verify SHA-256, store under datasets/."""
     entry = resolve_latest_archive(timeout=timeout)
     url_path = str(entry["url"])

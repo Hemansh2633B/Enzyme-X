@@ -15,7 +15,9 @@ It demonstrates, end to end:
 6. Listing proteins.
 7. Dataset export (CSV).
 8. Re-running the identical ingestion and confirming zero duplicates.
-9. Phase 2 (offline): sequence validation, 43 physicochemical descriptors,
+9. Phase 4 (offline): one deterministic EGIR iteration (gap detection,
+   fake retrieval, candidate verification, scorecard).
+10. Phase 2 (offline): sequence validation, 43 physicochemical descriptors,
    a fixture-model embedding (cache reuse verified), and a JSON profile
    export under ``data/derived/demo_exports/``.
 
@@ -79,6 +81,7 @@ async def main() -> None:
     engine, factory = create_engine_and_sessionmaker(settings)
     import enzyme_x.database.prediction_models  # noqa: F401 - register Phase 3 tables
     import enzyme_x.database.protein_models  # noqa: F401 - register Phase 2 tables
+    import enzyme_x.database.research_models  # noqa: F401 - register Phase 4 tables
 
     Base.metadata.create_all(engine)
     print(f"Database: {settings.resolved_database_url}")
@@ -211,6 +214,55 @@ async def main() -> None:
             f"dataset build: status={built['status']} "
             f"observations={built['observation_count']} "
             f"reasons={built['eligibility']['reasons']}"
+        )
+
+        # Phase 4: one deterministic EGIR iteration with a fake searcher.
+        # The fixture protein A0A0K8P6T7 gains a structured-evidence
+        # candidate claim that must verify (or be honestly reported).
+        import uuid as _uuid
+
+        from enzyme_x.core.schemas import PublicationRecord
+        from enzyme_x.research.orchestrator import ResearchOrchestrator
+        from enzyme_x.research.retrieval import FakeSearcher
+
+        _suffix = _uuid.uuid4().hex[:8]
+        demo_record = PublicationRecord(
+            source="fake",
+            source_id=f"demo-fake-{_suffix}",
+            doi=f"10.9999/demo.petase.{_suffix}",
+            title="PETase TPA release from PET film (demo fixture)",
+            abstract="TPA release was quantified during PET film incubation.",
+            citation_metadata={
+                "structured_evidence": [
+                    {
+                        "protein_uniprot_accession": "A0A0K8P6T7",
+                        "substrate": "PET",
+                        "material_category": "polymer",
+                        "endpoint": "TPA_concentration",
+                        "value": 0.5,
+                        "unit": "mM",
+                        "conditions": {"temperature_c": 70.0, "ph": 8.0},
+                        "extracted_text": (
+                            "TPA concentration reached 0.5 mM after incubation "
+                            "of PET film at 70 C and pH 8.0."
+                        ),
+                    }
+                ]
+            },
+        )
+        searcher = FakeSearcher(handler=lambda query, limit: [demo_record])
+        orchestrator = ResearchOrchestrator(session, settings=settings, searcher=searcher)
+        research_session = orchestrator.create_session(
+            "Demo: find PET TPA-release evidence for A0A0K8P6T7"
+        )
+        finished = orchestrator.run(research_session.id, max_iterations=1)
+        summary = orchestrator.session_summary(finished.id)
+        ev = summary["indicators"]["evidence"]
+        print(
+            f"autonomous research: status={finished.status} "
+            f"verified_claims={ev['verified_claims']} "
+            f"candidates={ev['candidate_claims']} "
+            f"open_gaps={summary['open_gaps']}"
         )
     finally:
         session.close()

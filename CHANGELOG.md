@@ -8,6 +8,28 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Phase 4 autonomous research (`enzyme_x.research` orchestrator +
+  `enzyme_x.research_agents`, migration `79ba096aca52`, 13 tables):
+  resumable EGIR sessions/iterations with deterministic knowledge-gap
+  detection, template-based question planning, bounded Europe PMC retrieval
+  with publication/claim deduplication, staged candidate claims, a
+  deterministic verification + data-quality-audit pipeline (endpoint/unit/
+  duplicate/contradiction checks), dataset-change proposals, and per-area
+  progress scorecards (no aggregate grade). Eight agents (supervisor,
+  researcher, protein analyst, extractor, critic, auditor, predictor,
+  synthesizer) with SHA-versioned prompts and strict schemas run
+  deterministically by default; optional OpenAI-compatible providers are
+  budget-capped with every execution recorded, and LLM output is advisory
+  only. Governance keeps humans in charge: review → apply (raw values
+  preserved) → rollback (archive, never delete), champion promotion defaults
+  to human review with a configurable margin, contradictions are stored
+  never hidden, and hypotheses are dataset-relative proposals. New CLI
+  surface: `enzyme-x research query|start|run|status|sessions|gaps|
+  questions|hypotheses|claims|review|apply|rollback|promote|promote-auto|
+  cancel|report` and `enzyme-x agents providers|prompts|explain`; API under
+  `/api/v1/research/*`. Docs: `docs/autonomous-research/` (18 files) and
+  `docs/phase-4-readiness.md`.
+
 - Phase 3 prediction subsystem (`enzyme_x.prediction`, migration
   `3ec3d483934f`): target registry (`pet_mass_loss`, `tpa_release`,
   `mhet_release`; oligomer assays ineligible for polymer targets),

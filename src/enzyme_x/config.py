@@ -108,6 +108,33 @@ class Settings(BaseSettings):
 
     # Prediction / regression (Phase 3). All optional; CPU-only by design.
     prediction_random_seed: int = Field(default=42, description="Seed for splits and training")
+
+    # Autonomous research (Phase 4). LLM use is off unless an OpenAI-compatible
+    # endpoint + model are configured (llm_* above); deterministic mode is default.
+    research_max_iterations: int = Field(default=3, description="Max EGIR rounds per session")
+    research_max_searches_per_iteration: int = Field(
+        default=10, description="Bounded literature searches per iteration"
+    )
+    research_max_publications_per_iteration: int = Field(
+        default=25, description="Bounded publications processed per iteration"
+    )
+    research_max_llm_calls_per_session: int = Field(
+        default=50, description="Hard LLM-call budget per research session"
+    )
+    research_max_retries: int = Field(default=2, description="Max retries per agent task")
+    research_request_timeout: float = Field(
+        default=120.0, description="Provider/search request timeout seconds"
+    )
+    research_auto_promote_champion: bool = Field(
+        default=False,
+        description="Allow auto-promotion when Phase 3 criteria pass (default: human review)",
+    )
+    research_promotion_margin: float = Field(
+        default=0.02, description="Min relative OOF RMSE improvement to promote"
+    )
+    research_plateau_rounds: int = Field(
+        default=2, description="Consecutive no-progress rounds before termination"
+    )
     prediction_min_observations: int = Field(
         default=30, description="Min aggregated observations to consider training eligible"
     )
@@ -148,6 +175,7 @@ class Settings(BaseSettings):
             Path("derived") / "prediction" / "datasets",
             Path("derived") / "prediction" / "models",
             Path("derived") / "prediction" / "runs",
+            Path("derived") / "research",
         ):
             (self.data_dir / sub_path).mkdir(parents=True, exist_ok=True)
         return self
@@ -213,6 +241,10 @@ class Settings(BaseSettings):
     @property
     def prediction_runs_dir(self) -> Path:
         return self.prediction_dir / "runs"
+
+    @property
+    def research_dir(self) -> Path:
+        return self.derived_dir / "research"
 
     @property
     def llm_enabled(self) -> bool:
