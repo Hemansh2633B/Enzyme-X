@@ -642,3 +642,238 @@ def generate_embeddings(
         "model_name": config.model_name,
         "note": "Run is queued and resumable; poll /model-executions for progress.",
     }
+
+
+# -- prediction / regression (Phase 3) ---------------------------------------------------
+def _prediction_service(db: Session, settings: _Settings):
+    from enzyme_x.prediction.service import PredictionService
+
+    return PredictionService(db, settings=settings)
+
+
+def _prediction_error(exc: Exception) -> HTTPException:
+    from enzyme_x.core.exceptions import EnzymeXError, NotFoundError
+
+    if isinstance(exc, NotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, EnzymeXError):
+        return HTTPException(status_code=400, detail=str(exc))
+    return HTTPException(status_code=500, detail=str(exc))
+
+
+class DatasetBuildRequest(BaseModel):
+    target_key: str
+    aggregation: str = "median"
+    embedding_model_name: str | None = None
+    cluster_threshold: float | None = None
+
+
+class TrainRequest(BaseModel):
+    target_key: str
+    dataset_id: str | None = None
+    dataset_version: int | None = None
+    model_keys: list[str] | None = None
+    feature_config_ids: list[str] | None = None
+    split_strategy: str = "sequence_cluster"
+    target_transform: str = "identity"
+    seed: int | None = None
+    n_splits: int = 5
+    locked_test_fraction: float = 0.0
+    evaluate_locked_test: bool = False
+    alpha: float = 0.1
+
+
+class ChampionRequest(BaseModel):
+    target_key: str
+    metric: str = "rmse"
+
+
+class PredictRequest(BaseModel):
+    protein_id: str
+    model_id: str | None = None
+    target_key: str | None = None
+    conditions: dict = PydField(default_factory=dict)
+
+
+@router.get("/prediction/targets")
+def prediction_list_targets(
+    db: Session = Depends(get_db), settings: _Settings = Depends(_get_settings_dep)
+) -> list[dict]:
+    try:
+        return _prediction_service(db, settings).register_targets()
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/audit")
+def prediction_audit(
+    db: Session = Depends(get_db), settings: _Settings = Depends(_get_settings_dep)
+) -> dict:
+    try:
+        return _prediction_service(db, settings).audit()
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.post("/prediction/data/import-pazy")
+def prediction_import_pazy(
+    db: Session = Depends(get_db), settings: _Settings = Depends(_get_settings_dep)
+) -> dict:
+    """Download (checksum-verified) + import the latest PAZy assay archive."""
+    try:
+        return _prediction_service(db, settings).import_pazy()
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.post("/prediction/datasets/build")
+def prediction_build_dataset(
+    payload: DatasetBuildRequest,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        return _prediction_service(db, settings).build_dataset(
+            payload.target_key,
+            aggregation=payload.aggregation,
+            embedding_model_name=payload.embedding_model_name,
+            cluster_threshold=payload.cluster_threshold,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/datasets")
+def prediction_list_datasets(
+    target_key: str | None = None,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> list[dict]:
+    try:
+        return _prediction_service(db, settings).list_datasets(target_key)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/datasets/{dataset_id}")
+def prediction_get_dataset(
+    dataset_id: str, db: Session = Depends(get_db), settings: _Settings = Depends(_get_settings_dep)
+) -> dict:
+    try:
+        return _prediction_service(db, settings).get_dataset(dataset_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.post("/prediction/training-runs")
+def prediction_train(
+    payload: TrainRequest,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    """Train/evaluate models. Synchronous; prefer the CLI for large real datasets."""
+    try:
+        return _prediction_service(db, settings).train_runs(
+            target_key=payload.target_key,
+            dataset_id=payload.dataset_id,
+            dataset_version=payload.dataset_version,
+            model_keys=payload.model_keys,
+            feature_config_ids=payload.feature_config_ids,
+            split_strategy=payload.split_strategy,
+            target_transform=payload.target_transform,
+            seed=payload.seed,
+            n_splits=payload.n_splits,
+            locked_test_fraction=payload.locked_test_fraction,
+            evaluate_locked_test=payload.evaluate_locked_test,
+            alpha=payload.alpha,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/training-runs")
+def prediction_list_runs(
+    target_key: str | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> list[dict]:
+    try:
+        return _prediction_service(db, settings).list_runs(target_key, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/training-runs/{run_id}")
+def prediction_get_run(
+    run_id: str, db: Session = Depends(get_db), settings: _Settings = Depends(_get_settings_dep)
+) -> dict:
+    try:
+        return _prediction_service(db, settings).get_run(run_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/models")
+def prediction_list_models(
+    target_key: str | None = None,
+    status: str | None = None,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> list[dict]:
+    try:
+        return _prediction_service(db, settings).list_models(target_key, status=status)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/models/{model_id}")
+def prediction_get_model(
+    model_id: str, db: Session = Depends(get_db), settings: _Settings = Depends(_get_settings_dep)
+) -> dict:
+    try:
+        return _prediction_service(db, settings).get_model(model_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.post("/prediction/models/champion")
+def prediction_select_champion(
+    payload: ChampionRequest,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    """Register + promote the best leakage-safe run (by OOF CV metric) as champion."""
+    try:
+        return _prediction_service(db, settings).select_champion(
+            payload.target_key, metric=payload.metric
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.post("/prediction/models/{model_id}/promote")
+def prediction_promote_model(
+    model_id: str, db: Session = Depends(get_db), settings: _Settings = Depends(_get_settings_dep)
+) -> dict:
+    try:
+        return _prediction_service(db, settings).promote_model(model_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.post("/prediction/predict")
+def prediction_predict(
+    payload: PredictRequest,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        return _prediction_service(db, settings).predict(
+            protein_id=payload.protein_id,
+            model_id=payload.model_id,
+            target_key=payload.target_key,
+            conditions=payload.conditions,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc

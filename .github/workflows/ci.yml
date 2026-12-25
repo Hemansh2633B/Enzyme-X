@@ -26,10 +26,11 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        # structure extra (Biopython) is small and installed so structural/
-        # feature tests run; torch-dependent tests skip cleanly without the
-        # heavy protein extra (verified locally; see docs/protein-intelligence/).
-        run: uv sync --extra dev --extra structure --frozen
+        # structure (Biopython) and prediction (scikit-learn/matplotlib)
+        # extras are installed so feature/modelling tests run; optional
+        # catboost/xgboost tests skip cleanly, as do torch-dependent tests
+        # without the heavy protein extra (see docs/protein-intelligence/).
+        run: uv sync --extra dev --extra structure --extra prediction --frozen
 
       - name: Ruff lint
         run: uv run ruff check src tests

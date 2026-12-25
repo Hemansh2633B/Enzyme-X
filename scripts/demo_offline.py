@@ -77,6 +77,7 @@ def _client(base_url: str, settings) -> HttpSourceClient:
 async def main() -> None:
     settings = get_settings()
     engine, factory = create_engine_and_sessionmaker(settings)
+    import enzyme_x.database.prediction_models  # noqa: F401 - register Phase 3 tables
     import enzyme_x.database.protein_models  # noqa: F401 - register Phase 2 tables
 
     Base.metadata.create_all(engine)
@@ -192,6 +193,25 @@ async def main() -> None:
         exports_dir.mkdir(parents=True, exist_ok=True)
         info = export_profile_json(intel.get_profile("A0A0K8P6T7"), exports_dir / "profile.json")
         print(f"profile export: {info['path']} sha256={info['checksum_sha256'][:16]}...")
+
+        # Phase 3: audit + dataset build on the seeded fixture experiments.
+        # The fixture holds only a handful of rows, so the honest outcome is
+        # a persisted `not_eligible` dataset listing the exact missing gates.
+        from enzyme_x.prediction.service import PredictionService
+
+        prediction = PredictionService(session, settings=settings)
+        audit = prediction.audit()
+        print(
+            f"prediction audit: experiments={audit['total_experiments']} "
+            f"numeric={audit['experiments_with_numeric_value']} "
+            f"targets={audit['target_mapping_preview']}"
+        )
+        built = prediction.build_dataset("tpa_release", embedding_model_name="fixture-test")
+        print(
+            f"dataset build: status={built['status']} "
+            f"observations={built['observation_count']} "
+            f"reasons={built['eligibility']['reasons']}"
+        )
     finally:
         session.close()
         engine.dispose()

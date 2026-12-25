@@ -106,6 +106,25 @@ class Settings(BaseSettings):
         default=False, description="Never download model weights (local cache only)"
     )
 
+    # Prediction / regression (Phase 3). All optional; CPU-only by design.
+    prediction_random_seed: int = Field(default=42, description="Seed for splits and training")
+    prediction_min_observations: int = Field(
+        default=30, description="Min aggregated observations to consider training eligible"
+    )
+    prediction_min_proteins: int = Field(
+        default=10, description="Min independent proteins for training eligibility"
+    )
+    prediction_min_publications: int = Field(
+        default=3, description="Min publications for training eligibility"
+    )
+    prediction_sequence_identity_threshold: float = Field(
+        default=0.9,
+        description="Sequence-similarity threshold for leakage-safe clustering",
+    )
+    prediction_mmseqs2_path: str | None = Field(
+        default=None, description="Optional path to an mmseqs2 binary (else greedy fallback)"
+    )
+
     # Optional local LLM (OpenAI-compatible). Leave blank to disable.
     llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
     llm_model: str | None = Field(default=None, description="Model identifier")
@@ -126,6 +145,9 @@ class Settings(BaseSettings):
             Path("derived") / "embeddings",
             Path("derived") / "structures",
             Path("derived") / "feature_sets",
+            Path("derived") / "prediction" / "datasets",
+            Path("derived") / "prediction" / "models",
+            Path("derived") / "prediction" / "runs",
         ):
             (self.data_dir / sub_path).mkdir(parents=True, exist_ok=True)
         return self
@@ -175,6 +197,22 @@ class Settings(BaseSettings):
     @property
     def feature_sets_dir(self) -> Path:
         return self.derived_dir / "feature_sets"
+
+    @property
+    def prediction_dir(self) -> Path:
+        return self.derived_dir / "prediction"
+
+    @property
+    def prediction_datasets_dir(self) -> Path:
+        return self.prediction_dir / "datasets"
+
+    @property
+    def prediction_models_dir(self) -> Path:
+        return self.prediction_dir / "models"
+
+    @property
+    def prediction_runs_dir(self) -> Path:
+        return self.prediction_dir / "runs"
 
     @property
     def llm_enabled(self) -> bool:

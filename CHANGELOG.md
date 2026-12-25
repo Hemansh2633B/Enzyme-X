@@ -6,6 +6,38 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Phase 3 prediction subsystem (`enzyme_x.prediction`, migration
+  `3ec3d483934f`): target registry (`pet_mass_loss`, `tpa_release`,
+  `mhet_release`; oligomer assays ineligible for polymer targets),
+  unit-aware normalization with recorded conversions (unknown/incompatible
+  units and censored values excluded, originals preserved), structured
+  condition extraction, and a versioned dataset engine with replicate
+  aggregation, Phase 2 descriptor/embedding/structure joins (embeddings
+  read-only from cache), sequence clustering (MMseqs2 optional, greedy
+  fallback), and minimum-evidence eligibility gates.
+- Leakage-safe modelling: sequence-cluster / publication /
+  combined-strict grouped CV, locked test sets excluded from selection,
+  diagnostic-only random splits, and fold-fit sklearn pipelines
+  (imputation/scaling/one-hot/PCA inside folds). Model catalog: Dummy
+  baselines, Ridge, ElasticNet, RandomForest, ExtraTrees, SVR,
+  HistGradientBoosting, GaussianProcess, plus optional CatBoost/XGBoost
+  (`prediction`/`modeling` extras). Eight feature-group ablations (A–H).
+- Evaluation & trust layers: OOF MAE/RMSE/median-AE/R²/Spearman/bias with
+  per-cluster/per-publication breakdowns and residual plots; split-conformal
+  prediction intervals (+ forest ensemble spread); applicability-domain
+  assessment (`in_domain|borderline|out_of_domain|insufficient_data`).
+- Append-only run/model registry: every training run (including failures)
+  retained with pickled artifact + SHA-256; champion promotion archives
+  (never deletes) incumbents; served predictions audit-logged.
+- PAZy archive import (`prediction data import-pazy`) resolving the latest
+  snapshot from the official manifest with SHA-256 verification.
+- CLI group `prediction` (targets, audit, data build/list/show, train,
+  runs, models list/show/champion/promote/predict) and FastAPI routes
+  under `/api/v1/prediction/*`. Docs under `docs/prediction/` and
+  `docs/phase-3-readiness.md`.
+
 ### Changed
 
 - Default ESM-2 checkpoint upgraded from the 8M model to the flagship

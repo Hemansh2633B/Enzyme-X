@@ -568,3 +568,152 @@ class ProteinIntelligenceRepository:
         from enzyme_x.database.protein_models import ModelExecution
 
         return self.session.get(ModelExecution, execution_id)
+
+
+class PredictionRepository:
+    """Phase 3 lookups: targets, datasets, observations, runs, models."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    # -- targets ------------------------------------------------------------------
+    def get_target(self, target_key: str) -> Any | None:
+        from enzyme_x.database.prediction_models import PredictionTarget
+
+        return self.session.scalar(
+            select(PredictionTarget).where(PredictionTarget.target_key == target_key)
+        )
+
+    def list_targets(self) -> Sequence[Any]:
+        from enzyme_x.database.prediction_models import PredictionTarget
+
+        return list(
+            self.session.scalars(select(PredictionTarget).order_by(PredictionTarget.target_key))
+        )
+
+    def upsert_target(self, **fields: Any) -> Any:
+        from enzyme_x.database.prediction_models import PredictionTarget
+
+        row = self.get_target(fields["target_key"])
+        if row is None:
+            row = PredictionTarget(**fields)
+            self.session.add(row)
+        else:
+            for key, value in fields.items():
+                setattr(row, key, value)
+        return row
+
+    # -- datasets -------------------------------------------------------------------
+    def latest_dataset_version(self, target_key: str) -> int:
+        from enzyme_x.database.prediction_models import PredictionDataset
+
+        version = self.session.scalar(
+            select(func.max(PredictionDataset.version)).where(
+                PredictionDataset.target_key == target_key
+            )
+        )
+        return int(version or 0)
+
+    def get_dataset(self, dataset_id: str) -> Any | None:
+        from enzyme_x.database.prediction_models import PredictionDataset
+
+        return self.session.get(PredictionDataset, dataset_id)
+
+    def dataset_by_version(self, target_key: str, version: int) -> Any | None:
+        from enzyme_x.database.prediction_models import PredictionDataset
+
+        return self.session.scalar(
+            select(PredictionDataset).where(
+                PredictionDataset.target_key == target_key,
+                PredictionDataset.version == version,
+            )
+        )
+
+    def list_datasets(self, target_key: str | None = None, limit: int = 50) -> Sequence[Any]:
+        from enzyme_x.database.prediction_models import PredictionDataset
+
+        stmt = select(PredictionDataset).order_by(
+            PredictionDataset.target_key, PredictionDataset.version.desc()
+        )
+        if target_key:
+            stmt = stmt.where(PredictionDataset.target_key == target_key)
+        return list(self.session.scalars(stmt.limit(limit)))
+
+    def observations_for(self, dataset_id: str) -> Sequence[Any]:
+        from enzyme_x.database.prediction_models import DatasetObservation
+
+        return list(
+            self.session.scalars(
+                select(DatasetObservation)
+                .where(DatasetObservation.dataset_id == dataset_id)
+                .order_by(DatasetObservation.row_index)
+            )
+        )
+
+    # -- training runs ----------------------------------------------------------------
+    def get_run(self, run_id: str) -> Any | None:
+        from enzyme_x.database.prediction_models import TrainingRun
+
+        return self.session.get(TrainingRun, run_id)
+
+    def run_by_key(self, run_key: str) -> Any | None:
+        from enzyme_x.database.prediction_models import TrainingRun
+
+        return self.session.scalar(select(TrainingRun).where(TrainingRun.run_key == run_key))
+
+    def list_runs(
+        self, target_key: str | None = None, limit: int = 100, offset: int = 0
+    ) -> Sequence[Any]:
+        from enzyme_x.database.prediction_models import TrainingRun
+
+        stmt = select(TrainingRun).order_by(TrainingRun.created_at.desc())
+        if target_key:
+            stmt = stmt.where(TrainingRun.target_key == target_key)
+        return list(self.session.scalars(stmt.limit(limit).offset(offset)))
+
+    # -- registered models -------------------------------------------------------------
+    def get_model(self, model_id: str) -> Any | None:
+        from enzyme_x.database.prediction_models import RegisteredModel
+
+        return self.session.get(RegisteredModel, model_id)
+
+    def model_by_key(self, model_key: str) -> Any | None:
+        from enzyme_x.database.prediction_models import RegisteredModel
+
+        return self.session.scalar(
+            select(RegisteredModel).where(RegisteredModel.model_key == model_key)
+        )
+
+    def list_models(
+        self, target_key: str | None = None, status: str | None = None, limit: int = 100
+    ) -> Sequence[Any]:
+        from enzyme_x.database.prediction_models import RegisteredModel
+
+        stmt = select(RegisteredModel).order_by(
+            RegisteredModel.target_key, RegisteredModel.version.desc()
+        )
+        if target_key:
+            stmt = stmt.where(RegisteredModel.target_key == target_key)
+        if status:
+            stmt = stmt.where(RegisteredModel.status == status)
+        return list(self.session.scalars(stmt.limit(limit)))
+
+    def champion_for(self, target_key: str) -> Any | None:
+        from enzyme_x.database.prediction_models import RegisteredModel
+
+        return self.session.scalar(
+            select(RegisteredModel).where(
+                RegisteredModel.target_key == target_key,
+                RegisteredModel.status == "champion",
+            )
+        )
+
+    def latest_model_version(self, target_key: str) -> int:
+        from enzyme_x.database.prediction_models import RegisteredModel
+
+        version = self.session.scalar(
+            select(func.max(RegisteredModel.version)).where(
+                RegisteredModel.target_key == target_key
+            )
+        )
+        return int(version or 0)

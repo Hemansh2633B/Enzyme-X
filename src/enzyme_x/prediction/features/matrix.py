@@ -1,0 +1,143 @@
+"""Feature-matrix assembly (Phase 3 §6).
+
+Pure assembly from already-joined per-row blocks; all learned preprocessing
+(imputation/scaling/PCA/encoding) happens later inside sklearn Pipelines
+fit on training folds only (§7.6). Missing blocks stay NaN — the pipeline
+imputes within folds, and eligibility gates check availability upstream.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from enzyme_x.prediction.data.conditions import (
+    CONDITION_CATEGORICAL_FEATURES,
+    CONDITION_NUMERIC_FEATURES,
+)
+from enzyme_x.prediction.features.groups import (
+    BLOCK_CONDITIONS,
+    BLOCK_DESCRIPTORS,
+    BLOCK_EMBEDDING,
+    BLOCK_STRUCTURE,
+    STRUCTURE_FEATURES,
+)
+
+
+def assemble_matrix(
+    rows: list[dict[str, Any]],
+    *,
+    blocks: list[str],
+    descriptor_names: list[str] | None = None,
+    embedding_dim: int | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Build X for ``rows`` (each: conditions/descriptors/embedding/structure).
+
+    Returns (DataFrame, block_columns) where block_columns maps block name
+    → column list, for pipeline construction.
+    """
+    columns: dict[str, list[str]] = {}
+    data: dict[str, list[Any]] = {}
+
+    if BLOCK_CONDITIONS in blocks:
+        cols = []
+        for name in CONDITION_NUMERIC_FEATURES:
+            col = f"cond_{name}"
+            cols.append(col)
+            data[col] = [r["conditions"].get(name) for r in rows]
+        for name in CONDITION_CATEGORICAL_FEATURES:
+            col = f"cond_{name}"
+            cols.append(col)
+            data[col] = [r["conditions"].get(name) for r in rows]
+        columns[BLOCK_CONDITIONS] = cols
+
+    if BLOCK_DESCRIPTORS in blocks:
+        names = descriptor_names or _infer_descriptor_names(rows)
+        cols = [f"desc_{n}" for n in names]
+        for name, col in zip(names, cols, strict=True):
+            data[col] = [_descriptor_value(r, name) for r in rows]
+        columns[BLOCK_DESCRIPTORS] = cols
+
+    if BLOCK_EMBEDDING in blocks:
+        dim = embedding_dim or _infer_embedding_dim(rows)
+        if dim is None:
+            raise ValueError(
+                "embedding block requested but no row carries an embedding "
+                "and no embedding_dim was supplied"
+            )
+        cols = [f"emb_{i}" for i in range(dim)]
+        matrix = np.full((len(rows), dim), np.nan, dtype=float)
+        for i, row in enumerate(rows):
+            vec = row.get("embedding")
+            if vec is not None:
+                arr = np.asarray(vec, dtype=float)
+                if arr.shape[0] != dim:
+                    raise ValueError(
+                        f"embedding dimension mismatch at row {i}: "
+                        f"expected {dim}, got {arr.shape[0]}"
+                    )
+                matrix[i] = arr
+        for j, col in enumerate(cols):
+            data[col] = matrix[:, j].tolist()
+        columns[BLOCK_EMBEDDING] = cols
+
+    if BLOCK_STRUCTURE in blocks:
+        cols = [f"struct_{n}" for n in STRUCTURE_FEATURES]
+        for name, col in zip(STRUCTURE_FEATURES, cols, strict=True):
+            data[col] = [(r.get("structure") or {}).get(name) for r in rows]
+        columns[BLOCK_STRUCTURE] = cols
+
+    frame = pd.DataFrame(data)
+    return frame, columns
+
+
+def _descriptor_value(row: dict[str, Any], name: str) -> float | None:
+    descriptors = row.get("descriptors") or {}
+    value = descriptors.get(name)
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _infer_descriptor_names(rows: list[dict[str, Any]]) -> list[str]:
+    names: set[str] = set()
+    for row in rows:
+        for key, value in (row.get("descriptors") or {}).items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                names.add(key)
+    return sorted(names)
+
+
+def _infer_embedding_dim(rows: list[dict[str, Any]]) -> int | None:
+    for row in rows:
+        vec = row.get("embedding")
+        if vec is not None:
+            return int(np.asarray(vec).shape[0])
+    return None
+
+
+def split_columns(
+    block_columns: dict[str, list[str]],
+    *,
+    categorical_suffixes: tuple[str, ...] = (
+        "assay_method",
+        "material_category",
+        "pretreatment",
+        "buffer",
+    ),
+) -> dict[str, list[str]]:
+    """Partition assembled columns into numeric/categorical for pipelines."""
+    numeric: list[str] = []
+    categorical: list[str] = []
+    for cols in block_columns.values():
+        for col in cols:
+            if any(col.endswith(s) for s in categorical_suffixes):
+                categorical.append(col)
+            else:
+                numeric.append(col)
+    return {"numeric": numeric, "categorical": categorical}

@@ -102,14 +102,42 @@ scientific evidence without human review (`enzyme-x evidence review ...`).
   reporting, and pLDDT (predicted) vs B-factor (experimental) summaries
   that are never conflated.
 * **Consolidated profiles** with labelled categories and JSON/CSV/NPY
-  exports carrying full provenance — the feature layer for future
-  modelling. No regression training yet (Phase 3).
+  exports carrying full provenance — the feature layer consumed by
+  Phase 3 regression (below).
 * New CLI groups (`proteins validate/analyze/profile`, `features`,
   `embeddings`, `structures`, `intelligence`,
   `doctor --check-protein-models`) and API routes
   (`/proteins/{id}/intelligence|features|embeddings|structures`,
   `/models`, `/model-executions`, non-blocking `POST /embeddings/generate`).
   Details: `docs/protein-intelligence/`.
+
+### Phase 3 — prediction & regression
+
+* **Target registry**: PET mass loss (%), TPA release (mM) and MHET
+  release (mM) as distinct, precisely defined targets; oligomer assays
+  are ineligible for polymer targets and endpoints/units are never merged
+  or guessed.
+* **Dataset engine**: versioned, immutable modelling datasets built from
+  Phase 1 experiments joined to Phase 2 features — unit-aware
+  normalization with recorded conversions (originals preserved), explicit
+  replicate aggregation, cached-embedding reuse, sequence clustering, and
+  published eligibility gates (an ineligible build is persisted with its
+  exact missing-evidence reasons, never backfilled).
+* **Leakage-safe evaluation**: sequence-cluster / publication /
+  combined-strict grouped CV (random splits are diagnostic-only and cannot
+  be championed), locked test sets never used for selection, and all
+  preprocessing fit inside training folds.
+* **Model comparison**: Dummy baselines, Ridge, ElasticNet, RandomForest,
+  ExtraTrees, SVR, HistGradientBoosting, Gaussian Process, plus optional
+  CatBoost/XGBoost — across eight feature-group ablations (A–H), with
+  OOF metrics, per-group breakdowns, residual plots, conformal prediction
+  intervals, and an applicability-domain (OOD) assessment per prediction.
+* **Append-only registry**: every training run is retained with artifacts
+  and checksums; champions are promoted by archiving (never deleting) the
+  incumbent. Served predictions are audit-logged and always labelled as
+  computational estimates, not experimental evidence.
+* New CLI group (`prediction targets|audit|data|train|runs|models`) and
+  API routes under `/api/v1/prediction/*`. Details: `docs/prediction/`.
 
 ## Supported data sources
 
@@ -133,13 +161,15 @@ uv sync --extra dev          # runtime + dev tools (pytest, ruff, mypy)
 uv run enzyme-x --help
 ```
 
-Phase 2 protein intelligence adds optional, CPU-first extras (the base
-install never downloads model weights):
+Phase 2 protein intelligence and Phase 3 prediction add optional,
+CPU-first extras (the base install never downloads model weights):
 
 ```bash
-uv sync --extra dev --extra protein --extra structure
+uv sync --extra dev --extra protein --extra structure --extra prediction
 # protein: torch + transformers (ESM-2); structure: Biopython
+# prediction: scikit-learn + matplotlib; modeling (optional): CatBoost/XGBoost
 enzyme-x doctor --check-protein-models   # presence checks only, no downloads
+enzyme-x prediction audit                # Phase 3 data-readiness check
 ```
 
 Or install as a tool/application:
@@ -297,8 +327,9 @@ run using `scripts/demo_offline.py` is labelled **offline fixture demo**.
   conservative (literature text → `literature_assertion`, never experimental).
 * The LLM extractor requires a reachable OpenAI-compatible local endpoint
   and is **disabled by default**; everything works without it.
-* No unit conversions are performed in Phase 1 (originals preserved;
-  `normalized_*` remain `NULL`).
+* Phase 1 performs no unit conversions (`normalized_*` stay `NULL`);
+  Phase 3 normalization happens only in versioned dataset observations,
+  with originals always preserved and conversions recorded.
 * Live-source availability depends on PAZy/UniProt/Europe PMC uptime and
   rate limits; retrieval is cached and retry-backed.
 * Phase 2 embeddings are computational representations, not measurements;
@@ -309,13 +340,23 @@ run using `scripts/demo_offline.py` is labelled **offline fixture demo**.
 * Only ESM-2 is implemented in Phase 2 (650M default; 8M/35M/150M/3B
   selectable); other PLMs are registry-ready but not included.
 
+* Phase 3 predictions are computational estimates from literature-scale
+  training data — always served with a conformal interval and an
+  applicability-domain status, and never experimental evidence. Model
+  quality is bounded by what PAZy/literature conditions actually report;
+  ineligible targets report their exact missing-evidence gates instead of
+  training on fabricated rows.
+* Pickled run artifacts are loaded for serving; only load artifacts from
+  your own registry (standard pickle trust boundary).
+
 ## Planned future phases
 
-Phase 3: statistically rigorous activity regression (CatBoost/GP/etc.)
-trained on the Phase 1 experimental dataset joined to Phase 2 features,
-with uncertainty estimation, iterative evidence-gap research, and a
-research dashboard. Phase 2 (protein intelligence) is implemented; see
-`docs/protein-intelligence/overview.md`.
+Implemented so far: Phase 1 (research database), Phase 2 (protein
+intelligence) and Phase 3 (leakage-safe regression/prediction with
+uncertainty and applicability-domain checks; see `docs/prediction/`).
+Planned next: an interactive research dashboard over the evidence graph,
+model predictions and dataset-readiness findings, plus evidence-gap
+analysis that proposes (never auto-executes) literature searches.
 
 ## Documentation
 
@@ -329,6 +370,11 @@ research dashboard. Phase 2 (protein intelligence) is implemented; see
 * `docs/protein-intelligence/` — Phase 2 user/developer guides (overview,
   sequence validation, features, ESM-2, embeddings, model registry,
   structures, structural analysis, feature store, API, CLI, troubleshooting)
+* `docs/phase-3-readiness.md` — Phase 2→3 compatibility audit
+* `docs/prediction/` — Phase 3 guides (overview, readiness/audit, targets,
+  units, dataset engine, features, ablation groups A–H, leakage-safe
+  splits, models, evaluation, uncertainty, applicability domain, registry,
+  API, CLI, troubleshooting)
 
 ## License
 

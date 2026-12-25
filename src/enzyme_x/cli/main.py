@@ -1372,3 +1372,332 @@ def intelligence_export(
             typer.echo(f"wrote {info['pooled']} (+metadata.json)")
         else:
             raise typer.BadParameter(f"unsupported format {fmt!r}; use json, csv or npy")
+
+
+# -- prediction / regression (Phase 3) -------------------------------------------------
+prediction_app = typer.Typer(help="Regression modelling & prediction (Phase 3).")
+app.add_typer(prediction_app, name="prediction")
+
+prediction_data_app = typer.Typer(help="Experimental dataset engine (Phase 3).")
+prediction_app.add_typer(prediction_data_app, name="data")
+
+prediction_models_app = typer.Typer(help="Model registry & champion models (Phase 3).")
+prediction_app.add_typer(prediction_models_app, name="models")
+
+
+def _guard_prediction(func):  # type: ignore[no-untyped-def]
+    """Convert service EnzymeXErrors into clean CLI failures (no tracebacks)."""
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
+        from enzyme_x.core.exceptions import EnzymeXError
+
+        try:
+            return func(*args, **kwargs)
+        except EnzymeXError as exc:
+            _fail(str(exc))
+
+    return wrapper
+
+
+def _prediction(session):  # type: ignore[no-untyped-def]
+    from enzyme_x.prediction.service import PredictionService
+
+    return PredictionService(session, settings=_settings())
+
+
+def _split_csv(value: str | None) -> list[str] | None:
+    if not value:
+        return None
+    items = [part.strip() for part in value.split(",") if part.strip()]
+    return items or None
+
+
+@prediction_app.command("targets")
+@_guard_prediction
+def prediction_targets() -> None:
+    """List registered prediction targets (code registry synced to DB)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        targets = _prediction(session).register_targets()
+    table = Table(title="Prediction targets")
+    table.add_column("Target key")
+    table.add_column("Name")
+    table.add_column("Dimension")
+    table.add_column("Canonical unit")
+    table.add_column("Enabled")
+    for target in targets:
+        table.add_row(
+            target["target_key"],
+            target["name"],
+            target["dimension"],
+            target["canonical_unit"],
+            "yes" if target["enabled"] else "no",
+        )
+    console.print(table)
+
+
+@prediction_app.command("audit")
+@_guard_prediction
+def prediction_audit() -> None:
+    """Audit stored experimental data for modelling readiness (read-only)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        report = _prediction(session).audit()
+    console.print_json(data=report)
+
+
+@prediction_data_app.command("import-pazy")
+@_guard_prediction
+def prediction_data_import_pazy() -> None:
+    """Download the latest PAZy assay archive (checksum-verified) and import it."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).import_pazy()
+    console.print_json(data=result)
+
+
+@prediction_data_app.command("build")
+@_guard_prediction
+def prediction_data_build(
+    target: str = typer.Option(..., "--target", help="Target key, e.g. pet_mass_loss."),
+    aggregation: str = typer.Option("median", "--aggregation", help="median | mean | first."),
+    embedding_model: str | None = typer.Option(
+        None, "--embedding-model", help="Cached Phase 2 embedding model_name to attach."
+    ),
+) -> None:
+    """Build a versioned modelling dataset for one target from stored experiments."""
+    _, factory = _session_factory()
+    with factory() as session:
+        summary = _prediction(session).build_dataset(
+            target, aggregation=aggregation, embedding_model_name=embedding_model
+        )
+    console.print_json(data=summary)
+
+
+@prediction_data_app.command("list")
+@_guard_prediction
+def prediction_data_list(
+    target: str | None = typer.Option(None, "--target"),
+) -> None:
+    """List built prediction datasets."""
+    _, factory = _session_factory()
+    with factory() as session:
+        datasets = _prediction(session).list_datasets(target)
+    table = Table(title="Prediction datasets")
+    table.add_column("Id")
+    table.add_column("Target")
+    table.add_column("Version")
+    table.add_column("Status")
+    table.add_column("Obs")
+    table.add_column("Proteins")
+    table.add_column("Publications")
+    for row in datasets:
+        table.add_row(
+            row["id"],
+            row["target_key"],
+            str(row["version"]),
+            row["status"],
+            str(row["observation_count"]),
+            str(row["protein_count"]),
+            str(row["publication_count"]),
+        )
+    console.print(table)
+
+
+@prediction_data_app.command("show")
+@_guard_prediction
+def prediction_data_show(dataset_id: str) -> None:
+    """Show one dataset's eligibility, exclusions and provenance summary."""
+    _, factory = _session_factory()
+    with factory() as session:
+        summary = _prediction(session).get_dataset(dataset_id)
+    console.print_json(data=summary)
+
+
+@prediction_app.command("train")
+@_guard_prediction
+def prediction_train(
+    target: str = typer.Option(..., "--target"),
+    dataset_id: str | None = typer.Option(None, "--dataset-id"),
+    dataset_version: int | None = typer.Option(None, "--dataset-version"),
+    models: str | None = typer.Option(None, "--models", help="Comma-separated model keys."),
+    configs: str | None = typer.Option(None, "--configs", help="Comma-separated config ids A-H."),
+    strategy: str = typer.Option("sequence_cluster", "--strategy"),
+    transform: str = typer.Option("identity", "--transform", help="identity | log1p."),
+    seed: int | None = typer.Option(None, "--seed"),
+    locked_test_fraction: float = typer.Option(0.0, "--locked-test-fraction"),
+    evaluate_locked_test: bool = typer.Option(False, "--evaluate-locked-test"),
+) -> None:
+    """Train/evaluate regressors with leakage-safe CV; every run is retained."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).train_runs(
+            target_key=target,
+            dataset_id=dataset_id,
+            dataset_version=dataset_version,
+            model_keys=_split_csv(models),
+            feature_config_ids=_split_csv(configs),
+            split_strategy=strategy,
+            target_transform=transform,
+            seed=seed,
+            locked_test_fraction=locked_test_fraction,
+            evaluate_locked_test=evaluate_locked_test,
+        )
+    if result.get("status") == "not_eligible":
+        typer.echo(f"NOT ELIGIBLE: {result.get('reasons')}")
+        raise typer.Exit(code=1)
+    table = Table(title=f"Training runs ({target})")
+    table.add_column("Model")
+    table.add_column("Config")
+    table.add_column("Strategy")
+    table.add_column("Status")
+    table.add_column("RMSE (OOF)")
+    table.add_column("MAE (OOF)")
+    table.add_column("R² (OOF)")
+    for run in result.get("runs", []):
+        oof = run.get("oof_metrics") or {}
+        table.add_row(
+            run["model_key"],
+            run["feature_config_id"],
+            run["split_strategy"],
+            run["status"],
+            "—" if oof.get("rmse") is None else f"{oof['rmse']:.4g}",
+            "—" if oof.get("mae") is None else f"{oof['mae']:.4g}",
+            "—" if oof.get("r2") is None else f"{oof['r2']:.3f}",
+        )
+    console.print(table)
+    for warning in result.get("warnings", []):
+        typer.echo(f"warning: {warning}", err=True)
+
+
+@prediction_app.command("runs")
+@_guard_prediction
+def prediction_runs(
+    target: str | None = typer.Option(None, "--target"),
+    limit: int = typer.Option(50, "--limit"),
+) -> None:
+    """List retained training runs (including failures)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        runs = _prediction(session).list_runs(target, limit=limit)
+    table = Table(title="Training runs")
+    table.add_column("Run id")
+    table.add_column("Target")
+    table.add_column("Model")
+    table.add_column("Config")
+    table.add_column("Strategy")
+    table.add_column("Status")
+    for run in runs:
+        table.add_row(
+            run["id"][:13],
+            run["target_key"],
+            run["model_key"],
+            run["feature_config_id"],
+            run["split_strategy"],
+            run["status"] + (f" ({run['error']})" if run.get("error") else ""),
+        )
+    console.print(table)
+
+
+@prediction_models_app.command("list")
+@_guard_prediction
+def prediction_models_list(
+    target: str | None = typer.Option(None, "--target"),
+    status: str | None = typer.Option(None, "--status"),
+) -> None:
+    """List registered models."""
+    _, factory = _session_factory()
+    with factory() as session:
+        models = _prediction(session).list_models(target, status=status)
+    table = Table(title="Registered models")
+    table.add_column("Model key")
+    table.add_column("Target")
+    table.add_column("Version")
+    table.add_column("Status")
+    table.add_column("Source model")
+    table.add_column("Config")
+    for model in models:
+        table.add_row(
+            model["model_key"],
+            model["target_key"],
+            str(model["version"]),
+            model["status"],
+            model.get("source_model_key") or "—",
+            model.get("feature_config_id") or "—",
+        )
+    console.print(table)
+
+
+@prediction_models_app.command("show")
+@_guard_prediction
+def prediction_models_show(model_id: str) -> None:
+    """Show one registered model's manifest (without the full domain reference)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        summary = _prediction(session).get_model(model_id)
+    console.print_json(data=summary)
+
+
+@prediction_models_app.command("champion")
+@_guard_prediction
+def prediction_models_champion(
+    target: str = typer.Option(..., "--target"),
+    metric: str = typer.Option(
+        "rmse", "--metric", help="rmse | mae | median_absolute_error | r2 | spearman."
+    ),
+) -> None:
+    """Register + promote the best leakage-safe run as champion for a target."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).select_champion(target, metric=metric)
+    console.print_json(data=result)
+
+
+@prediction_models_app.command("promote")
+@_guard_prediction
+def prediction_models_promote(model_id: str) -> None:
+    """Promote an existing registered model to champion (previous archived)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).promote_model(model_id)
+    console.print_json(data=result)
+
+
+@prediction_models_app.command("predict")
+@_guard_prediction
+def prediction_models_predict(
+    model_id: str = typer.Argument(..., help="Registered model id or model_key."),
+    protein: str = typer.Option(..., "--protein", help="Protein id or UniProt accession."),
+    temperature_c: float | None = typer.Option(None, "--temperature-c"),
+    ph: float | None = typer.Option(None, "--ph"),
+    duration_hours: float | None = typer.Option(None, "--duration-hours"),
+    duration_value: float | None = typer.Option(None, "--duration-value"),
+    duration_unit: str | None = typer.Option(None, "--duration-unit"),
+    enzyme_value: float | None = typer.Option(None, "--enzyme-value"),
+    enzyme_unit: str | None = typer.Option(None, "--enzyme-unit"),
+    assay_method: str | None = typer.Option(None, "--assay-method"),
+    material_category: str | None = typer.Option(None, "--material-category"),
+) -> None:
+    """Predict with a registered model; prints interval + applicability domain."""
+    conditions: dict = {}
+    for key, value in {
+        "temperature_c": temperature_c,
+        "ph": ph,
+        "duration_hours": duration_hours,
+        "duration_value": duration_value,
+        "duration_unit": duration_unit,
+        "enzyme_loading_value": enzyme_value,
+        "enzyme_loading_unit": enzyme_unit,
+        "assay_method": assay_method,
+        "material_category": material_category,
+    }.items():
+        if value is not None:
+            conditions[key] = value
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).predict(
+            protein_id=protein, model_id=model_id, conditions=conditions
+        )
+    console.print_json(data=result)

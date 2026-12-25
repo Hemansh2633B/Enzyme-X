@@ -25,10 +25,12 @@ coverage.xml
 .ruff_cache/
 
 # Local data, caches, and downloaded scientific archives
-data/
-!data/README.md
-cache/
-!cache/.gitkeep
+# (anchored to the repo root so source packages like
+# src/enzyme_x/prediction/data/ are never ignored)
+/data/
+!/data/README.md
+/cache/
+!/cache/.gitkeep
 *.db
 *.sqlite
 *.sqlite3
