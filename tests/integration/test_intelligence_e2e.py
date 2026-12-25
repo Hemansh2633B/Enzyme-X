@@ -279,3 +279,24 @@ def test_cli_intelligence_groups(settings, tmp_path, monkeypatch) -> None:
         assert result.exit_code == 0, (args, result.output)
         assert needle in result.output, (args, result.output)
     reset_settings_cache()
+
+
+def test_evidence_imports_list_route_not_shadowed(db, world, settings, session_factory) -> None:
+    """Regression: GET /evidence/imports must not be captured by
+    GET /evidence/{claim_id} (route registration order)."""
+    client = TestClient(create_app(session_factory=session_factory))
+    csv_text = "accession,value,unit,endpoint\nP10002,0.3,mM,TPA_concentration\n"
+    created = client.post(
+        "/api/v1/evidence/imports",
+        json={
+            "source_name": "route_test",
+            "filename": "route.csv",
+            "content_base64": base64.b64encode(csv_text.encode()).decode(),
+        },
+    )
+    assert created.status_code == 201, created.text
+    listed = client.get("/api/v1/evidence/imports")
+    assert listed.status_code == 200, listed.text
+    assert any(row["id"] == created.json()["id"] for row in listed.json())
+    missing = client.get("/api/v1/evidence/no-such-claim")
+    assert missing.status_code == 404

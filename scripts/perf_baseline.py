@@ -86,7 +86,7 @@ def main() -> None:
     items = protein_nodes.get("items") or []
     if items:
         key = items[0]["node_key"]
-        path = f"/api/v1/graph/subgraph?node={key}&depth=2&limit=200"
+        path = f"/api/v1/graph/subgraph?center={key}&depth=2&limit=200"
         results["graph_subgraph_depth2_median_ms"] = median_latency(path)
         results["graph_subgraph_center"] = key
     else:

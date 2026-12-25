@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { apiGet, apiPost, asItems, asTotal, fileToBase64, fmt, qs } from "./api";
 import {
   BarChart, ComponentBars, ComputationalBadge, ErrorBox, Kv, Loading, Pager, StatCard, StatusBadge,
 } from "./components";
-import GraphExplorer from "./GraphExplorer";
+const GraphExplorer = lazy(() => import("./GraphExplorer"));
 
 type AnyRec = Record<string, any>;
 
@@ -62,7 +62,11 @@ export default function App() {
       <main role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === "overview" && <OverviewView />}
         {tab === "proteins" && <ProteinsView />}
-        {tab === "graph" && <GraphExplorer />}
+        {tab === "graph" && (
+          <Suspense fallback={<Loading label="Loading graph explorer…" />}>
+            <GraphExplorer />
+          </Suspense>
+        )}
         {tab === "publications" && <PublicationsView />}
         {tab === "evidence" && <EvidenceView />}
         {tab === "predictions" && <PredictionsView />}

@@ -13,9 +13,11 @@ import io
 import json
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
+if TYPE_CHECKING:
+    import pandas as pd
+
 from sqlalchemy.orm import Session
 
 from enzyme_x.core.exceptions import DataValidationError
@@ -222,6 +224,8 @@ def export_table_csv(session: Session, table: str, output_path: Path) -> Path:
 
 
 def export_experiments_dataframe(session: Session) -> pd.DataFrame:
+    import pandas as pd  # lazy: keeps CLI startup off pandas
+
     rows = list(iter_rows(session, "experiments"))
     return pd.DataFrame(rows)
 

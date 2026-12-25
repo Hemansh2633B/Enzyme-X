@@ -19,13 +19,15 @@ local profile light; never load PLMs or whole tables for navigation.
 
 ## Known hot spots (documented, not hidden)
 
-- `cli/main.py --help` startup ≈ 1.1 s on the Phase 7 baseline machine
-  (Typer app-graph construction); acceptable for a CLI, noticeable in loops.
-- Dashboard statistics aggregate in Python (`session.query(...).all()`);
-  fine at current scales (10^2–10^4 proteins), worth SQL aggregation if
-  corpora grow 100×.
-- Graph analytics load the projection in memory (NetworkX) per call —
-  bounded by the stored graph size; cache at the proxy for hot dashboards.
+- `cli/main.py --help` startup ≈ 0.5 s on the audit machine (Typer +
+  SQLAlchemy import floor; pandas is now lazy-loaded only by the export
+  command that needs it).
+- Graph statistics still build the NetworkX graph in memory per call
+  (column-pruned load; ~57 ms at ~2.8k nodes / ~5.3k edges) — cache at
+  the proxy for hot dashboards, or move to union-find if graphs reach
+  ~100k edges.
+- Subgraph queries are SQL-bounded BFS (~24 ms at depth 2 on the demo
+  graph); depth 4 on dense graphs is the expensive corner by design.
 
 Measured numbers and reproduction command: `performance-baseline.md`.
 Resource guidance: 4 GB RAM runs the full local profile (demo + API +

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -976,6 +977,14 @@ def validate_graph(session: Session) -> dict[str, Any]:
     """Quality report over the stored projection (§3.2)."""
     nodes = session.query(GraphNode).all()
     edges = session.query(GraphEdge).all()
+    return validate_graph_data(session, nodes, edges)
+
+
+def validate_graph_data(
+    session: Session, nodes: Sequence[Any], edges: Sequence[Any]
+) -> dict[str, Any]:
+    """Quality report over already-loaded rows (avoids a second full load
+    when the caller — e.g. graph statistics — already fetched the graph)."""
     by_type: dict[str, int] = {}
     for n in nodes:
         by_type[n.entity_type] = by_type.get(n.entity_type, 0) + 1

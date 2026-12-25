@@ -32,3 +32,34 @@ promises** — do not quote them as guarantees on other hardware.
   call); subgraph queries stay fast because they are SQL-bounded.
 - Re-run after upgrades and append dated entries here when shifts exceed
   ~25% so regressions are visible in review.
+
+## Optimization pass (2026-12-25) — measured before/after
+
+Method: seeded scratch DB at scale (300 proteins, 900 experiments,
+2796 graph nodes / 5251 edges, synthetic_test-labelled), service-level
+timing with SQL statement counting, plus a live-HTTP user journey
+(import -> validate -> review -> promote, graph queries, dashboard).
+
+| Operation | Before | After | Change |
+|---|---|---|---|
+| `dashboard.overview` (300 proteins) | 135.9 ms, **910 SQL** | 5.2 ms, 19 SQL | SQL aggregates replace per-protein N+1 |
+| `dashboard.protein_statistics` | 117.3 ms, 901 SQL | 1.4 ms, 6 SQL | distinct-count aggregates |
+| `graph.graph_statistics` | 270.8 ms | 57.2 ms | single shared load; column-pruned rows (no ORM/JSON hydration) |
+| `graph.research_coverage` | 14.2 ms | 3.9 ms | SQL group-by |
+| CLI `--help` wall (demo machine) | 1.125 s | 0.507 s | lazy pandas import in dataset exporters (318 ms of startup) |
+| Frontend initial JS | 644 kB single chunk (204 kB gzip) | 43 kB app + 141 kB react-vendor (57 kB gzip); graph view lazy (461 kB on demand) | manualChunks + React.lazy |
+
+Demo-DB baseline re-run after optimisation: CLI 0.507 s, dashboard
+overview median 10.6 ms, graph overview 10.5 ms, subgraph depth=2
+24.1 ms (note: earlier subgraph figure measured a 422 error path —
+wrong query parameter in the measurement script; now fixed to
+`center=` and re-measured honestly).
+
+Regression guards: `tests/unit/test_dashboard_performance.py` pins
+bounded statement counts and the pandas-free CLI import boundary.
+
+Bugs found by the live journey (fixed): `GET /evidence/imports` was
+shadowed by `/evidence/{claim_id}` (route order) returning 404;
+`experiments_reviewed` read a non-existent column (always 0) — now
+counts human-reviewed evidence-import promotions.
+

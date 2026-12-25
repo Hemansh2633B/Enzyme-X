@@ -274,6 +274,21 @@ def list_evidence(
     )
 
 
+# NOTE: literal /evidence/imports must be registered BEFORE the
+# parameterized /evidence/{claim_id} route, or Starlette matches
+# "imports" as a claim id (regression found in live testing).
+@router.get("/evidence/imports")
+def evidence_list_imports(
+    db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=200)
+) -> list[dict]:
+    from enzyme_x.database.repositories import IntelligenceRepository
+
+    try:
+        return [_import_out(r) for r in IntelligenceRepository(db).list_imports(limit=limit)]
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
 @router.get("/evidence/{claim_id}", response_model=EvidenceOut)
 def get_evidence(claim_id: str, db: Session = Depends(get_db)) -> EvidenceOut:
     try:
@@ -1845,18 +1860,6 @@ def _record_out(record) -> dict:  # type: ignore[no-untyped-def]
         "experiment_id": record.experiment_id,
         "review_note": record.review_note,
     }
-
-
-@router.get("/evidence/imports")
-def evidence_list_imports(
-    db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=200)
-) -> list[dict]:
-    from enzyme_x.database.repositories import IntelligenceRepository
-
-    try:
-        return [_import_out(r) for r in IntelligenceRepository(db).list_imports(limit=limit)]
-    except Exception as exc:  # noqa: BLE001
-        raise _graph_error(exc) from exc
 
 
 @router.get("/evidence/imports/{import_id}")
