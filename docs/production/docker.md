@@ -6,10 +6,13 @@ The API image is multi-purpose (API server or CLI/worker via command
 override); the web image builds the frontend and serves it via nginx,
 proxying `/api/` to the API service.
 
-## Run (SQLite profile)
+## Run (SQLite, default)
+
+One backend service (`api`) serves both database profiles; nginx proxies
+to `api:8000` either way.
 
 ```bash
-docker compose -f compose/compose.yaml --profile sqlite up --build
+docker compose -f compose/compose.yaml up --build
 # dashboard: http://localhost:8080   API: http://localhost:8000/health/live
 ```
 
@@ -18,6 +21,8 @@ docker compose -f compose/compose.yaml --profile sqlite up --build
 ```bash
 export POSTGRES_PASSWORD='choose-a-strong-password'
 export ENZYME_X_API_KEYS_JSON='{"your-key":"admin"}'
+export INSTALL_POSTGRES_EXTRA=1
+export ENZYME_X_DATABASE_URL="postgresql+psycopg://enzyme:${POSTGRES_PASSWORD}@postgres:5432/enzyme_x"
 docker compose -f compose/compose.yaml --profile postgres up --build
 ```
 
