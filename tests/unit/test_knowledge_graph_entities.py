@@ -23,6 +23,7 @@ from enzyme_x.database.prediction_models import (
     DatasetObservation,
     PredictionDataset,
     PredictionLog,
+    PredictionTarget,
     RegisteredModel,
     TrainingRun,
 )
@@ -135,7 +136,18 @@ def rich(db):
         )
     )
 
-    # Phase 3 modelling objects.
+    # Phase 3 modelling objects. PredictionDataset.target_key FK ->
+    # prediction_targets (Phase 7 FK enforcement): parent row first.
+    if db.query(PredictionTarget).filter_by(target_key="tpa_release").first() is None:
+        db.add(
+            PredictionTarget(
+                target_key="tpa_release",
+                name="TPA release",
+                dimension="tpa_concentration",
+                canonical_unit="mM",
+            )
+        )
+        db.flush()
     dataset = PredictionDataset(target_key="tpa_release", version=1, status="ready")
     db.add(dataset)
     db.flush()

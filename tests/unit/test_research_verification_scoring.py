@@ -240,9 +240,23 @@ def test_scoring_indicators_and_scorecard(db, seeded) -> None:
 def _model(db, target_key: str, rmse: float, status: str, version: int = 1):
     from enzyme_x.database.prediction_models import (
         PredictionDataset,
+        PredictionTarget,
         RegisteredModel,
         TrainingRun,
     )
+
+    # PredictionDataset.target_key FK -> prediction_targets (Phase 7 FK
+    # enforcement); ensure the parent row exists before the dataset.
+    if db.query(PredictionTarget).filter_by(target_key=target_key).first() is None:
+        db.add(
+            PredictionTarget(
+                target_key=target_key,
+                name=target_key,
+                dimension="synthetic",
+                canonical_unit="mM",
+            )
+        )
+        db.flush()
 
     # RegisteredModel -> TrainingRun -> PredictionDataset NOT NULL chain.
     dataset = PredictionDataset(target_key=target_key, version=version, status="ready")

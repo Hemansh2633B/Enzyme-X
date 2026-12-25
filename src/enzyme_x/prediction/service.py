@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from enzyme_x.config import Settings, get_settings
 from enzyme_x.core.exceptions import EnzymeXError, NotFoundError
+from enzyme_x.core.security import confined_path, verify_sha256
 from enzyme_x.database.models import Protein
 from enzyme_x.database.prediction_models import (
     PredictionLog,
@@ -781,11 +782,17 @@ class PredictionService:
         manifest = model.manifest or {}
         if not model.artifact_path:
             raise EnzymeXError(f"model {model.model_key!r} has no artifact")
-        artifact_abs = self.settings.data_dir / model.artifact_path
-        if not artifact_abs.exists():
+        # Phase 7 (C-1): confine the artifact to the managed data dir and
+        # verify its SHA-256 against the registry BEFORE unpickling. A
+        # missing/mismatched checksum rejects the load; there is no silent
+        # fallback to another model.
+        artifact_abs = confined_path(self.settings.data_dir, model.artifact_path)
+        if not artifact_abs.is_file():
             raise EnzymeXError(f"model artifact missing on disk: {model.artifact_path}")
+        expected_checksum = model.artifact_checksum or manifest.get("artifact_checksum")
+        verify_sha256(artifact_abs, expected_checksum, label=f"model {model.model_key} artifact")
         with artifact_abs.open("rb") as handle:
-            pipeline = pickle.load(handle)  # noqa: S301 - own versioned artifacts only
+            pipeline = pickle.load(handle)  # noqa: S301 - checksum-verified own artifacts only
 
         protein = self._resolve_protein(protein_id)
         builder = DatasetBuilder(self.session, self.settings)

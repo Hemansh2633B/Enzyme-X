@@ -62,3 +62,92 @@ jobs:
           name: coverage-xml
           path: coverage.xml
           if-no-files-found: ignore
+
+  frontend:
+    name: Frontend build (TypeScript + Vite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        working-directory: frontend
+        run: npx tsc -b
+      - name: Production build
+        working-directory: frontend
+        run: npm run build
+
+  security:
+    name: Dependency & code security audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - name: Export pinned requirements
+        run: uv export --extra dev --extra structure --extra prediction --frozen --no-hashes --output-file /tmp/requirements.txt
+      - name: pip-audit (known-vulnerability scan)
+        run: uvx pip-audit --requirement /tmp/requirements.txt --format json --output pip-audit-report.json --strict
+      - name: Bandit-style checks via Ruff (S rules)
+        # Hard gates: pickle (S301), shell/eval (S602/S605/S307), SQLi (S608).
+        # Accepted-with-review categories are ignored: S101 (internal asserts),
+        # S603 (list-form subprocess), S110/S112 (best-effort probes), S311 (retry jitter).
+        run: uv run ruff check --select S --ignore S101,S112,S110,S311,S603 src/enzyme_x --exclude src/enzyme_x/database/migrations
+      - name: Secret scan (tracked files only)
+        run: |
+          if git ls-files | xargs grep -lE "(BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})" 2>/dev/null; then
+            echo "Potential committed secrets found" && exit 1
+          fi
+          echo "No committed secrets detected"
+
+  package:
+    name: Build & verify distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - name: Build sdist + wheel
+        run: uv build
+      - name: Validate package metadata
+        run: uvx twine check dist/*
+      - name: Inspect artifact contents (no data/model files)
+        run: |
+          python3 - <<'PY'
+          import tarfile, zipfile, pathlib, sys
+          bad = []
+          for whl in pathlib.Path("dist").glob("*.whl"):
+              for n in zipfile.ZipFile(whl).namelist():
+                  if n.endswith((".db", ".pkl", ".pt", ".safetensors")) or n == ".env":
+                      bad.append(n)
+          for sdist in pathlib.Path("dist").glob("*.tar.gz"):
+              for n in tarfile.open(sdist).getnames():
+                  if n.endswith((".db", ".pkl", ".pt", ".safetensors")):
+                      bad.append(n)
+          print("forbidden artifacts:", bad)
+          sys.exit(1 if bad else 0)
+          PY
+      - name: Generate SBOM
+        run: |
+          uv sync --extra dev --frozen -q
+          uv run python scripts/generate_sbom.py --out dist/sbom.cdx.json
+      - name: Smoke-install wheel
+        run: |
+          uv venv /tmp/smoke-env --python 3.11 -q
+          VIRTUAL_ENV=/tmp/smoke-env uv pip install -q dist/*.whl
+          ENZYME_X_DATA_DIR=/tmp/smoke-data /tmp/smoke-env/bin/enzyme-x init
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-artifacts
+          path: dist/
+          if-no-files-found: error

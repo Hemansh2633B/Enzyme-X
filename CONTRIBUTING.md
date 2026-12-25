@@ -15,8 +15,9 @@ contributions that preserve scientific traceability are especially welcome.
 3. **Keep evidence categories distinct** (experimental / curated /
    computational / literature assertion / unknown). Predictions are never
    presented as experiments.
-4. Stay within phase boundaries: Phase 1 is the data/research foundation —
-   no ESM/training/structure-prediction features yet.
+4. Keep changes inside the established architecture (see
+   `docs/production/architecture.md`): services own logic, routes/CLI are
+   thin adapters, and new capabilities get tests at the same layer.
 
 ## Workflow
 
@@ -36,5 +37,20 @@ uv run pytest -q
 ## Reporting issues
 
 Please include the command you ran, the Enzyme-X version
-(`enzyme-x version --version`), relevant log lines (no secrets), and
+(`enzyme-x --version`), relevant log lines (no secrets), and
 whether the failure is live-source related or reproducible offline.
+
+## Documentation & extension guides
+
+- `docs/development/development-setup.md` — environment setup
+- `docs/development/testing.md` — test suites and rules
+- `docs/development/release-process.md` — versioning & release checklist
+- `docs/development/dependency-policy.md` — adding/upgrading dependencies
+- `docs/production/` — architecture, security, deployment, operations
+
+Good first extension points: a new source adapter under
+`src/enzyme_x/sources/`, a regression algorithm in
+`src/enzyme_x/prediction/models/`, a graph relationship type in
+`knowledge_graph/types.py`, an evidence validation rule in
+`evidence_integration/service.py`, or a dashboard view in `frontend/src/`.
+Each needs fixtures/tests and a docs note.

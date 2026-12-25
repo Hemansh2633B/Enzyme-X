@@ -1,0 +1,91 @@
+# Enzyme-X deployment profiles (Phase 7, §10).
+#
+# Default (local/shared, SQLite):
+#   docker compose -f compose/compose.yaml up --build
+# With PostgreSQL:
+#   docker compose -f compose/compose.yaml --profile postgres up --build
+# Worker shell for one-off CLI/training jobs:
+#   docker compose -f compose/compose.yaml --profile worker run --rm worker enzyme-x --help
+#
+# Secrets: set ENZYME_X_API_KEYS_JSON (JSON {"key":"role"}) and, for
+# PostgreSQL, POSTGRES_PASSWORD in your shell or a local .env (never commit).
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    environment:
+      ENZYME_X_DATA_DIR: /data
+      ENZYME_X_ENVIRONMENT: production
+      ENZYME_X_API_KEYS_JSON: ${ENZYME_X_API_KEYS_JSON:-}
+      ENZYME_X_CORS_ORIGINS: ${ENZYME_X_CORS_ORIGINS:-}
+      ENZYME_X_DATABASE_URL: ${ENZYME_X_DATABASE_URL:-sqlite:////data/enzyme_x.db}
+    ports:
+      - "8000:8000"
+    volumes:
+      - enzyme_data:/data
+    profiles: ["sqlite"]
+
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    profiles: ["sqlite", "postgres"]
+
+  api-postgres:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+      args:
+        INSTALL_POSTGRES_EXTRA: "1"
+    environment:
+      ENZYME_X_DATA_DIR: /data
+      ENZYME_X_ENVIRONMENT: production
+      ENZYME_X_API_KEYS_JSON: ${ENZYME_X_API_KEYS_JSON:-}
+      ENZYME_X_DATABASE_URL: postgresql+psycopg://enzyme:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/enzyme_x
+    ports:
+      - "8000:8000"
+    volumes:
+      - enzyme_data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["postgres"]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: enzyme
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: enzyme_x
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U enzyme -d enzyme_x"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    profiles: ["postgres"]
+
+  worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    environment:
+      ENZYME_X_DATA_DIR: /data
+      ENZYME_X_DATABASE_URL: ${ENZYME_X_DATABASE_URL:-sqlite:////data/enzyme_x.db}
+    volumes:
+      - enzyme_data:/data
+      - enzyme_artifacts:/data/derived
+    entrypoint: ["/entrypoint.sh"]
+    command: ["sleep", "infinity"]
+    profiles: ["worker"]
+
+volumes:
+  enzyme_data:
+  enzyme_artifacts:
+  postgres_data:

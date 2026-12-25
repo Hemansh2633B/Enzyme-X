@@ -1,0 +1,42 @@
+# Enzyme-X API/worker image (Phase 7, §10.2).
+# Multi-stage: build context is the repo root. No model weights or datasets
+# are baked in; persistent state lives in the /data volume.
+FROM python:3.11.11-slim-bookworm AS runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    ENZYME_X_DATA_DIR=/data
+
+# curl is used only for the container healthcheck.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system enzyme && useradd --system --gid enzyme \
+    --home-dir /home/enzyme --create-home enzyme \
+ && mkdir -p /data && chown enzyme:enzyme /data
+
+WORKDIR /app
+
+# Install dependencies first (better layer caching). The `protein` extra
+# (torch/transformers) is opt-in via --build-arg INSTALL_PROTEIN_EXTRA=1.
+ARG INSTALL_PROTEIN_EXTRA=0
+ARG INSTALL_POSTGRES_EXTRA=0
+COPY pyproject.toml README.md LICENSE ./
+COPY src ./src
+RUN pip install ".[structure,prediction]" \
+ && if [ "$INSTALL_PROTEIN_EXTRA" = "1" ]; then pip install ".[protein]"; fi \
+ && if [ "$INSTALL_POSTGRES_EXTRA" = "1" ]; then pip install ".[postgres]"; fi
+
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+USER enzyme
+VOLUME ["/data"]
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+  CMD curl -fs http://127.0.0.1:8000/health/live || exit 1
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["uvicorn", "enzyme_x.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

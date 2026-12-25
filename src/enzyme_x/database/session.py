@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -55,6 +55,15 @@ def create_engine_and_sessionmaker(
         )
     except Exception as exc:  # pragma: no cover - defensive
         raise ConfigurationError(f"could not create database engine for {url!r}: {exc}") from exc
+
+    if url.startswith("sqlite"):
+        # Phase 7 (H-4): enforce foreign keys on SQLite (off by default there),
+        # matching PostgreSQL behaviour so constraint violations surface early.
+        @event.listens_for(engine, "connect")
+        def _enable_sqlite_fk(dbapi_connection, _record) -> None:  # type: ignore[no-untyped-def]
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
 
     factory = sessionmaker(bind=engine, autoflush=True, expire_on_commit=False)
     return engine, factory

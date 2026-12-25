@@ -54,6 +54,12 @@ def create_import(
     explicit_mapping: dict[str, str] | None = None,
 ) -> EvidenceImport:
     settings = settings or get_settings()
+    if len(raw) > settings.max_import_bytes:
+        from enzyme_x.core.exceptions import DataValidationError
+
+        raise DataValidationError(
+            f"import file is {len(raw)} bytes; limit is {settings.max_import_bytes} bytes"
+        )
     fmt = detect_format(filename)
     fields, rows = parse_table(raw, fmt)
     proposal = propose_mapping(fields)

@@ -4,6 +4,40 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.0-rc1] — Phases 5+6 (intelligence layer) and Phase 7 (production hardening)
+
+### Added
+
+- **Knowledge graph** (migration `301028cf559a`): typed entities/relationships
+  with per-edge provenance, diff-based incremental sync, bounded queries with
+  path explanations, NetworkX analytics, quality reports.
+- **Research intelligence dashboard**: React+TypeScript+Vite frontend (9 views,
+  Cytoscape graph explorer, light/dark themes) over live `/dashboard/*`
+  statistics APIs; predictions always labelled computational.
+- **Active learning**: candidate pools over stored proteins, five transparent
+  acquisition components, six strategies, persisted reproducible runs, human
+  reviews, offline true-label simulation with inconclusive guard.
+- **Evidence integration**: CSV/TSV/JSON imports with raw-file preservation +
+  SHA-256, explicit schema mapping, validation, review, promotion to trusted
+  experiments, immutable dataset-version changes with diffs.
+- **Production hardening**: optional API-key authentication with roles
+  (readonly/researcher/reviewer/admin), SSRF URL guard, upload size limits,
+  checksum-verified model artifact loading with path confinement, rate
+  limiting, security headers, structured (JSON) logging with secret
+  redaction, `/health/live|ready|dependencies` splits, `/metrics`,
+  `/api/v1/meta/version`, SQLite FK enforcement, cross-table integrity
+  checks (`enzyme-x database integrity`), backup/restore commands,
+  reproducibility bundles (`enzyme-x prediction bundle|replay-check`),
+  Docker + Compose profiles, CI security/package/frontend jobs, release
+  workflow with CycloneDX SBOM + checksums, single-source versioning.
+
+### Notes
+
+- Phase 6 evidence-record review CLI is `enzyme-x evidence review-record`
+  (Phase 1 keeps `evidence review` for claims).
+- Authentication is opt-in for shared deployments; local single-user mode
+  is unchanged. No breaking API/schema changes in 1.0.0-rc1.
+
 ## [Unreleased]
 
 ### Added

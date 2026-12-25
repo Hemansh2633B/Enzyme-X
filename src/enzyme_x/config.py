@@ -11,6 +11,7 @@ environment.
 
 from __future__ import annotations
 
+import json
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -160,6 +161,34 @@ class Settings(BaseSettings):
         default=None, description="Optional JSON object string of extra headers"
     )
 
+    # -- Deployment security & operations (Phase 7) --------------------------
+    # API keys for network deployments: JSON object {"<key>": "<role>"} with
+    # roles readonly < researcher < reviewer < admin. When unset/empty the API
+    # runs in local single-user mode (no authentication). Never commit real keys.
+    api_keys_json: str | None = Field(
+        default=None, description="JSON object mapping API keys to roles (Phase 7)"
+    )
+    cors_origins: str = Field(
+        default="", description="Comma-separated CORS origins (empty = CORS disabled)"
+    )
+    max_request_bytes: int = Field(
+        default=64 * 1024 * 1024, description="Max HTTP request body size in bytes (413 beyond)"
+    )
+    max_import_bytes: int = Field(
+        default=25 * 1024 * 1024, description="Max decoded evidence-import file size in bytes"
+    )
+    rate_limit_per_minute: int = Field(
+        default=600, description="Requests per minute per client IP (0 = disabled)"
+    )
+    mutation_rate_limit_per_minute: int = Field(
+        default=120, description="Mutating requests/min per IP (0 = disabled)"
+    )
+    allow_private_networks: bool = Field(
+        default=False,
+        description="Allow external retrieval to private/loopback IPs (SSRF guard; default deny)",
+    )
+    log_format: str = Field(default="text", description="Log format: text | json")
+
     @model_validator(mode="after")
     def _derive_paths(self) -> Settings:
         # Ensure data_dir exists and derive sub-directories.
@@ -186,6 +215,27 @@ class Settings(BaseSettings):
             path_part = self.database_url.split("sqlite:///")[1]
             return Path(path_part).expanduser().resolve()
         return self.data_dir / "enzyme_x.db"
+
+    def api_key_roles(self) -> dict[str, str]:
+        """Parse ``api_keys_json`` into {key: normalised_role}; {} = auth disabled."""
+        if not self.api_keys_json:
+            return {}
+        try:
+            parsed = json.loads(self.api_keys_json)
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(parsed, dict):
+            return {}
+        roles = {"readonly", "researcher", "reviewer", "admin"}
+        out: dict[str, str] = {}
+        for key, role in parsed.items():
+            role_text = str(role).lower()
+            out[str(key)] = role_text if role_text in roles else "readonly"
+        return out
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def resolved_database_url(self) -> str:

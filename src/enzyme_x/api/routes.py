@@ -61,7 +61,9 @@ def health(db: Session = Depends(get_db)) -> HealthResponse:
         database = "ok"
     except Exception:  # noqa: BLE001
         database = "unavailable"
-    return HealthResponse(status="ok", version=__version__, database=database)
+    return HealthResponse(
+        status="ok" if database == "ok" else "degraded", version=__version__, database=database
+    )
 
 
 # -- sources -----------------------------------------------------------------

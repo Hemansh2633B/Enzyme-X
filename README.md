@@ -1,407 +1,251 @@
 # Enzyme-X
 
-An open-source, **evidence-driven** computational research platform for
-investigating proteins that degrade plastic. Its initial scientific focus is
-PET-degrading enzymes — PETase and related enzyme families (MHETase,
-cutinases, and other PET hydrolases).
+**Evidence-guided computational research platform for plastic-degrading enzymes.**
 
-> **Phase 1 (this release): research engine, scientific literature
-> retrieval, and an evidence database.** Enzyme-X discovers plastic-active
-> enzymes, retrieves their sequences and metadata, enriches them from
-> authoritative databases, finds related publications, extracts structured
-> evidence with full provenance, and exports reproducible datasets. It runs
-> on an ordinary CPU-only laptop — no GPU is required.
+Enzyme-X helps researchers discover PET-degrading enzymes, appraise the
+experimental evidence behind them, characterise proteins computationally,
+fit leakage-safe regression models of degradation endpoints, run governed
+autonomous research sessions, explore everything as a typed knowledge
+graph, prioritise the next measurements with active learning, and import
+new experimental evidence under human review — with provenance preserved
+at every step.
 
-Enzyme-X does **not** claim to have discovered any new plastic-degrading
-enzyme, and Phase 1 contains **no** protein language models, structure
-prediction, docking, or activity regression. Those belong to later phases;
-Phase 1 builds the trustworthy data foundation they will depend on.
+Current release: **1.0.0rc1** (release candidate). See `CHANGELOG.md`.
 
 ## Scientific objectives
 
-1. Discover experimentally characterized plastic-degrading enzymes.
-2. Retrieve sequences and biological metadata.
-3. Enrich records using authoritative databases (UniProt).
-4. Discover related scientific publications (Europe PMC).
-5. Organize experimentally reported activity measurements *without
-   destroying their original meaning*.
-6. Record evidence, provenance, and uncertainty for every assertion.
-7. Maintain a reproducible, searchable research database.
-8. Export collected research into reusable datasets for future modelling.
+- Build a trustworthy, provenance-rich evidence base for plastic-degrading
+  enzymes (starting with PET/PETases).
+- Keep experimental measurements, literature claims, computational
+  predictions and hypotheses **visibly distinct** — never blended.
+- Make regression modelling of degradation endpoints reproducible and
+  leakage-safe, with calibrated uncertainty.
+- Let agents *propose* and deterministically-verified pipelines *stage*,
+  while humans *approve* anything that becomes trusted evidence.
 
 ## Evidence classification — read this first
 
-Enzyme-X never collapses different kinds of evidence:
-
-| Category | Meaning |
+| Kind | Meaning in Enzyme-X |
 |---|---|
-| `experimental` | Experimentally observed (e.g. a structured assay measurement). |
-| `curated` | Curated database association (e.g. a PAZy protein–substrate link). |
-| `computational` | Computational prediction. **Never** presented as experimental. |
-| `literature_assertion` | A publication asserts something, but no supporting experimental detail was directly retrieved — an abstract alone never proves a measured property. |
-| `unknown` | Unknown or insufficient evidence. Missing values stay `null`. |
+| Experimental measurement | Values reported by a study, stored verbatim with original units (+ a separately-computed normalised value). |
+| Literature claim | A statement extracted from a publication; may be unverified until reviewed. |
+| Computational prediction | Output of a registered Phase 3 regression model. Always labelled as such; never used as a training label. |
+| Hypothesis / recommendation | Research proposals (Phase 4/6). Leads for investigation, not findings. |
 
-Two integrity rules are enforced throughout the codebase:
+High model uncertainty means *the model does not know* — never "high
+activity". Embedding distance is not functional proof. Graph centrality
+reflects research attention, not biological importance.
 
-* **Oligomer ≠ polymer.** A PAZy `oligomer_only` association is preserved
-  verbatim and extracted as an *oligomer-activity* claim. Enzyme-X never
-  infers bulk-PET degradation from oligomer processing.
-* **Originals are preserved.** Reported measurement values and units are
-  stored exactly as published. Phase 1 performs **no** silent unit
-  conversion (`normalized_*` fields stay `NULL` until a documented
-  conversion is introduced), missing conditions are never guessed, and
-  conflicting annotations are kept for review instead of being overwritten.
+## Implemented capabilities
 
-Every extracted claim carries provenance (source database, source record id,
-URL, location in the source, extraction method, timestamp) and starts life
-in a **review queue** (`pending`). Nothing machine-extracted becomes accepted
-scientific evidence without human review (`enzyme-x evidence review ...`).
+- **Phase 1 — Research ingestion & evidence DB:** PAZy / UniProt / Europe
+  PMC adapters (offline-fixture tested), protein/publication/experiment
+  records with unit normalisation, evidence claims with review workflow,
+  Alembic migrations, CLI + FastAPI.
+- **Phase 2 — Protein intelligence:** physicochemical features, cached
+  ESM-2 embeddings (lazy, `allow_pickle=False`), structure retrieval and
+  analysis (RCSB/AlphaFold), consolidated intelligence profiles.
+- **Phase 3 — Leakage-safe regression:** dataset builder with
+  endpoint/unit governance, sequence-clustering/group/publication splits
+  with a locked test set, model registry with append-only champion
+  promotion, conformal uncertainty (90%), applicability-domain checks.
+  Targets: `tpa_release`, `pet_mass_loss`, `mhet_release`.
+- **Phase 4 — Autonomous research (EGIR):** deterministic-first agents
+  (knowledge gaps → questions → bounded retrieval → staged candidate
+  claims → verification → hypotheses → scorecards), optional
+  OpenAI-compatible LLM providers (advisory only, budget-capped), human
+  review/apply/rollback governance.
+- **Phase 5+6 — Knowledge graph, dashboard, active learning, evidence
+  integration:** typed graph projection with per-edge provenance and
+  bounded queries (NetworkX analytics); React dashboard (Cytoscape graph
+  explorer, live statistics); active-learning recommendations over stored
+  proteins with transparent acquisition components, persisted runs and
+  offline true-label simulations; evidence imports (CSV/TSV/JSON) with
+  raw-file preservation, validation, human review, promotion to trusted
+  experiments and immutable dataset versions.
+- **Phase 7 — Production hardening:** single-source versioning, verified
+  wheel/sdist installs, optional API-key authentication with roles,
+  SSRF/upload/artifact-checksum protections, rate limiting, structured
+  logging + metrics + health splits, integrity checks, backup/restore,
+  reproducibility bundles, Docker/Compose profiles, CI security/package
+  jobs, SBOM generation, and the full production/development doc sets.
 
-## Current Phase 1 capabilities
+## Architecture
 
-* **PAZy connector** (primary discovery): paginated/filters protein
-  retrieval, detail records, counts, substrates/organisms/literature
-  reference data, and FASTA/CSV/JSON bulk exports.
-* **PAZy assay dataset import**: downloads and imports the versioned
-  assay-level dataset (`pazy_polymer_assays.json.gz`, schema v4.2) with
-  checksum, filename, download date, source URL, and a validation report.
-* **UniProt enrichment**: accession-based retrieval of sequence, names,
-  EC numbers, family, function/catalytic-activity annotations, active
-  sites, genes, and cross-references. Matching is by accession only —
-  never by name similarity.
-* **Europe PMC literature search**: DOI/PMID/PMCID metadata, abstracts,
-  open-access flags, and legally accessible open-access full text (XML).
-  Paywalls are never bypassed.
-* **Research coordinator**: one command runs discovery → enrichment →
-  literature → publication matching → evidence extraction → storage, and
-  degrades gracefully when a source is unavailable.
-* **Deterministic evidence extraction** plus an **optional** local-LLM
-  extraction interface (OpenAI-compatible; off by default; LLM claims are
-  always machine-marked, pending review, and never experimental truth).
-* **Normalized SQLite database** (Postgres-ready models) with Alembic
-  migrations, idempotent ingestion, provenance for every record, and
-  conflict tracking.
-* **CLI** (Typer) and **FastAPI backend** (versioned `/api/v1`).
-* **Dataset export** to CSV/JSON with SHA-256 checksums.
+```
+CLI (Typer) ─┐
+API (FastAPI) ─┼─► Services (ingestion · protein · prediction · research
+Dashboard ───┘      · graph · active-learning · evidence · reproducibility)
+                        │
+                   Repositories ──► SQLAlchemy ──► SQLite (local) / PostgreSQL
+                        │
+                   Files: data_dir (imports, artifacts, caches — checksummed)
+```
 
-### Phase 2 — protein intelligence (current)
-
-* **Sequence validation** (SHA-256 identity, documented normalization;
-  originals never modified) and **43 physicochemical descriptors**
-  (Biopython ProtParam where standard-only, honest `null`s otherwise).
-* **ESM-2 embeddings** (`facebook/esm2_t33_650M_UR50D` flagship, CPU-first, lazy
-  loading, no `trust_remote_code`) with overlapping-window coverage for
-  long sequences, a content-addressed `.npy` cache keyed by
-  sequence+model/tokenizer revision+layer+pooling+windowing+dtype, and
-  resumable batch generation with per-record failure isolation.
-* **Structure retrieval**: RCSB PDB (experimental) and AlphaFold DB
-  (predicted) kept in strictly separate namespaces, with cached,
-  checksummed coordinate files.
-* **Structural analysis**: Biopython chain parsing, alignment-based
-  residue mapping to the stored sequence, coverage/missing-region
-  reporting, and pLDDT (predicted) vs B-factor (experimental) summaries
-  that are never conflated.
-* **Consolidated profiles** with labelled categories and JSON/CSV/NPY
-  exports carrying full provenance — the feature layer consumed by
-  Phase 3 regression (below).
-* New CLI groups (`proteins validate/analyze/profile`, `features`,
-  `embeddings`, `structures`, `intelligence`,
-  `doctor --check-protein-models`) and API routes
-  (`/proteins/{id}/intelligence|features|embeddings|structures`,
-  `/models`, `/model-executions`, non-blocking `POST /embeddings/generate`).
-  Details: `docs/protein-intelligence/`.
-
-### Phase 3 — prediction & regression
-
-* **Target registry**: PET mass loss (%), TPA release (mM) and MHET
-  release (mM) as distinct, precisely defined targets; oligomer assays
-  are ineligible for polymer targets and endpoints/units are never merged
-  or guessed.
-* **Dataset engine**: versioned, immutable modelling datasets built from
-  Phase 1 experiments joined to Phase 2 features — unit-aware
-  normalization with recorded conversions (originals preserved), explicit
-  replicate aggregation, cached-embedding reuse, sequence clustering, and
-  published eligibility gates (an ineligible build is persisted with its
-  exact missing-evidence reasons, never backfilled).
-* **Leakage-safe evaluation**: sequence-cluster / publication /
-  combined-strict grouped CV (random splits are diagnostic-only and cannot
-  be championed), locked test sets never used for selection, and all
-  preprocessing fit inside training folds.
-* **Model comparison**: Dummy baselines, Ridge, ElasticNet, RandomForest,
-  ExtraTrees, SVR, HistGradientBoosting, Gaussian Process, plus optional
-  CatBoost/XGBoost — across eight feature-group ablations (A–H), with
-  OOF metrics, per-group breakdowns, residual plots, conformal prediction
-  intervals, and an applicability-domain (OOD) assessment per prediction.
-* **Append-only registry**: every training run is retained with artifacts
-  and checksums; champions are promoted by archiving (never deleting) the
-  incumbent. Served predictions are audit-logged and always labelled as
-  computational estimates, not experimental evidence.
-* New CLI group (`prediction targets|audit|data|train|runs|models`) and
-  API routes under `/api/v1/prediction/*`. Details: `docs/prediction/`.
-
-## Current Phase 4 capabilities (autonomous research)
-
-* **EGIR loop** (`enzyme-x research start|run|status|report`): audits
-  knowledge, detects deterministic gaps, plans budgeted questions, retrieves
-  Europe PMC literature (metadata-only ingestion, DOI/PMID/title dedup),
-  extracts *candidate claims*, verifies them deterministically (endpoint
-  mapping, unit conversion via Phase 3 rules, duplicate + contradiction
-  checks), audits eligibility, rebuilds Phase 3 datasets, retrains
-  leakage-safe models, and records a per-area scorecard — no aggregate score.
-* **Eight agents** (supervisor, researcher, protein analyst, extractor,
-  critic, auditor, predictor, synthesizer) with versioned prompts and strict
-  output schemas. Deterministic mode (no LLM) is the default; optional
-  OpenAI-compatible providers are budget-capped and every execution is
-  recorded. LLM output is advisory — never trusted truth.
-* **Governance**: human review (`research review`) → apply
-  (`research apply`, experiments keep raw values verbatim) → rollback archives
-  (never deletes). Champion promotion defaults to human review
-  (`research promote` / `promote-auto`). Hypotheses are dataset-relative
-  proposals, explicitly not discoveries. See `docs/autonomous-research/`.
-
-## Supported data sources
-
-| Source | Role | Docs |
-|---|---|---|
-| PAZy | Primary enzyme discovery + assay experiments | https://www.pazy.eu/api-docs |
-| UniProtKB | Accession-based enrichment | https://www.uniprot.org/api-documentation/ |
-| Europe PMC | Literature retrieval | https://europepmc.org/RestfulWebService |
-
-Extensible adapter interfaces exist for RCSB PDB, NCBI, and Crossref in
-future phases; Phase 1 prioritizes the three sources above.
+Modular monolith; the relational DB is the source of truth and the
+knowledge graph is a rebuildable projection of it. Details:
+`docs/production/architecture.md`.
 
 ## Installation
 
-Requirements: Python ≥ 3.11 and [`uv`](https://docs.astral.sh/uv/).
+Requires Python ≥ 3.11.
 
 ```bash
-git clone https://github.com/Hemansh2633B/Enzyme-X
-cd Enzyme-X
-uv sync --extra dev          # runtime + dev tools (pytest, ruff, mypy)
-uv run enzyme-x --help
+# Core (CLI, DB, API, research engine)
+pip install enzyme-x
+# or from a checkout:
+uv sync --extra dev
+
+enzyme-x init        # create data dir + apply migrations
+enzyme-x doctor      # configuration/dependency health report
+enzyme-x --help
 ```
 
-Phase 2 protein intelligence and Phase 3 prediction add optional,
-CPU-first extras (the base install never downloads model weights):
+### Installation profiles (extras)
+
+| Extra | Provides |
+|---|---|
+| *(core)* | CLI, config, database, ingestion, research, graph, API |
+| `research` | declared profile for literature/research deployments (runs on core deps) |
+| `dashboard` | declared profile; frontend is Node-built static assets (no Python deps) |
+| `protein` | PyTorch + Transformers + safetensors (ESM-2 inference) |
+| `structure` | Biopython structural parsing/analysis |
+| `prediction` | scikit-learn + matplotlib |
+| `modeling` | CatBoost + XGBoost regressors |
+| `postgres` | psycopg driver for PostgreSQL deployments |
+| `all` / `full` | everything above |
+| `dev` | pytest, ruff, mypy (development) |
 
 ```bash
-uv sync --extra dev --extra protein --extra structure --extra prediction
-# protein: torch + transformers (ESM-2); structure: Biopython
-# prediction: scikit-learn + matplotlib; modeling (optional): CatBoost/XGBoost
-enzyme-x doctor --check-protein-models   # presence checks only, no downloads
-enzyme-x prediction audit                # Phase 3 data-readiness check
+pip install "enzyme-x[protein,prediction]"   # example composition
 ```
 
-Or install as a tool/application:
+### CPU setup (default)
+
+Everything except optional ESM-2 embedding runs CPU-only with SQLite.
+No GPU, account, or API key is required for the core workflows.
+
+### GPU setup (optional)
+
+Install the `protein` extra with a PyTorch build matching your CUDA
+runtime, set `ENZYME_X_PROTEIN_DEVICE=cuda` (and pin
+`ENZYME_X_PROTEIN_MODEL_REVISION` for reproducibility). Embeddings cache
+under the data dir; CPU fallback is automatic. ESM-2 weights are
+downloaded lazily on first use — never bundled.
+
+## First run & demo
 
 ```bash
-uv tool install enzyme-x     # if published; or: uv pip install .
+enzyme-x init
+uv run python scripts/demo_offline.py   # offline fixture demo (no network)
+enzyme-x graph sync                     # build the knowledge-graph projection
 ```
 
-## Configuration
+The demo is explicitly fixture-based; real-data eligibility (e.g. Phase 3
+training gates) is reported honestly (`not_eligible`) rather than faked.
 
-All configuration is environment-driven — see `.env.example`. Copy it and
-adjust as needed; **no API keys are required** for public PAZy, UniProt, or
-Europe PMC access.
+## CLI essentials
 
 ```bash
-cp .env.example .env
+enzyme-x sources list
+enzyme-x proteins list --limit 5
+enzyme-x predict audit                 # dataset eligibility audit
+enzyme-x research status               # EGIR sessions/gaps
+enzyme-x graph validate                # graph quality report
+enzyme-x database integrity              # cross-table integrity checks (see below)
+enzyme-x database backup /backups/enzyme.db
+enzyme-x prediction bundle <run_id> --out bundle.json
 ```
 
-Key variables: `ENZYME_X_DATABASE_URL`, `ENZYME_X_DATA_DIR`,
-`ENZYME_X_LOG_LEVEL`, `ENZYME_X_REQUEST_TIMEOUT`, `ENZYME_X_RETRY_COUNT`,
-and the optional `ENZYME_X_LLM_*` settings for a local OpenAI-compatible
-model endpoint (Ollama/vLLM/llama.cpp). Leave the LLM settings blank to run
-fully without a model.
-
-## First-time initialization
-
-```bash
-uv run enzyme-x init        # creates data dirs + applies Alembic migrations
-uv run enzyme-x doctor      # checks Python, data dirs, database, optional LLM
-uv run enzyme-x database status
-```
-
-Local artifacts (SQLite database, HTTP cache, raw downloads, exports) live
-under `data/` and are git-ignored. See `data/README.md`.
-
-## Data synchronization
-
-```bash
-# PAZy discovery (PET by default; repeat --substrate for several substrates)
-uv run enzyme-x sync pazy --substrate PET
-uv run enzyme-x sync pazy --substrate PET --substrate PEF --limit 500
-uv run enzyme-x sync pazy --substrate PET --download-assays   # + assay dataset
-
-# UniProt enrichment (all stored proteins with accessions, or specific ones)
-uv run enzyme-x sync uniprot
-uv run enzyme-x sync uniprot A0A0K8P6T7
-
-# PAZy assay experiments only
-uv run enzyme-x datasets import-pazy-assays --download
-uv run enzyme-x datasets import-pazy-assays path/to/pazy_polymer_assays.json.gz
-```
-
-Synchronization is **idempotent**: re-running the same sync updates records
-in place and creates no duplicates (verified by the integration tests).
-
-## Research queries
-
-```bash
-uv run enzyme-x research "PET-degrading enzymes"
-uv run enzyme-x research "PET-degrading enzymes" --substrate PET --limit 100 --literature-limit 10
-uv run enzyme-x research "cutinase PET degradation" --no-uniprot
-```
-
-A research run: interprets the topic → expands deterministic search terms →
-retrieves PAZy records → enriches via UniProt → searches Europe PMC →
-matches publications to proteins (shared-DOI matches are distinguished from
-textual mentions, with reasons recorded) → extracts classified evidence →
-stores everything with provenance → prints a summary. The original topic and
-exact query parameters are stored on the ingestion run for reproducibility.
-If Europe PMC is unreachable, PAZy records already stored remain queryable.
-
-## Database inspection
-
-```bash
-uv run enzyme-x proteins list --substrate PET
-uv run enzyme-x proteins show A0A0K8P6T7          # or PAZy id / internal id
-uv run enzyme-x evidence list --status pending
-uv run enzyme-x evidence review claim_... --status accepted --note "checked against Table 1"
-uv run enzyme-x sources list
-uv run enzyme-x sources status
-uv run enzyme-x datasets list
-```
-
-## Dataset exporting
-
-```bash
-uv run enzyme-x datasets export --format csv --table proteins
-uv run enzyme-x datasets export --format json --table experiments
-uv run enzyme-x datasets export --format csv --table all   # one file per table under data/datasets/
-```
-
-Exports preserve original values/units, oligomer-only flags, and evidence
-classifications, and print a SHA-256 checksum per file.
+(Full command list: `enzyme-x --help`.)
 
 ## API
 
 ```bash
-uv run enzyme-x serve --host 127.0.0.1 --port 8000
-# or: uv run uvicorn enzyme_x.api.main:app --host 127.0.0.1 --port 8000
+uvicorn enzyme_x.api.main:app --port 8000   # docs at /docs
+curl localhost:8000/health/ready
+curl localhost:8000/api/v1/graph/overview
 ```
 
-Endpoints (all under `/api/v1`, paginated/filterable): `/health`,
-`/sources`, `/sources/status`, `/proteins`, `/proteins/{id}`, `/organisms`,
-`/substrates`, `/publications`, `/publications/{id}`, `/experiments`,
-`/evidence`, `/evidence/{claim_id}` (+ `POST /evidence/{claim_id}/review`),
-`/ingestion-runs`, `/datasets`. Interactive docs at `/docs`. See
-`docs/api.md`.
+Local single-user mode needs no credentials. For shared deployments set
+`ENZYME_X_API_KEYS_JSON='{"key":"reviewer"}'` — roles:
+readonly < researcher < reviewer < admin (see
+`docs/production/security-audit.md`).
+
+## Dashboard
+
+```bash
+cd frontend && npm ci && npm run dev   # http://localhost:5173
+```
+
+Views: Overview · Protein Explorer · Knowledge Graph (Cytoscape) ·
+Publications · Experimental Evidence · Predictions · Research Sessions ·
+Active Learning · Evidence Imports. Or use the Docker profile
+(`docs/production/docker.md`).
+
+## Data sources & attribution
+
+PAZy, UniProt (CC BY 4.0), Europe PMC, RCSB PDB, AlphaFold DB — fetched at
+runtime into *your* database with per-record provenance. Third-party terms
+per component: `docs/production/attribution.md`. Model weights and
+datasets are never bundled in Enzyme-X artifacts.
+
+## Reproducibility
+
+Dataset/model versions are immutable and checksummed; training runs record
+config, seed, splits and metrics. Export/verify a run with
+`enzyme-x prediction bundle` / `replay-check`
+(`docs/production/reproducibility.md`). Performance numbers:
+`docs/production/performance-baseline.md` (reproduce with
+`scripts/perf_baseline.py`).
 
 ## Testing
 
 ```bash
-uv run pytest                                   # offline unit + integration tests
-uv run pytest --cov=src/enzyme_x --cov-report=term-missing
-uv run ruff check src tests
-uv run ruff format --check src tests
-uv run mypy src/enzyme_x
+uv run pytest -q        # offline suite (unit + integration), no network/GPU/LLM
 ```
 
-Tests mock external HTTP with fixtures transcribed from the real PAZy /
-UniProt / Europe PMC response schemas, so CI never depends on live sources.
-Optional live-network tests are marked `network` and skipped by default.
+See `docs/development/testing.md`.
 
-### Offline demonstration
+## Deployment
 
-A complete fixture-based walkthrough (init → sync → enrich → literature →
-store → list → export → re-ingest with no duplicates):
-
-```bash
-uv run python scripts/demo_offline.py
-```
-
-For a live demonstration against the real public sources, run the CLI
-commands in this README (`init`, `sync pazy --substrate PET`,
-`sync uniprot`, `research "PET-degrading enzymes"`, `proteins list`,
-`datasets export ...`, then re-run a sync to confirm idempotency). Any
-run using `scripts/demo_offline.py` is labelled **offline fixture demo**.
-
-## Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| `database is locked` | Stop other Enzyme-X processes using the same SQLite file, or point `ENZYME_X_DATABASE_URL` at a fresh path via `enzyme-x init`. |
-| Sync fails with timeouts | Check connectivity; raise `ENZYME_X_REQUEST_TIMEOUT` / `ENZYME_X_RETRY_COUNT`. Stored data remains available offline. |
-| `enzyme-x: command not found` | Use `uv run enzyme-x ...` from the checkout, or activate the venv (`source .venv/bin/activate`). |
-| Empty search results | Matching a term does not imply activity; try broader terms via `enzyme-x literature search "..." --store`. |
-| Want a clean slate | Stop the app and delete `data/` (see `data/README.md`), then `enzyme-x init`. |
+Local, Docker/Compose (SQLite or PostgreSQL), shared-server and GPU
+profiles: `docs/production/deployment.md` + `docker.md`.
 
 ## Current limitations
 
-* SQLite is the default database; PostgreSQL is supported by the models
-  (set `ENZYME_X_DATABASE_URL`) but not exercised in CI.
-* The PAZy assay parser targets schema v4.2 and is tolerant of field-name
-  variation; unrecognized payloads are preserved and reported, not guessed.
-* Deterministic extraction is keyword/pattern based; it intentionally stays
-  conservative (literature text → `literature_assertion`, never experimental).
-* The LLM extractor requires a reachable OpenAI-compatible local endpoint
-  and is **disabled by default**; everything works without it.
-* Phase 1 performs no unit conversions (`normalized_*` stay `NULL`);
-  Phase 3 normalization happens only in versioned dataset observations,
-  with originals always preserved and conversions recorded.
-* Live-source availability depends on PAZy/UniProt/Europe PMC uptime and
-  rate limits; retrieval is cached and retry-backed.
-* Phase 2 embeddings are computational representations, not measurements;
-  chunked (windowed) embeddings approximate — and are labelled as —
-  windowed reconstructions, never full-length forward passes.
-* AlphaFold predictions are not experimental structures; pLDDT is model
-  confidence, never reported as resolution, B-factor, or activity.
-* Only ESM-2 is implemented in Phase 2 (650M default; 8M/35M/150M/3B
-  selectable); other PLMs are registry-ready but not included.
+- No bundled authentication UI — API-key auth is for trusted networks
+  behind TLS (see security audit residual risks).
+- Docker images are validated as manifests/YAML in CI-less sandbox
+  conditions; first Docker-host use should verify health checks.
+- Real-data Phase 3 eligibility depends on corpus size (gates: ≥30
+  observations, ≥10 proteins, ≥3 publications, ≥3 clusters per target).
+- Live source behaviour can drift from transcribed fixtures; adapters
+  parse defensively and degrade gracefully.
 
-* Phase 3 predictions are computational estimates from literature-scale
-  training data — always served with a conformal interval and an
-  applicability-domain status, and never experimental evidence. Model
-  quality is bounded by what PAZy/literature conditions actually report;
-  ineligible targets report their exact missing-evidence gates instead of
-  training on fabricated rows.
-* Pickled run artifacts are loaded for serving; only load artifacts from
-  your own registry (standard pickle trust boundary).
+## Roadmap
 
-## Planned future phases
+Post-1.0: Neo4j graph backend (optional), embedding-projection views once
+embedding coverage is dense enough to be honest, multi-replica metrics,
+and corpus-scale SQL aggregations for dashboard statistics.
 
-Implemented so far: Phase 1 (research database), Phase 2 (protein
-intelligence), Phase 3 (leakage-safe regression/prediction with uncertainty
-and applicability-domain checks; see `docs/prediction/`) and Phase 4
-(bounded autonomous evidence-gap research with deterministic verification
-and human-governed promotion; see `docs/autonomous-research/`).
-Planned next: an interactive research dashboard over the evidence graph,
-model predictions and dataset-readiness findings.
+## Documentation map
 
-## Documentation
+- Production: `docs/production/` (architecture, security audit,
+  deployment, Docker, configuration, backup/restore, observability,
+  reproducibility, performance, troubleshooting, attribution).
+- Development: `docs/development/` (setup, testing, conventions, release
+  process, dependency policy, governance).
+- Feature docs: `docs/protein-intelligence/`, `docs/prediction/`,
+  `docs/autonomous-research/`, `docs/knowledge-graph/`,
+  `docs/dashboard/`, `docs/active-learning/`,
+  `docs/evidence-integration/`.
 
-* `docs/architecture.md` — system architecture
-* `docs/research-workflow.md` — research coordinator workflow
-* `docs/database-schema.md` — normalized schema + provenance
-* `docs/data-sources.md` — PAZy / UniProt / Europe PMC adapters
-* `docs/scientific-evidence.md` — evidence classification & review
-* `docs/installation.md`, `docs/api.md`, `docs/development.md`
-* `docs/phase-2-readiness.md` — Phase 1→2 compatibility audit
-* `docs/protein-intelligence/` — Phase 2 user/developer guides (overview,
-  sequence validation, features, ESM-2, embeddings, model registry,
-  structures, structural analysis, feature store, API, CLI, troubleshooting)
-* `docs/phase-3-readiness.md` — Phase 2→3 compatibility audit
-* `docs/phase-4-readiness.md` — Phase 3→4 compatibility audit
-* `docs/autonomous-research/` — Phase 4 guides (overview, architecture,
-  agents/providers, prompts, retrieval, gaps, planning, extraction,
-  verification, data-quality audit, hypotheses, scoring, governance,
-  orchestration/resume, Phase 3 integration, API, CLI, troubleshooting)
-* `docs/prediction/` — Phase 3 guides (overview, readiness/audit, targets,
-  units, dataset engine, features, ablation groups A–H, leakage-safe
-  splits, models, evaluation, uncertainty, applicability domain, registry,
-  API, CLI, troubleshooting)
+## Contributing
 
-## License
+See `CONTRIBUTING.md` and `docs/development/contribution-guide.md`.
 
-MIT — see `LICENSE`.
+## Licence
+
+MIT — see `LICENSE`. Third-party components retain their own licences
+(`docs/production/attribution.md`).

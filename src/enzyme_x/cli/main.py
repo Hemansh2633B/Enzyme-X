@@ -8,6 +8,7 @@ Secrets and full raw payloads are never printed.
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -88,12 +89,27 @@ agents_app = typer.Typer(help="Autonomous research agents & providers (Phase 4).
 app.add_typer(agents_app, name="agents")
 
 
+def _root_version_callback(value: bool) -> None:
+    if value:
+        console.print(__version__)
+        raise typer.Exit()
+
+
 @app.callback()
 def main_callback(
+    version: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        help="Show the Enzyme-X version and exit.",
+        callback=_root_version_callback,
+        is_eager=True,
+    ),
     log_level: str | None = typer.Option(
         None, "--log-level", help="Logging level (DEBUG/INFO/WARNING/ERROR)."
     ),
 ) -> None:
+    _ = version  # handled by _root_version_callback during parsing
     configure_logging(log_level)
 
 
@@ -880,6 +896,48 @@ def database_status() -> None:
     console.print(table)
 
 
+@database_app.command("integrity")
+def database_integrity() -> None:
+    """Run cross-table scientific data integrity checks (Phase 7)."""
+    from enzyme_x.database.integrity import run_integrity_checks
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        report = run_integrity_checks(session, settings.data_dir)
+    console.print_json(data=report)
+    if report["status"] != "ok":
+        _fail(f"{report['checks_failed']} integrity check(s) failed (see report).")
+
+
+@database_app.command("backup")
+def database_backup(
+    dest: str = typer.Argument(..., help="Destination backup file path."),
+) -> None:
+    """Back up the database (SQLite online copy or pg_dump) + sidecar manifest."""
+    from enzyme_x.database.backup import backup_database
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        manifest = backup_database(settings, Path(dest), session=session)
+    console.print_json(data=manifest)
+
+
+@database_app.command("restore")
+def database_restore(
+    src: str = typer.Argument(..., help="Backup file created by `database backup`."),
+    yes: bool = typer.Option(False, "--yes", help="Required for PostgreSQL restores."),
+) -> None:
+    """Restore a database backup (SQLite keeps a safety copy; then smoke-checked)."""
+    from enzyme_x.database.backup import restore_database
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    report = restore_database(settings, Path(src), confirm=yes, session_factory=factory)
+    console.print_json(data=report)
+
+
 @app.command()
 def serve(
     host: str = typer.Option("127.0.0.1", "--host"),
@@ -1576,6 +1634,44 @@ def prediction_train(
     console.print(table)
     for warning in result.get("warnings", []):
         typer.echo(f"warning: {warning}", err=True)
+
+
+@prediction_app.command("bundle")
+@_guard_intelligence
+def prediction_bundle_cmd(
+    run_id: str = typer.Argument(..., help="Training run id."),
+    out: str | None = typer.Option(None, "--out", help="Write bundle JSON to this file."),
+) -> None:
+    """Export a reproducibility bundle for a training run (Phase 7)."""
+    from enzyme_x.reproducibility.bundle import build_run_bundle
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        bundle = build_run_bundle(session, settings, run_id)
+        if out:
+            Path(out).write_text(json.dumps(bundle, indent=2), encoding="utf-8")
+            console.print(f"Bundle written to {out}")
+    if not out:
+        console.print_json(data=bundle)
+
+
+@prediction_app.command("replay-check")
+@_guard_intelligence
+def prediction_replay_check_cmd(
+    run_id: str = typer.Argument(..., help="Training run id."),
+) -> None:
+    """Verify a run's dataset/artifact references still resolve (replay check)."""
+    from enzyme_x.reproducibility.bundle import build_run_bundle, verify_run_bundle
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        bundle = build_run_bundle(session, settings, run_id)
+        report = verify_run_bundle(session, settings, bundle)
+    console.print_json(data=report)
+    if not report["replayable"]:
+        _fail("replay check issues: " + "; ".join(report["issues"]))
 
 
 @prediction_app.command("runs")

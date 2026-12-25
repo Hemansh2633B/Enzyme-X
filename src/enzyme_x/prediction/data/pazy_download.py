@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from enzyme_x.config import Settings
 from enzyme_x.core.exceptions import EnzymeXError
+from enzyme_x.core.security import confined_path, validate_external_url
 from enzyme_x.datasets.importers.pazy_assays import PAZyAssayImporter
 from enzyme_x.services.ingestion import IngestionService
 
@@ -30,6 +31,7 @@ def _sha256_bytes(data: bytes) -> str:
 
 def resolve_latest_archive(*, timeout: float = 60.0) -> dict[str, Any]:
     """Fetch the PAZy manifest and return the ``latest`` archive entry."""
+    validate_external_url(MANIFEST_URL, resolve=False)
     try:
         response = httpx.get(MANIFEST_URL, timeout=timeout, follow_redirects=True)
         response.raise_for_status()
@@ -47,6 +49,8 @@ def download_latest_archive(settings: Settings, *, timeout: float = 120.0) -> di
     entry = resolve_latest_archive(timeout=timeout)
     url_path = str(entry["url"])
     url = url_path if url_path.startswith("http") else f"{ARCHIVE_BASE}{url_path}"
+    # Phase 7 (C-4): manifest-supplied URLs are untrusted input.
+    validate_external_url(url, resolve=False, allow_private=False)
     filename = str(entry.get("filename") or Path(url_path).name or "pazy_polymer_assays.json.gz")
     try:
         response = httpx.get(url, timeout=timeout, follow_redirects=True)
@@ -61,7 +65,7 @@ def download_latest_archive(settings: Settings, *, timeout: float = 120.0) -> di
             f"PAZy archive checksum mismatch: expected {expected}, got {checksum}; "
             "refusing to import unverified data"
         )
-    destination = settings.datasets_dir / filename
+    destination = confined_path(settings.datasets_dir, filename)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(payload)
     return {

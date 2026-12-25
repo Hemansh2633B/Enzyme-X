@@ -1,0 +1,49 @@
+name: Release
+
+# Triggered by version tags (e.g. v1.0.0rc1). Builds artifacts, SBOM and
+# checksums, then creates a GitHub Release. Publishing to PyPI is a manual,
+# owner-authorised step (see docs/development/release-process.md) and is
+# deliberately NOT automated here.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build release artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - name: Validate tag matches pyproject version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          echo "tag=$TAG_VERSION package=$PKG_VERSION"
+          test "$TAG_VERSION" = "$PKG_VERSION"
+      - name: Full test suite
+        run: |
+          uv sync --extra dev --extra structure --extra prediction --frozen
+          uv run pytest -q
+      - name: Build distributions
+        run: uv build
+      - name: Generate SBOM
+        run: uv run python scripts/generate_sbom.py --out dist/sbom.cdx.json
+      - name: Checksums
+        run: cd dist && sha256sum enzyme_x-* sbom.cdx.json > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/enzyme_x-*
+            dist/sbom.cdx.json
+            dist/SHA256SUMS.txt
+          generate_release_notes: true

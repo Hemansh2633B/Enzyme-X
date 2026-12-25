@@ -29,6 +29,7 @@ import httpx
 
 from enzyme_x.config import Settings, get_settings
 from enzyme_x.core.exceptions import SourceResponseError, SourceUnavailableError
+from enzyme_x.core.security import validate_external_url
 from enzyme_x.logging import get_logger
 
 logger = get_logger(__name__)
@@ -47,15 +48,26 @@ class HttpSourceClient:
         cache_dir: Path | None = None,
         use_cache: bool = True,
         client: httpx.AsyncClient | None = None,
-        user_agent: str = "Enzyme-X/0.1.0 (+https://github.com/Hemansh2633B/Enzyme-X)",
+        user_agent: str | None = None,
         backoff_base: float = 0.5,
         sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.settings = settings or get_settings()
+        # Phase 7 (C-4): structural SSRF check at construction (scheme/host/IP
+        # literals); full DNS resolution check happens in _get_client().
+        validate_external_url(
+            base_url,
+            allow_private=self.settings.allow_private_networks,
+            resolve=False,
+        )
         self.cache_dir = Path(cache_dir) if cache_dir else self.settings.cache_dir
         self.use_cache = use_cache
         self._client = client
+        if user_agent is None:
+            from enzyme_x import get_version
+
+            user_agent = f"Enzyme-X/{get_version()} (+https://github.com/Hemansh2633B/Enzyme-X)"
         self.user_agent = user_agent
         self.backoff_base = backoff_base
         self._sleep = sleep or asyncio.sleep
@@ -76,12 +88,29 @@ class HttpSourceClient:
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
+            # Phase 7 (C-4): full SSRF validation (incl. DNS) before any
+            # outbound request with a real transport. Injected clients
+            # (tests) bypass this because _get_client is not used for them.
+            validate_external_url(
+                self.base_url,
+                allow_private=self.settings.allow_private_networks,
+                resolve=True,
+            )
             timeout = httpx.Timeout(self.settings.request_timeout)
+
+            async def _guard_redirect(response: httpx.Response) -> None:
+                validate_external_url(
+                    str(response.url),
+                    allow_private=self.settings.allow_private_networks,
+                    resolve=False,
+                )
+
             self._client = httpx.AsyncClient(
                 base_url=self.base_url,
                 timeout=timeout,
                 follow_redirects=True,
                 verify=self.settings.verify_ssl,
+                event_hooks={"response": [_guard_redirect]},
                 headers={
                     "User-Agent": self.user_agent,
                     "Accept": "application/json, text/plain;q=0.9, */*;q=0.5",
