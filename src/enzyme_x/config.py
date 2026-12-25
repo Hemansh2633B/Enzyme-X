@@ -11,6 +11,7 @@ environment.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from functools import lru_cache
@@ -206,6 +207,13 @@ class Settings(BaseSettings):
     mutation_rate_limit_per_minute: int = Field(
         default=120, description="Mutating requests/min per IP (0 = disabled)"
     )
+    trusted_proxies: str = Field(
+        default="",
+        description=(
+            "Comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-For "
+            "is trusted for rate limiting. Empty = trust no proxy (peer IP only)."
+        ),
+    )
     allow_private_networks: bool = Field(
         default=False,
         description="Allow external retrieval to private/loopback IPs (SSRF guard; default deny)",
@@ -230,6 +238,12 @@ class Settings(BaseSettings):
             Path("derived") / "research",
         ):
             (self.data_dir / sub_path).mkdir(parents=True, exist_ok=True)
+        # Fail closed on malformed security configuration: a typo must stop
+        # startup rather than silently disable authentication or proxy trust.
+        if self.api_keys_json:
+            self.api_key_roles()
+        if self.trusted_proxies:
+            self.trusted_proxy_networks()
         return self
 
     @property
@@ -240,21 +254,50 @@ class Settings(BaseSettings):
         return self.data_dir / "enzyme_x.db"
 
     def api_key_roles(self) -> dict[str, str]:
-        """Parse ``api_keys_json`` into {key: normalised_role}; {} = auth disabled."""
-        if not self.api_keys_json:
+        """Parse ``api_keys_json`` into {key: normalised_role}; {} = auth disabled.
+
+        Fail closed: non-empty but malformed configuration raises ``ValueError``
+        (surfaced at Settings construction / app startup) instead of silently
+        disabling authentication.
+        """
+        if not self.api_keys_json or not self.api_keys_json.strip():
             return {}
         try:
             parsed = json.loads(self.api_keys_json)
-        except (TypeError, ValueError):
-            return {}
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "ENZYME_X_API_KEYS_JSON is not valid JSON; refusing to start "
+                "with authentication misconfigured"
+            ) from exc
         if not isinstance(parsed, dict):
-            return {}
+            raise ValueError("ENZYME_X_API_KEYS_JSON must be a JSON object mapping keys to roles")
         roles = {"readonly", "researcher", "reviewer", "admin"}
         out: dict[str, str] = {}
         for key, role in parsed.items():
             role_text = str(role).lower()
-            out[str(key)] = role_text if role_text in roles else "readonly"
+            if not str(key):
+                raise ValueError("ENZYME_X_API_KEYS_JSON contains an empty API key")
+            if role_text not in roles:
+                raise ValueError(
+                    f"ENZYME_X_API_KEYS_JSON assigns unknown role {role!r} (valid: {sorted(roles)})"
+                )
+            out[str(key)] = role_text
         return out
+
+    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """Parse ``trusted_proxies`` into networks; malformed entries raise."""
+        networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for entry in self.trusted_proxies.split(","):
+            entry = entry.strip()
+            if not entry:
+                continue
+            try:
+                networks.append(ipaddress.ip_network(entry, strict=False))
+            except ValueError as exc:
+                raise ValueError(
+                    f"ENZYME_X_TRUSTED_PROXIES entry {entry!r} is not a valid IP/CIDR"
+                ) from exc
+        return tuple(networks)
 
     @property
     def cors_origin_list(self) -> list[str]:
