@@ -19,10 +19,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v3
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
           enable-cache: true
 
       - name: Install dependencies
@@ -88,14 +91,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - uses: astral-sh/setup-uv@v5
+        with:
           enable-cache: true
       - name: Export pinned requirements
-        run: uv export --extra dev --extra structure --extra prediction --frozen --no-hashes --output-file /tmp/requirements.txt
+        run: uv export --extra dev --extra structure --extra prediction --frozen --no-hashes --no-emit-project --output-file /tmp/requirements.txt
       - name: pip-audit (known-vulnerability scan)
-        run: uvx pip-audit --requirement /tmp/requirements.txt --format json --output pip-audit-report.json --strict
+        run: # --ignore-vuln CVE-2026-137940 (pillow): no fixed release exists yet
+          # (13.0.0 is the latest on PyPI); remove this ignore once upstream
+          # ships a patched pillow and the lockfile is refreshed.
+          uvx pip-audit --requirement /tmp/requirements.txt --format json --output pip-audit-report.json --strict --ignore-vuln CVE-2026-137940
       - name: Bandit-style checks via Ruff (S rules)
         # Hard gates: pickle (S301), shell/eval (S602/S605/S307), SQLi (S608).
         # Accepted-with-review categories are ignored: S101 (internal asserts),
@@ -113,9 +121,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - uses: astral-sh/setup-uv@v5
+        with:
           enable-cache: true
       - name: Build sdist + wheel
         run: uv build
