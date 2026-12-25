@@ -277,7 +277,64 @@ class ProteinIntelligenceService:
             },
             "dtype": metadata.dtype or config.dtype,
         }
+        # SaProt: structure tokens are part of embedding identity. Only add
+        # the component when present so existing cache keys stay valid.
+        if getattr(config, "saprot_tokens_digest", None):
+            components["saprot_tokens_digest"] = config.saprot_tokens_digest
         return content_checksum(components), components
+
+    def _apply_saprot_tokens(
+        self, config: EmbeddingModelConfig, protein: Protein, normalized: str
+    ) -> EmbeddingModelConfig:
+        """Translate accession-keyed SaProt tokens for one protein.
+
+        Sets the sequence-keyed token map (adapter-facing) and the tokens
+        digest (cache identity). Raises early — before any weight download —
+        when a SaProt model is requested without tokens for this protein.
+        """
+        if not config.model_name.lower().startswith("saprot"):
+            return config
+        by_accession = config.structure_tokens_by_accession or {}
+        token_string = by_accession.get(protein.uniprot_accession or "")
+        if not token_string and config.structure_tokens:
+            token_string = config.structure_tokens.get(normalized)
+        if not token_string:
+            from enzyme_x.core.exceptions import DataValidationError
+
+            raise DataValidationError(
+                "SaProt embedding requires Foldseek 3Di structure tokens for "
+                f"protein {protein.uniprot_accession or protein.id}; none found. "
+                "Supply ENZYME_X_SAPROT_TOKENS_FILE (accession<TAB>tokens TSV) "
+                "or --saprot-tokens-file. Refusing sequence-only fallback."
+            )
+        sequence_tokens = dict(config.structure_tokens or {})
+        sequence_tokens[normalized] = token_string
+        return config.model_copy(
+            update={
+                "structure_tokens": sequence_tokens,
+                "saprot_tokens_digest": hashlib.sha256(token_string.encode()).hexdigest(),
+            }
+        )
+
+    def _saprot_batch_tokens(
+        self, config: EmbeddingModelConfig, identifiers: list[str]
+    ) -> EmbeddingModelConfig:
+        """Build the sequence-keyed token map for a whole batch up front."""
+        if not config.structure_tokens_by_accession:
+            return config
+        sequence_tokens = dict(config.structure_tokens or {})
+        for identifier in identifiers:
+            try:
+                protein = self.get_protein(identifier)
+                normalized, _digest = self._normalized_sequence(protein)
+            except Exception:  # noqa: BLE001 - per-item failures are isolated by the batch loop
+                continue
+            token_string = config.structure_tokens_by_accession.get(protein.uniprot_accession or "")
+            if token_string and normalized:
+                sequence_tokens[normalized] = token_string
+        if sequence_tokens == (config.structure_tokens or {}):
+            return config
+        return config.model_copy(update={"structure_tokens": sequence_tokens})
 
     def generate_embedding(
         self,
@@ -301,6 +358,7 @@ class ProteinIntelligenceService:
         if report.status is SequenceValidationStatus.INVALID:
             raise DataValidationError(f"protein {identifier} sequence is invalid: {report.errors}")
         active_config = config or EmbeddingModelConfig.from_settings(self.settings)
+        active_config = self._apply_saprot_tokens(active_config, protein, normalized)
         adapter = model or create_embedding_model(active_config.model_name, active_config)
         metadata = adapter.load()
         cache_key, components = self._cache_key(
@@ -445,6 +503,7 @@ class ProteinIntelligenceService:
         API layer for background work); otherwise one is created here.
         """
         active_config = config or EmbeddingModelConfig.from_settings(self.settings)
+        active_config = self._saprot_batch_tokens(active_config, identifiers)
         adapter = model or create_embedding_model(active_config.model_name, active_config)
         if execution is None:
             execution = ModelExecution(

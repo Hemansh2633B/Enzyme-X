@@ -10,6 +10,8 @@ the configured/default checkpoint (flagship 650M unless settings override
 
 from __future__ import annotations
 
+from typing import Any
+
 from enzyme_x.protein_intelligence.embeddings.base import ModelMetadata, ProteinEmbeddingModel
 from enzyme_x.protein_intelligence.embeddings.config import (
     DEFAULT_MODEL_ID,
@@ -93,6 +95,49 @@ MODEL_DEFINITIONS: dict[str, dict] = {
         hidden_size=2560,
         note=" Largest ESM-2; GPU-class memory (multi-GB weights), not CPU-friendly.",
     ),
+    "prot_t5": {
+        "model_name": "prot_t5",
+        "model_id": "Rostlab/prot_t5_xl_uniref50",
+        "licence": "Apache-2.0",
+        "citation": "Elnaggar et al., IEEE TPAMI 2022 (ProtTrans)",
+        "description": (
+            "ProtT5-XL (3B parameters, 24 layers, 1024-dim) T5 encoder via HF "
+            "Transformers. Alternative embedding space to ESM-2; CPU-heavy."
+        ),
+        "implemented": True,
+        "parameters": "3B",
+        "layers": 24,
+        "hidden_size": 1024,
+    },
+    "saprot": {
+        "model_name": "saprot",
+        "model_id": "westlake-repl/SaProt-650M-AF2",
+        "licence": "MIT",
+        "citation": "Su et al., ICLR 2024 (SaProt)",
+        "description": (
+            "SaProt-650M structure-aware PLM (33 layers, 1280-dim). Requires one "
+            "Foldseek 3Di token per residue (ENZYME_X_SAPROT_TOKENS_FILE); "
+            "sequence-only embedding is refused."
+        ),
+        "implemented": True,
+        "parameters": "650M",
+        "layers": 33,
+        "hidden_size": 1280,
+    },
+    "saprot-35m": {
+        "model_name": "saprot-35m",
+        "model_id": "westlake-repl/SaProt-35M-AF2",
+        "licence": "MIT",
+        "citation": "Su et al., ICLR 2024 (SaProt)",
+        "description": (
+            "SaProt-35M structure-aware PLM (12 layers, 480-dim). Requires "
+            "Foldseek 3Di tokens per residue, as with saprot."
+        ),
+        "implemented": True,
+        "parameters": "35M",
+        "layers": 12,
+        "hidden_size": 480,
+    },
     "fixture-test": {
         "model_name": "fixture-test",
         "model_id": "enzyme-x/fixture-test-v0",
@@ -152,6 +197,14 @@ def create_embedding_model(
                 "model_id": definition["model_id"],
             }
         )
+    elif definition["model_name"] not in _ESM2_NAMES:
+        # Advanced backends (ProtT5/SaProt): adopt the definition's model_id
+        # when the config still carries the ESM-2 default; an explicit
+        # --model-id override is always respected.
+        updates: dict[str, Any] = {"model_name": definition["model_name"]}
+        if config.model_id == DEFAULT_MODEL_ID:
+            updates["model_id"] = definition["model_id"]
+        effective = config.model_copy(update=updates)
     else:
         effective = (
             config
@@ -166,6 +219,14 @@ def create_embedding_model(
         from enzyme_x.protein_intelligence.embeddings.esm2 import ESM2Adapter
 
         return ESM2Adapter(effective)
+    if definition["model_name"].startswith("prot_t5"):
+        from enzyme_x.protein_intelligence.embeddings.prott5 import ProtT5Adapter
+
+        return ProtT5Adapter(effective)
+    if definition["model_name"].startswith("saprot"):
+        from enzyme_x.protein_intelligence.embeddings.saprot import SaProtAdapter
+
+        return SaProtAdapter(effective)
     raise ValueError(f"model {model_key!r} is registered but not implemented")  # pragma: no cover
 
 

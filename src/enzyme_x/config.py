@@ -106,6 +106,29 @@ class Settings(BaseSettings):
     protein_local_files_only: bool = Field(
         default=False, description="Never download model weights (local cache only)"
     )
+    # Alternative PLM backends + structure-aware tokens (advanced models).
+    saprot_tokens_file: Path | None = Field(
+        default=None,
+        description="TSV file: UniProt accession <TAB> SaProt 3Di structure tokens",
+    )
+    saprot_trust_remote_code: bool = Field(
+        default=False,
+        description="Allow trust_remote_code when loading SaProt weights (off by default)",
+    )
+    # External structure/interaction tools (subprocess runners; optional).
+    openfold3_path: str | None = Field(
+        default=None, description="Path to run_openfold executable (default: from PATH)"
+    )
+    boltz_path: str | None = Field(
+        default=None, description="Path to boltz executable (default: from PATH)"
+    )
+    boltz_use_msa_server: bool = Field(
+        default=False,
+        description="Let Boltz build MSAs via its server (network) instead of single-sequence mode",
+    )
+    structure_tool_timeout_seconds: float = Field(
+        default=3600.0, description="Timeout for OpenFold3/Boltz subprocess runs"
+    )
 
     # Prediction / regression (Phase 3). All optional; CPU-only by design.
     prediction_random_seed: int = Field(default=42, description="Seed for splits and training")

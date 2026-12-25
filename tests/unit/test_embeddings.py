@@ -149,6 +149,9 @@ def test_registry_only_implemented_models() -> None:
         "esm2-35m",
         "esm2-8m",
         "esm2-3b",
+        "prot_t5",
+        "saprot",
+        "saprot-35m",
         "fixture-test",
     }
     # Generic esm2 defaults to the flagship 650M checkpoint.

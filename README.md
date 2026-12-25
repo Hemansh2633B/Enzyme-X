@@ -45,6 +45,10 @@ reflects research attention, not biological importance.
 - **Phase 2 — Protein intelligence:** physicochemical features, cached
   ESM-2 embeddings (lazy, `allow_pickle=False`), structure retrieval and
   analysis (RCSB/AlphaFold), consolidated intelligence profiles.
+  Alternative backends: ProtT5 and structure-aware SaProt embeddings
+  (3Di tokens), OpenFold3 structure prediction, and Boltz-2
+  protein–ligand/protein–protein interaction hypotheses
+  (`docs/protein-intelligence/advanced-models.md`).
 - **Phase 3 — Leakage-safe regression:** dataset builder with
   endpoint/unit governance, sequence-clustering/group/publication splits
   with a locked test set, model registry with append-only champion

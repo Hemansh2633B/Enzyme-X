@@ -181,6 +181,9 @@ def test_models_info_lists_registry_without_download(db, service) -> None:
         "esm2-35m",
         "esm2-8m",
         "esm2-3b",
+        "prot_t5",
+        "saprot",
+        "saprot-35m",
         "fixture-test",
     }
     esm2 = next(e for e in info if e["model_name"] == "esm2")

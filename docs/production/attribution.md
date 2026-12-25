@@ -21,6 +21,10 @@ TypeScript/Vite (MIT), Cytoscape.js (MIT).
 |---|---|---|---|
 | ESM-2 `facebook/esm2_t33_650M_UR50D` | Meta AI (Hugging Face) | Model licence on HF hub (research use per model card) | Downloaded lazily to user cache only; never committed or shipped in wheels/images |
 | Other HF protein models | respective authors | per-model card | same; pin revision via `ENZYME_X_PROTEIN_MODEL_REVISION` |
+| ProtT5-XL-UniRef50 (`Rostlab/prot_t5_xl_uniref50`) | Rostlab / ProtTrans | Apache-2.0 | lazy-loaded via `protein` extra; never bundled |
+| SaProt-650M-AF2 / 35M-AF2 (`westlake-repl/*`) | Su et al., ICLR 2024 | MIT (see upstream card) | lazy-loaded; `trust_remote_code` off by default |
+| OpenFold3 (PyPI `openfold3`) | OpenFold consortium / AlQuraishi Lab | Apache-2.0 | optional `openfold3` extra; external binary, weights via `setup_openfold` |
+| Boltz-2 (PyPI `boltz`) | Passaro et al. 2025 | MIT (code + weights) | optional `boltz` extra; external binary, weights fetched by the tool |
 
 ## External scientific data (fetched at runtime, never bundled)
 

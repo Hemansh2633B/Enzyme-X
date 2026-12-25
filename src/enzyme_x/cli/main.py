@@ -88,6 +88,9 @@ app.add_typer(research_app, name="research")
 agents_app = typer.Typer(help="Autonomous research agents & providers (Phase 4).")
 app.add_typer(agents_app, name="agents")
 
+interactions_app = typer.Typer(help="Protein interaction hypotheses via Boltz-2 (Phase 7+).")
+app.add_typer(interactions_app, name="interactions")
+
 
 def _root_version_callback(value: bool) -> None:
     if value:
@@ -1128,6 +1131,11 @@ def embeddings_generate(
     device: str | None = typer.Option(None, "--device"),
     dtype: str | None = typer.Option(None, "--dtype"),
     force: bool = typer.Option(False, "--force", help="Recompute even if cached."),
+    saprot_tokens_file: str | None = typer.Option(
+        None,
+        "--saprot-tokens-file",
+        help="TSV accession<TAB>3Di-tokens for SaProt models (overrides settings).",
+    ),
 ) -> None:
     """Generate pooled embeddings (resumable, content-addressed cache)."""
     import asyncio
@@ -1148,6 +1156,10 @@ def embeddings_generate(
         updates["device"] = device
     if dtype:
         updates["dtype"] = dtype
+    if saprot_tokens_file:
+        from enzyme_x.protein_intelligence.embeddings.saprot import load_tokens_file
+
+        updates["structure_tokens_by_accession"] = load_tokens_file(Path(saprot_tokens_file))
     if updates:
         config = config.model_copy(update=updates)
 
@@ -1318,6 +1330,84 @@ def structures_analyze(
         table.add_row("confidence mean", f"{confidence['mean']:.2f}")
     table.add_row("note", confidence.get("note") or "—")
     console.print(table)
+
+
+@structures_app.command("predict")
+@_guard_intelligence
+def structures_predict(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    engine: str = typer.Option("openfold3", "--engine", help="Prediction engine: openfold3"),
+) -> None:
+    """Predict a structure with OpenFold3; registers it as predicted (never experimental)."""
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.protein_intelligence.structure_prediction import (
+        predict_structure_openfold3,
+    )
+
+    if engine != "openfold3":
+        raise typer.BadParameter(f"unknown structure engine {engine!r}; available: openfold3")
+    settings = _settings()
+    _, factory = _session_factory()
+    with factory() as session:
+        try:
+            result = predict_structure_openfold3(session, settings, identifier)
+        except EnzymeXError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+    typer.echo(
+        f"predicted structure {result['external_id']} ({result['source']}, "
+        f"{result['classification']}) -> {result['coordinate_path']} "
+        f"sha256={result['coordinate_checksum']}"
+    )
+
+
+@interactions_app.command("predict")
+@_guard_intelligence
+def interactions_predict(
+    identifier: str = typer.Argument(..., help="Target protein internal id or accession."),
+    smiles: str | None = typer.Option(None, "--smiles", help="Ligand SMILES (protein-ligand run)."),
+    partner_protein: str | None = typer.Option(
+        None, "--partner-protein", help="Partner protein id/accession (protein-protein run)."
+    ),
+    use_msa_server: bool | None = typer.Option(
+        None, "--use-msa-server/--no-msa-server", help="Build MSAs via Boltz server (network)."
+    ),
+) -> None:
+    """Predict an interaction hypothesis with Boltz-2 (computational, not measured binding)."""
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.protein_intelligence.interactions import predict_interaction
+
+    if (smiles is None) == (partner_protein is None):
+        raise typer.BadParameter("provide exactly one of --smiles or --partner-protein")
+    settings = _settings()
+    _, factory = _session_factory()
+    with factory() as session:
+        try:
+            result = predict_interaction(
+                session,
+                settings,
+                identifier,
+                ligand_smiles=smiles,
+                partner_identifier=partner_protein,
+                use_msa_server=use_msa_server,
+            )
+        except EnzymeXError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+    typer.echo(f"execution {result['execution_id']}: status={result['status']}")
+    if result.get("structure_id"):
+        typer.echo(f"predicted complex structure: {result['structure_id']}")
+    affinity = result.get("affinity")
+    if affinity:
+        typer.echo(
+            "affinity_pred_value (log10 IC50 uM): "
+            f"{affinity.get('affinity_pred_value')} | "
+            f"affinity_probability_binary: {affinity.get('affinity_probability_binary')}"
+        )
+    confidence = result.get("confidence") or {}
+    if confidence:
+        typer.echo(f"confidence: {confidence}")
+    typer.echo("note: computational hypothesis, not experimental evidence")
 
 
 @structures_app.command("status")

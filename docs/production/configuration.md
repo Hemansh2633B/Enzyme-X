@@ -35,6 +35,11 @@ DB passwords) must only ever come from the environment — never commit them.
 | `ENZYME_X_PROTEIN_DEVICE` | `auto` | `auto \| cpu \| cuda[:N]` |
 | `ENZYME_X_PREDICTION_RANDOM_SEED` | 42 | splits/training seed |
 | `ENZYME_X_PREDICTION_MMSEQ2_PATH` | unset | optional mmseqs2 binary (greedy fallback otherwise) |
+| `ENZYME_X_SAPROT_TOKENS_FILE` | unset | TSV accession<TAB>Foldseek 3Di tokens for SaProt backends |
+| `ENZYME_X_SAPROT_TRUST_REMOTE_CODE` | `false` | allow custom modeling code when loading SaProt weights |
+| `ENZYME_X_OPENFOLD3_PATH` / `ENZYME_X_BOLTZ_PATH` | unset (PATH lookup) | external structure/interaction tool executables |
+| `ENZYME_X_BOLTZ_USE_MSA_SERVER` | `false` | Boltz builds MSAs via its server (network) |
+| `ENZYME_X_STRUCTURE_TOOL_TIMEOUT_SECONDS` | 3600 | OpenFold3/Boltz subprocess timeout |
 | `ENZYME_X_LLM_BASE_URL` / `_MODEL` / `_API_KEY` | unset | optional OpenAI-compatible provider (deterministic mode when unset) |
 | `ENZYME_X_RESEARCH_*` | see config | EGIR budgets/promotion policy |
 

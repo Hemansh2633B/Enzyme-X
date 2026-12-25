@@ -29,6 +29,19 @@ class EmbeddingModelConfig(NormalizedModel):
     save_residue_embeddings: bool = False
     local_files_only: bool = False
     cache_dir: Path | None = None
+    # Advanced backends: SaProt structure tokens (3Di) + remote-code gate.
+    structure_tokens: dict[str, str] | None = Field(
+        default=None, description="Normalized-sequence -> 3Di tokens (SaProt; adapter-facing)"
+    )
+    structure_tokens_by_accession: dict[str, str] | None = Field(
+        default=None, description="Accession -> 3Di tokens (service translates to sequences)"
+    )
+    saprot_tokens_digest: str | None = Field(
+        default=None, description="SHA-256 of this protein's structure tokens (cache identity)"
+    )
+    trust_remote_code: bool = Field(
+        default=False, description="Passed to HF from_pretrained (SaProt only)"
+    )
 
     @model_validator(mode="after")
     def _check_overlap(self) -> EmbeddingModelConfig:
@@ -61,9 +74,18 @@ class EmbeddingModelConfig(NormalizedModel):
             "save_residue_embeddings": effective.protein_save_residue_embeddings,
             "local_files_only": effective.protein_local_files_only,
             "cache_dir": effective.protein_models_dir,
+            "trust_remote_code": getattr(effective, "saprot_trust_remote_code", False),
         }
         values.update({k: v for k, v in overrides.items() if v is not None})
-        return cls(**values)
+        instance = cls(**values)
+        tokens_file = getattr(effective, "saprot_tokens_file", None)
+        if tokens_file and instance.structure_tokens_by_accession is None:
+            from enzyme_x.protein_intelligence.embeddings.saprot import load_tokens_file
+
+            instance = instance.model_copy(
+                update={"structure_tokens_by_accession": load_tokens_file(Path(tokens_file))}
+            )
+        return instance
 
     def windowing_parameters(self) -> dict[str, Any]:
         return {
@@ -90,4 +112,7 @@ class EmbeddingModelConfig(NormalizedModel):
         data = self.model_dump(mode="json")
         if data.get("cache_dir"):
             data["cache_dir"] = str(data["cache_dir"])
+        # Token dictionaries can be large; identity is carried by the digest.
+        data.pop("structure_tokens", None)
+        data.pop("structure_tokens_by_accession", None)
         return data
