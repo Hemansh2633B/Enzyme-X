@@ -56,3 +56,6 @@ pytorch_model*.bin
 
 # Node (if used for future frontends)
 node_modules/
+
+# Frontend build artifacts
+*.tsbuildinfo

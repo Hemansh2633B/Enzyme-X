@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+import enzyme_x.database.intelligence_models  # noqa: F401 - Phase 5+6 tables
 import enzyme_x.database.prediction_models  # noqa: F401 - Phase 3 tables
 import enzyme_x.database.protein_models  # noqa: F401 - Phase 2 tables
 import enzyme_x.database.research_models  # noqa: F401 - Phase 4 tables

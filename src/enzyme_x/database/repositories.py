@@ -908,3 +908,150 @@ class ResearchRepository:
                 .limit(limit)
             )
         )
+
+
+class IntelligenceRepository:
+    """Phase 5+6 lookups: graph projection, acquisition runs, evidence imports."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    # -- graph -------------------------------------------------------------------
+    def node_by_key(self, node_key: str) -> Any | None:
+        from enzyme_x.database.intelligence_models import GraphNode
+
+        return self.session.scalar(select(GraphNode).where(GraphNode.node_key == node_key))
+
+    def get_node(self, node_id: str) -> Any | None:
+        from enzyme_x.database.intelligence_models import GraphNode
+
+        return self.session.get(GraphNode, node_id) or self.node_by_key(node_id)
+
+    def list_nodes(
+        self,
+        entity_type: str | None = None,
+        *,
+        search: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Sequence[Any]:
+        from enzyme_x.database.intelligence_models import GraphNode
+
+        stmt = select(GraphNode).order_by(GraphNode.entity_type, GraphNode.display_name)
+        if entity_type:
+            stmt = stmt.where(GraphNode.entity_type == entity_type)
+        if search:
+            stmt = stmt.where(GraphNode.display_name.ilike(f"%{search}%"))
+        return list(self.session.scalars(stmt.limit(limit).offset(offset)))
+
+    def edges_for(
+        self,
+        *,
+        source_node_id: str | None = None,
+        target_node_id: str | None = None,
+        relationship_type: str | None = None,
+        limit: int = 200,
+    ) -> Sequence[Any]:
+        from enzyme_x.database.intelligence_models import GraphEdge
+
+        stmt = select(GraphEdge).order_by(GraphEdge.relationship_type)
+        if source_node_id:
+            stmt = stmt.where(GraphEdge.source_node_id == source_node_id)
+        if target_node_id:
+            stmt = stmt.where(GraphEdge.target_node_id == target_node_id)
+        if relationship_type:
+            stmt = stmt.where(GraphEdge.relationship_type == relationship_type)
+        return list(self.session.scalars(stmt.limit(limit)))
+
+    def latest_sync(self) -> Any | None:
+        from enzyme_x.database.intelligence_models import GraphSynchronization
+
+        return self.session.scalar(
+            select(GraphSynchronization)
+            .where(GraphSynchronization.status.like("completed%"))
+            .order_by(GraphSynchronization.created_at.desc())
+            .limit(1)
+        )
+
+    def graph_version(self) -> int:
+        latest = self.latest_sync()
+        return int(latest.graph_version) if latest is not None else 0
+
+    # -- active learning -----------------------------------------------------------
+    def get_run(self, run_id: str) -> Any | None:
+        from enzyme_x.database.intelligence_models import AcquisitionRun
+
+        return self.session.get(AcquisitionRun, run_id)
+
+    def list_runs(self, limit: int = 50) -> Sequence[Any]:
+        from enzyme_x.database.intelligence_models import AcquisitionRun
+
+        return list(
+            self.session.scalars(
+                select(AcquisitionRun).order_by(AcquisitionRun.created_at.desc()).limit(limit)
+            )
+        )
+
+    def candidates_for_run(
+        self, run_id: str, *, selected_only: bool = False, limit: int = 500
+    ) -> Sequence[Any]:
+        from enzyme_x.database.intelligence_models import ActiveLearningCandidate
+
+        stmt = (
+            select(ActiveLearningCandidate)
+            .where(ActiveLearningCandidate.run_id == run_id)
+            .order_by(ActiveLearningCandidate.rank)
+        )
+        if selected_only:
+            stmt = stmt.where(ActiveLearningCandidate.selected.is_(True))
+        return list(self.session.scalars(stmt.limit(limit)))
+
+    def get_candidate(self, candidate_id: str) -> Any | None:
+        from enzyme_x.database.intelligence_models import ActiveLearningCandidate
+
+        return self.session.get(ActiveLearningCandidate, candidate_id)
+
+    # -- evidence imports ------------------------------------------------------------
+    def get_import(self, import_id: str) -> Any | None:
+        from enzyme_x.database.intelligence_models import EvidenceImport
+
+        return self.session.get(EvidenceImport, import_id)
+
+    def list_imports(self, limit: int = 50) -> Sequence[Any]:
+        from enzyme_x.database.intelligence_models import EvidenceImport
+
+        return list(
+            self.session.scalars(
+                select(EvidenceImport).order_by(EvidenceImport.uploaded_at.desc()).limit(limit)
+            )
+        )
+
+    def import_records(
+        self, import_id: str, *, status: str | None = None, limit: int = 1000
+    ) -> Sequence[Any]:
+        from enzyme_x.database.intelligence_models import EvidenceImportRecord
+
+        stmt = (
+            select(EvidenceImportRecord)
+            .where(EvidenceImportRecord.import_id == import_id)
+            .order_by(EvidenceImportRecord.row_number)
+        )
+        if status:
+            stmt = stmt.where(EvidenceImportRecord.status == status)
+        return list(self.session.scalars(stmt.limit(limit)))
+
+    def get_import_record(self, record_id: str) -> Any | None:
+        from enzyme_x.database.intelligence_models import EvidenceImportRecord
+
+        return self.session.get(EvidenceImportRecord, record_id)
+
+    def version_changes(self, limit: int = 50) -> Sequence[Any]:
+        from enzyme_x.database.intelligence_models import DatasetVersionChange
+
+        return list(
+            self.session.scalars(
+                select(DatasetVersionChange)
+                .order_by(DatasetVersionChange.created_at.desc())
+                .limit(limit)
+            )
+        )

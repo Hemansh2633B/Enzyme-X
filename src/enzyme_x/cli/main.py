@@ -2018,3 +2018,359 @@ def agents_explain(role: str = typer.Argument(...)) -> None:
     except Exception as exc:  # noqa: BLE001
         _fail(str(exc))
     console.print(f"[bold]{role}[/bold] (v{version})\n{text}")
+
+
+# -- knowledge graph / dashboard / active learning / evidence (Phase 5+6) --------------
+graph_app = typer.Typer(help="Scientific knowledge graph (Phase 5).")
+app.add_typer(graph_app, name="graph")
+
+active_learning_app = typer.Typer(help="Active learning recommendations (Phase 6).")
+app.add_typer(active_learning_app, name="active-learning")
+
+
+@graph_app.command("build")
+@_guard_intelligence
+def graph_build() -> None:
+    """Full graph build (diff-sync in full mode)."""
+    from enzyme_x.knowledge_graph.builder import sync_graph
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = sync_graph(session, mode="full")
+    console.print_json(data=result)
+
+
+@graph_app.command("sync")
+@_guard_intelligence
+def graph_sync() -> None:
+    """Incremental graph synchronization."""
+    from enzyme_x.knowledge_graph.builder import sync_graph
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = sync_graph(session, mode="incremental")
+    console.print_json(data=result)
+
+
+@graph_app.command("validate")
+@_guard_intelligence
+def graph_validate() -> None:
+    """Print the graph quality report."""
+    from enzyme_x.knowledge_graph.builder import validate_graph
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=validate_graph(session))
+
+
+@graph_app.command("stats")
+@_guard_intelligence
+def graph_stats() -> None:
+    """Print graph statistics (NetworkX analytics)."""
+    from enzyme_x.knowledge_graph.analytics import graph_statistics
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=graph_statistics(session))
+
+
+@graph_app.command("inspect")
+@_guard_intelligence
+def graph_inspect(node_id: str = typer.Argument(...)) -> None:
+    """Inspect one graph node with its incoming/outgoing edges."""
+    from enzyme_x.knowledge_graph.query import get_node
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=get_node(session, node_id))
+
+
+@graph_app.command("neighbors")
+@_guard_intelligence
+def graph_neighbors_cmd(
+    node_id: str = typer.Argument(...),
+    depth: int = typer.Option(1, "--depth", min=0, max=4),
+) -> None:
+    """Print a bounded neighbourhood subgraph around a node."""
+    from enzyme_x.knowledge_graph.query import subgraph
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=subgraph(session, node_id, depth=depth))
+
+
+@graph_app.command("export")
+@_guard_intelligence
+def graph_export(
+    output: str = typer.Option("graph.json", "--output"),
+) -> None:
+    """Export the full graph projection as JSON."""
+    import json
+    from pathlib import Path
+
+    from enzyme_x.knowledge_graph.query import list_edges, search_nodes
+
+    _, factory = _session_factory()
+    with factory() as session:
+        nodes = search_nodes(session, limit=500)
+        edges = list_edges(session, limit=500)
+    payload = {"nodes": nodes["items"], "edges": edges["items"]}
+    Path(output).write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+    console.print(
+        f"Wrote {len(payload['nodes'])} nodes / {len(payload['edges'])} edges to {output}"
+    )
+
+
+dashboard_app = typer.Typer(help="Research intelligence dashboard backend checks (Phase 5).")
+app.add_typer(dashboard_app, name="dashboard")
+
+
+@dashboard_app.command("doctor")
+@_guard_intelligence
+def dashboard_doctor() -> None:
+    """Verify dashboard data endpoints have live database backing."""
+    from enzyme_x.knowledge_graph.dashboard import overview, research_statistics
+
+    _, factory = _session_factory()
+    with factory() as session:
+        data = overview(session)
+        research = research_statistics(session)
+    console.print_json(data={"overview": data, "research": research})
+    console.print("Dashboard backend OK. Start the frontend with: npm --prefix frontend run dev")
+
+
+@active_learning_app.command("candidates")
+@_guard_intelligence
+def al_candidates(
+    target: str | None = typer.Option(None, "--target"),
+) -> None:
+    """List the active-learning candidate pool."""
+    from enzyme_x.active_learning.candidates import build_candidate_pool
+
+    _, factory = _session_factory()
+    with factory() as session:
+        pool = build_candidate_pool(session, target_key=target)
+    table = Table(title="Active-learning candidates")
+    for col in ("Accession", "Family", "Experiments", "Reasons"):
+        table.add_column(col)
+    for candidate in pool[:100]:
+        table.add_row(
+            candidate["accession"] or candidate["protein_id"],
+            candidate["family"] or "",
+            str(candidate["experiment_count"]),
+            ", ".join(candidate["reasons"]),
+        )
+    console.print(table)
+    console.print(f"{len(pool)} candidates in pool.")
+
+
+@active_learning_app.command("recommend")
+@_guard_intelligence
+def al_recommend_cmd(
+    target: str | None = typer.Option(None, "--target"),
+    batch_size: int = typer.Option(10, "--batch-size", min=1),
+    strategy: str = typer.Option("combined", "--strategy"),
+    no_predictions: bool = typer.Option(False, "--no-predictions"),
+) -> None:
+    """Run an acquisition strategy and persist ranked recommendations."""
+    from enzyme_x.active_learning.service import recommend, run_summary
+
+    _, factory = _session_factory()
+    with factory() as session:
+        run = recommend(
+            session,
+            _settings(),
+            target_key=target,
+            strategy=strategy,
+            batch_size=batch_size,
+            use_predictions=not no_predictions,
+        )
+        console.print_json(data=run_summary(session, run.id))
+
+
+@active_learning_app.command("simulate")
+@_guard_intelligence
+def al_simulate(
+    target: str = typer.Option("tpa_release", "--target"),
+    rounds: int = typer.Option(4, "--rounds", min=1),
+    batch_size: int = typer.Option(3, "--batch-size", min=1),
+) -> None:
+    """Run the offline true-label-reveal simulation."""
+    from enzyme_x.active_learning.simulation import run_simulation
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = run_simulation(session, target_key=target, rounds=rounds, batch_size=batch_size)
+    console.print_json(data=result)
+    if result.get("status") == "inconclusive":
+        console.print(f"Inconclusive: {result.get('reason')}")
+
+
+@active_learning_app.command("history")
+@_guard_intelligence
+def al_history(limit: int = typer.Option(20, "--limit", min=1)) -> None:
+    """List past acquisition runs."""
+    from enzyme_x.database.repositories import IntelligenceRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        runs = IntelligenceRepository(session).list_runs(limit=limit)
+    table = Table(title="Acquisition runs")
+    for col in ("Run", "Target", "Strategy", "Candidates", "Selected"):
+        table.add_column(col)
+    for run in runs:
+        table.add_row(
+            run.id, run.target_key, run.strategy, str(run.candidate_count), str(run.selected_count)
+        )
+    console.print(table)
+
+
+@evidence_app.command("import")
+@_guard_intelligence
+def evidence_import_cmd(
+    file: str = typer.Argument(..., help="CSV/TSV/JSON file to import."),
+    source: str = typer.Option("manual_upload", "--source"),
+    source_url: str | None = typer.Option(None, "--source-url"),
+    license: str | None = typer.Option(None, "--license"),
+    doi: str | None = typer.Option(None, "--doi"),
+    dataset_version: str | None = typer.Option(None, "--dataset-version"),
+) -> None:
+    """Import a raw evidence file (preserved + checksummed, not yet validated)."""
+    from pathlib import Path as _Path
+
+    from enzyme_x.evidence_integration.service import create_import
+
+    path = _Path(file)
+    if not path.exists():
+        _fail(f"file not found: {file}")
+    _, factory = _session_factory()
+    with factory() as session:
+        row = create_import(
+            session,
+            settings=_settings(),
+            filename=path.name,
+            raw=path.read_bytes(),
+            source_name=source,
+            source_url=source_url,
+            license=license,
+            doi=doi,
+            dataset_version=dataset_version,
+        )
+    console.print(
+        f"Import {row.id}: {row.format}, {len(row.detected_fields)} fields, status={row.status}"
+    )
+    console.print_json(data=row.report)
+
+
+@evidence_app.command("preview")
+@_guard_intelligence
+def evidence_preview(import_id: str = typer.Argument(...)) -> None:
+    """Show detected fields, proposed mapping and first records."""
+    from enzyme_x.database.repositories import IntelligenceRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        repo = IntelligenceRepository(session)
+        row = repo.get_import(import_id)
+        if row is None:
+            _fail(f"evidence import not found: {import_id}")
+        assert row is not None
+        records = repo.import_records(import_id, limit=5)
+    console.print_json(
+        data={
+            "import_id": row.id,
+            "detected_fields": row.detected_fields,
+            "schema_mapping": row.schema_mapping,
+            "report": row.report,
+            "sample_records": [
+                {"row_number": r.row_number, "raw": r.raw, "mapped": r.mapped} for r in records
+            ],
+        }
+    )
+
+
+@evidence_app.command("validate")
+@_guard_intelligence
+def evidence_validate(import_id: str = typer.Argument(...)) -> None:
+    """Validate imported records (identity, endpoint, unit, duplicates)."""
+    from enzyme_x.evidence_integration.service import validate_import
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=validate_import(session, import_id))
+
+
+@evidence_app.command("review-record")
+@_guard_intelligence
+def evidence_review_cmd(
+    record_id: str = typer.Argument(...),
+    action: str = typer.Option(..., "--action", help="accept|reject"),
+    reviewer: str = typer.Option("local-reviewer", "--reviewer"),
+    note: str = typer.Option("", "--note"),
+) -> None:
+    """Record a human review decision on one imported record."""
+    from enzyme_x.evidence_integration.service import review_record
+
+    _, factory = _session_factory()
+    with factory() as session:
+        record = review_record(session, record_id, action=action, reviewer=reviewer, note=note)
+    console.print(f"Record {record.id} -> {record.status}")
+
+
+@evidence_app.command("promote")
+@_guard_intelligence
+def evidence_promote_cmd(
+    import_id: str = typer.Argument(...),
+    actor: str = typer.Option("local-reviewer", "--actor"),
+    rebuild: bool = typer.Option(
+        False, "--rebuild", help="Rebuild Phase 3 datasets for affected targets."
+    ),
+) -> None:
+    """Promote accepted records to trusted experiments."""
+    from enzyme_x.evidence_integration.service import promote_import
+
+    _, factory = _session_factory()
+    with factory() as session:
+        result = promote_import(
+            session, import_id, settings=_settings(), actor=actor, rebuild=rebuild
+        )
+    console.print_json(data=result)
+
+
+@datasets_app.command("versions")
+@_guard_intelligence
+def datasets_versions_cmd(limit: int = typer.Option(20, "--limit", min=1)) -> None:
+    """List Phase 3 dataset versions + Phase 6 version-change records."""
+    from enzyme_x.database.repositories import IntelligenceRepository, PredictionRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        datasets = PredictionRepository(session).list_datasets(limit=limit)
+        changes = IntelligenceRepository(session).version_changes(limit=limit)
+    table = Table(title="Dataset versions")
+    for col in ("Dataset", "Target", "Version", "Status", "Observations"):
+        table.add_column(col)
+    for dataset in datasets:
+        table.add_row(
+            dataset.id,
+            dataset.target_key,
+            str(dataset.version),
+            dataset.status,
+            str(dataset.observation_count),
+        )
+    console.print(table)
+    console.print(f"{len(changes)} evidence-driven version-change record(s).")
+
+
+@datasets_app.command("diff")
+@_guard_intelligence
+def datasets_diff_cmd(
+    old_dataset: str = typer.Argument(...),
+    new_dataset: str = typer.Argument(...),
+) -> None:
+    """Diff two dataset versions by experiment membership."""
+    from enzyme_x.evidence_integration.service import diff_dataset_versions
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=diff_dataset_versions(session, old_dataset, new_dataset))

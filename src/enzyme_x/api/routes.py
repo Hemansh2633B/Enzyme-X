@@ -1376,3 +1376,618 @@ def research_agent_prompt(role: str) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"role": role, "version": version, "prompt": text}
+
+
+# -- knowledge graph / dashboard / active learning / evidence (Phase 5+6) -------------
+def _graph_error(exc: Exception) -> HTTPException:
+    return _research_error(exc)
+
+
+class GraphSyncRequest(BaseModel):
+    mode: str = "incremental"
+
+
+class RecommendRequest(BaseModel):
+    target_key: str | None = None
+    strategy: str = "combined"
+    batch_size: int = 10
+    weights: dict[str, float] | None = None
+    diversity_penalty: float = 0.15
+    similarity_threshold: float = 0.7
+    substrate_abbreviation: str | None = None
+    enzyme_family: str | None = None
+    use_predictions: bool = True
+
+
+class CandidateReviewRequest(BaseModel):
+    action: str
+    reviewer: str = "local-reviewer"
+    note: str = ""
+
+
+class EvidenceImportCreate(BaseModel):
+    source_name: str
+    filename: str
+    content_base64: str
+    source_url: str | None = None
+    license: str | None = None
+    doi: str | None = None
+    dataset_version: str | None = None
+    schema_mapping: dict[str, str] | None = None
+
+
+class EvidenceRecordReviewRequest(BaseModel):
+    action: str
+    reviewer: str = "local-reviewer"
+    note: str = ""
+
+
+class EvidencePromoteRequest(BaseModel):
+    actor: str = "evidence_import"
+    rebuild: bool = False
+
+
+@router.get("/graph/overview")
+def graph_overview(db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.analytics import graph_statistics
+
+    try:
+        return graph_statistics(db)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/graph/statistics")
+def graph_statistics_endpoint(db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.analytics import graph_statistics
+
+    try:
+        return graph_statistics(db)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/graph/quality")
+def graph_quality(db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.builder import validate_graph
+
+    try:
+        return validate_graph(db)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/graph/synchronize")
+def graph_synchronize(
+    payload: GraphSyncRequest | None = None, db: Session = Depends(get_db)
+) -> dict:
+    from enzyme_x.knowledge_graph.builder import sync_graph
+
+    try:
+        mode = payload.mode if payload else "incremental"
+        if mode not in {"incremental", "full"}:
+            raise HTTPException(status_code=400, detail=f"unsupported sync mode {mode!r}")
+        return sync_graph(db, mode=mode)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/graph/nodes")
+def graph_list_nodes(
+    entity_type: str | None = Query(None),
+    search: str | None = Query(None),
+    db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> dict:
+    from enzyme_x.knowledge_graph.query import search_nodes
+
+    try:
+        return search_nodes(db, entity_type=entity_type, search=search, limit=limit, offset=offset)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/graph/nodes/{node_id}")
+def graph_get_node(node_id: str, db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.query import get_node
+
+    try:
+        return get_node(db, node_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/graph/nodes/{node_id}/neighbors")
+def graph_neighbors(
+    node_id: str,
+    relationship_type: str | None = Query(None),
+    direction: str = Query("both"),
+    db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=500),
+) -> dict:
+    from enzyme_x.knowledge_graph.query import neighbors
+
+    try:
+        return neighbors(
+            db, node_id, relationship_type=relationship_type, direction=direction, limit=limit
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/graph/edges")
+def graph_list_edges(
+    relationship_type: str | None = Query(None),
+    source_node: str | None = Query(None),
+    target_node: str | None = Query(None),
+    db: Session = Depends(get_db),
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> dict:
+    from enzyme_x.knowledge_graph.query import list_edges
+
+    try:
+        return list_edges(
+            db,
+            relationship_type=relationship_type,
+            source_node=source_node,
+            target_node=target_node,
+            limit=limit,
+            offset=offset,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/graph/paths")
+def graph_paths(
+    source: str = Query(...),
+    target: str = Query(...),
+    max_depth: int = Query(4, ge=1, le=4),
+    db: Session = Depends(get_db),
+) -> dict:
+    from enzyme_x.knowledge_graph.query import find_path
+
+    try:
+        return find_path(db, source, target, max_depth=max_depth)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/graph/subgraph")
+def graph_subgraph_endpoint(
+    center: str = Query(...),
+    depth: int = Query(1, ge=0, le=4),
+    entity_type: str | None = Query(None),
+    relationship_type: str | None = Query(None),
+    db: Session = Depends(get_db),
+    limit: int = Query(200, ge=1, le=500),
+) -> dict:
+    from enzyme_x.knowledge_graph.query import subgraph
+
+    try:
+        return subgraph(
+            db,
+            center,
+            depth=depth,
+            entity_types=[entity_type] if entity_type else None,
+            relationship_types=[relationship_type] if relationship_type else None,
+            limit=limit,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/dashboard/overview")
+def dashboard_overview(db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.dashboard import overview
+
+    try:
+        return overview(db)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/dashboard/dataset-coverage")
+def dashboard_dataset_coverage(db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.dashboard import dataset_coverage
+
+    try:
+        return dataset_coverage(db)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/dashboard/protein-statistics")
+def dashboard_protein_statistics(db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.dashboard import protein_statistics
+
+    try:
+        return protein_statistics(db)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/dashboard/publication-statistics")
+def dashboard_publication_statistics(db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.dashboard import publication_statistics
+
+    try:
+        return publication_statistics(db)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/dashboard/prediction-statistics")
+def dashboard_prediction_statistics(db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.dashboard import prediction_statistics
+
+    try:
+        return prediction_statistics(db)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/dashboard/research-statistics")
+def dashboard_research_statistics(db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.knowledge_graph.dashboard import research_statistics
+
+    try:
+        return research_statistics(db)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/active-learning/candidates")
+def al_list_candidates(
+    run_id: str | None = Query(None),
+    db: Session = Depends(get_db),
+    limit: int = Query(200, ge=1, le=500),
+) -> list[dict] | dict:
+    from enzyme_x.database.repositories import IntelligenceRepository
+
+    try:
+        repo = IntelligenceRepository(db)
+        if run_id is None:
+            runs = repo.list_runs(limit=1)
+            if not runs:
+                return {"items": [], "run_id": None}
+            run_id = runs[0].id
+        rows = repo.candidates_for_run(run_id, limit=limit)
+        return {
+            "run_id": run_id,
+            "items": [
+                {
+                    "id": c.id,
+                    "protein_id": c.protein_id,
+                    "rank": c.rank,
+                    "selected": bool(c.selected),
+                    "prediction": c.prediction,
+                    "uncertainty": c.uncertainty,
+                    "domain_status": c.domain_status,
+                    "components": c.components,
+                    "rationale": c.rationale,
+                    "evidence_status": c.evidence_status,
+                    "review_status": c.review_status,
+                    "graph_context": c.graph_context,
+                }
+                for c in rows
+            ],
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/active-learning/recommend")
+def al_recommend(
+    payload: RecommendRequest,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    from enzyme_x.active_learning.service import recommend, run_summary
+
+    try:
+        run = recommend(
+            db,
+            settings,
+            target_key=payload.target_key,
+            strategy=payload.strategy,
+            batch_size=payload.batch_size,
+            weights=payload.weights,
+            diversity_penalty=payload.diversity_penalty,
+            similarity_threshold=payload.similarity_threshold,
+            substrate_abbreviation=payload.substrate_abbreviation,
+            enzyme_family=payload.enzyme_family,
+            use_predictions=payload.use_predictions,
+        )
+        return run_summary(db, run.id)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/active-learning/recommendations")
+def al_list_recommendations(
+    db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=200)
+) -> list[dict]:
+    from enzyme_x.database.repositories import IntelligenceRepository
+
+    try:
+        return [
+            {
+                "id": r.id,
+                "target_key": r.target_key,
+                "strategy": r.strategy,
+                "candidate_count": r.candidate_count,
+                "selected_count": r.selected_count,
+                "result_checksum": r.result_checksum,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in IntelligenceRepository(db).list_runs(limit=limit)
+        ]
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/active-learning/recommendations/{run_id}")
+def al_get_recommendation(run_id: str, db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.active_learning.service import run_summary
+
+    try:
+        return run_summary(db, run_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/active-learning/recommendations/{run_id}/candidates/{candidate_id}/review")
+def al_review_candidate(
+    run_id: str, candidate_id: str, payload: CandidateReviewRequest, db: Session = Depends(get_db)
+) -> dict:
+    from enzyme_x.active_learning.service import review_candidate
+
+    try:
+        review = review_candidate(
+            db, candidate_id, action=payload.action, reviewer=payload.reviewer, note=payload.note
+        )
+        return {"review_id": review.id, "candidate_id": candidate_id, "action": review.action}
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/active-learning/simulations")
+def al_create_simulation(
+    payload: RecommendRequest | None = None,
+    db: Session = Depends(get_db),
+) -> dict:
+    from enzyme_x.active_learning.simulation import run_simulation
+
+    try:
+        target = payload.target_key if payload and payload.target_key else "tpa_release"
+        return run_simulation(db, target_key=target)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/active-learning/simulations")
+def al_list_simulations(db: Session = Depends(get_db)) -> dict:
+    return {
+        "note": (
+            "Simulations are computed on demand and not persisted as runs; "
+            "POST /active-learning/simulations executes one."
+        ),
+        "available_strategies": ["random", "uncertainty", "diversity", "combined"],
+    }
+
+
+@router.post("/evidence/imports", status_code=201)
+def evidence_create_import(
+    payload: EvidenceImportCreate,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    import base64
+
+    from enzyme_x.evidence_integration.service import create_import
+
+    try:
+        raw = base64.b64decode(payload.content_base64)
+        row = create_import(
+            db,
+            settings=settings,
+            filename=payload.filename,
+            raw=raw,
+            source_name=payload.source_name,
+            source_url=payload.source_url,
+            license=payload.license,
+            doi=payload.doi,
+            dataset_version=payload.dataset_version,
+            explicit_mapping=payload.schema_mapping,
+        )
+        return _import_out(row)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+def _import_out(row) -> dict:  # type: ignore[no-untyped-def]
+    return {
+        "id": row.id,
+        "source_name": row.source_name,
+        "source_url": row.source_url,
+        "original_filename": row.original_filename,
+        "doi": row.doi,
+        "dataset_version": row.dataset_version,
+        "license": row.license,
+        "file_checksum": row.file_checksum,
+        "format": row.format,
+        "status": row.status,
+        "schema_mapping": row.schema_mapping,
+        "detected_fields": row.detected_fields,
+        "report": row.report,
+        "uploaded_at": row.uploaded_at.isoformat() if row.uploaded_at else None,
+    }
+
+
+def _record_out(record) -> dict:  # type: ignore[no-untyped-def]
+    return {
+        "id": record.id,
+        "row_number": record.row_number,
+        "raw": record.raw,
+        "mapped": record.mapped,
+        "protein_id": record.protein_id,
+        "substrate_id": record.substrate_id,
+        "publication_id": record.publication_id,
+        "status": record.status,
+        "issues": record.issues,
+        "experiment_id": record.experiment_id,
+        "review_note": record.review_note,
+    }
+
+
+@router.get("/evidence/imports")
+def evidence_list_imports(
+    db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=200)
+) -> list[dict]:
+    from enzyme_x.database.repositories import IntelligenceRepository
+
+    try:
+        return [_import_out(r) for r in IntelligenceRepository(db).list_imports(limit=limit)]
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/evidence/imports/{import_id}")
+def evidence_get_import(import_id: str, db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.database.repositories import IntelligenceRepository
+
+    try:
+        row = IntelligenceRepository(db).get_import(import_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"evidence_import not found: {import_id!r}")
+        records = IntelligenceRepository(db).import_records(import_id, limit=1000)
+        return {**_import_out(row), "records": [_record_out(r) for r in records]}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/evidence/imports/{import_id}/validate")
+def evidence_validate_import(import_id: str, db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.evidence_integration.service import validate_import
+
+    try:
+        return validate_import(db, import_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/evidence/imports/{import_id}/records/{record_id}/review")
+def evidence_review_record(
+    import_id: str,
+    record_id: str,
+    payload: EvidenceRecordReviewRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    from enzyme_x.evidence_integration.service import review_record
+
+    try:
+        record = review_record(
+            db, record_id, action=payload.action, reviewer=payload.reviewer, note=payload.note
+        )
+        return _record_out(record)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/evidence/imports/{import_id}/review")
+def evidence_review_import(
+    import_id: str, payload: EvidenceRecordReviewRequest, db: Session = Depends(get_db)
+) -> dict:
+    """Apply one review action to all pending-review records in the import."""
+    from enzyme_x.database.repositories import IntelligenceRepository
+    from enzyme_x.evidence_integration.service import review_record
+
+    try:
+        repo = IntelligenceRepository(db)
+        reviewed = 0
+        for record in repo.import_records(import_id, limit=10000):
+            if record.status in {"pending_review", "contradictory"}:
+                review_record(
+                    db,
+                    record.id,
+                    action=payload.action,
+                    reviewer=payload.reviewer,
+                    note=payload.note,
+                )
+                reviewed += 1
+        return {"import_id": import_id, "reviewed": reviewed, "action": payload.action}
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/evidence/imports/{import_id}/promote")
+def evidence_promote_import(
+    import_id: str,
+    payload: EvidencePromoteRequest | None = None,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    from enzyme_x.evidence_integration.service import promote_import
+
+    try:
+        actor = payload.actor if payload else "evidence_import"
+        rebuild = payload.rebuild if payload else False
+        return promote_import(db, import_id, settings=settings, actor=actor, rebuild=rebuild)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/datasets/versions")
+def datasets_versions(db: Session = Depends(get_db), limit: int = Query(100, ge=1, le=500)) -> dict:
+    from enzyme_x.database.repositories import IntelligenceRepository, PredictionRepository
+
+    try:
+        pred = PredictionRepository(db)
+        changes = IntelligenceRepository(db).version_changes(limit=limit)
+        return {
+            "datasets": [
+                {
+                    "id": d.id,
+                    "target_key": d.target_key,
+                    "version": d.version,
+                    "status": d.status,
+                    "observations": d.observation_count,
+                    "proteins": d.protein_count,
+                    "publications": d.publication_count,
+                    "artifact_checksum": d.artifact_checksum,
+                }
+                for d in pred.list_datasets(limit=limit)
+            ],
+            "changes": [
+                {
+                    "id": c.id,
+                    "target_key": c.target_key,
+                    "previous_dataset_id": c.previous_dataset_id,
+                    "new_dataset_id": c.new_dataset_id,
+                    "added_experiment_ids": c.added_experiment_ids,
+                    "approval_status": c.approval_status,
+                }
+                for c in changes
+            ],
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/datasets/versions/{dataset_id}/diff")
+def datasets_version_diff(
+    dataset_id: str, against: str = Query(...), db: Session = Depends(get_db)
+) -> dict:
+    from enzyme_x.evidence_integration.service import diff_dataset_versions
+
+    try:
+        return diff_dataset_versions(db, against, dataset_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc

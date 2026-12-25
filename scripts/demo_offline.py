@@ -79,6 +79,7 @@ def _client(base_url: str, settings) -> HttpSourceClient:
 async def main() -> None:
     settings = get_settings()
     engine, factory = create_engine_and_sessionmaker(settings)
+    import enzyme_x.database.intelligence_models  # noqa: F401 - register Phase 5+6 tables
     import enzyme_x.database.prediction_models  # noqa: F401 - register Phase 3 tables
     import enzyme_x.database.protein_models  # noqa: F401 - register Phase 2 tables
     import enzyme_x.database.research_models  # noqa: F401 - register Phase 4 tables
@@ -263,6 +264,113 @@ async def main() -> None:
             f"verified_claims={ev['verified_claims']} "
             f"candidates={ev['candidate_claims']} "
             f"open_gaps={summary['open_gaps']}"
+        )
+        # Phase 5+6: knowledge graph, dashboard statistics, active learning,
+        # and the evidence-import -> review -> promote journey.
+        from enzyme_x.active_learning.service import recommend as al_recommend
+        from enzyme_x.active_learning.service import run_summary as al_summary
+        from enzyme_x.evidence_integration.service import create_import as ev_create
+        from enzyme_x.evidence_integration.service import promote_import as ev_promote
+        from enzyme_x.evidence_integration.service import review_record as ev_review
+        from enzyme_x.evidence_integration.service import validate_import as ev_validate
+        from enzyme_x.knowledge_graph.builder import sync_graph, validate_graph
+        from enzyme_x.knowledge_graph.dashboard import overview as dash_overview
+        from enzyme_x.knowledge_graph.dashboard import research_statistics as dash_research
+
+        sync = sync_graph(session)
+        quality = validate_graph(session)
+        print(
+            f"knowledge graph: status={sync['status']} nodes={quality['total_nodes']} "
+            f"edges={quality['total_edges']} orphans={quality['orphan_count']} "
+            f"invalid_edges={len(quality['invalid_edges'])}"
+        )
+        dash = dash_overview(session)
+        print(
+            f"dashboard: proteins={dash['proteins_total']} experiments={dash['experiments_total']} "
+            f"publications={dash['publications_total']}"
+        )
+        # Active learning over the demo proteins (no champion needed for the
+        # structural scores; predictions are optional and stay computational).
+        run = al_recommend(
+            session,
+            settings,
+            target_key="tpa_release",
+            strategy="combined",
+            batch_size=2,
+            use_predictions=False,
+        )
+        summary = al_summary(session, run.id)
+        selected = [c for c in summary["candidates"] if c["selected"]]
+        print(
+            f"active learning: pool={run.candidate_count} selected={run.selected_count} "
+            f"top={[c.get('accession') or c['protein_id'] for c in selected]}"
+        )
+        first_selected = selected[0] if selected else None
+        if first_selected:
+            ev_review_selected = [c for c in summary["candidates"] if c["selected"]][0]
+            from enzyme_x.active_learning.service import review_candidate as al_review
+
+            al_review(
+                session,
+                ev_review_selected["id"],
+                action="approved",
+                reviewer="demo",
+                note="demo approval",
+            )
+            print("active learning: top candidate approved by demo reviewer")
+        # Evidence import journey for one measured/demo protein accession.
+        demo_accession = None
+        from enzyme_x.database.repositories import ProteinRepository as _PR
+
+        proteins = _PR(session).list(limit=1)
+        if proteins:
+            demo_accession = proteins[0].uniprot_accession or proteins[0].id
+        if demo_accession:
+            from enzyme_x.database.models import Experiment as _Experiment
+
+            prior = (
+                session.query(_Experiment)
+                .filter(_Experiment.source_record_id.like("evidence_import:%"))
+                .count()
+            )
+            demo_value = 0.42 + 0.01 * prior
+            csv_text = (
+                "accession,substrate,endpoint,value,unit,doi,temperature_c,ph\n"
+                f"{demo_accession},PET,TPA_concentration,{demo_value:.2f},mM,"
+                f"10.0/demo-offline-{prior + 1},70,8.0\n"
+            )
+            imp = ev_create(
+                session,
+                settings=settings,
+                filename="demo_measurements.csv",
+                raw=csv_text.encode(),
+                source_name="offline_demo",
+            )
+            counts = ev_validate(session, imp.id)
+            print(f"evidence import: id={imp.id[:8]}… counts={counts['counts']}")
+            from enzyme_x.database.repositories import IntelligenceRepository as _IR
+
+            records = _IR(session).import_records(imp.id)
+            pending = [r for r in records if r.status == "pending_review"]
+            if pending:
+                ev_review(
+                    session, pending[0].id, action="accept", reviewer="demo", note="demo review"
+                )
+                promoted = ev_promote(
+                    session, imp.id, settings=settings, actor="demo", rebuild=False
+                )
+                print(
+                    f"evidence import: promoted={len(promoted['added_experiments'])} experiment(s)"
+                )
+            sync2 = sync_graph(session)
+            print(
+                f"knowledge graph resync: nodes+{sync2['nodes_created']} "
+                f"edges+{sync2['edges_created']}"
+            )
+        research_stats = dash_research(session)
+        print(
+            f"research statistics: sessions={research_stats['sessions_total']} "
+            f"claims={research_stats['claims_total']}"
         )
     finally:
         session.close()

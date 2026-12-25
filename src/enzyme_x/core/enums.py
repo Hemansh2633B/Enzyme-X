@@ -375,3 +375,61 @@ class ProposalStatus(str, Enum):
     REJECTED = "rejected"
     APPLIED = "applied"
     SUPERSEDED = "superseded"
+
+
+# -- Phase 5+6: knowledge graph, active learning, evidence integration ----------
+
+
+class GraphEvidenceStatus(str, Enum):
+    """How a graph relationship is supported (never conflated)."""
+
+    DIRECT = "direct"  # curated/direct database relationship
+    EXPERIMENTAL = "experimental"  # experimentally supported
+    LITERATURE = "literature"  # literature-extracted
+    COMPUTATIONAL = "computational"  # computationally inferred
+    HYPOTHESIS = "hypothesis"  # model/research-generated hypothesis
+    UNKNOWN = "unknown"
+
+
+class GraphSyncStatus(str, Enum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    COMPLETED_WITH_WARNINGS = "completed_with_warnings"
+    FAILED = "failed"
+
+
+class AcquisitionStrategy(str, Enum):
+    UNCERTAINTY = "uncertainty"
+    DIVERSITY = "diversity"
+    CLUSTER = "cluster"
+    GAP_DRIVEN = "gap_driven"
+    COMMITTEE = "committee"
+    COMBINED = "combined"
+
+
+class RecommendationReviewAction(str, Enum):
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    DEFERRED = "deferred"
+    ALREADY_INVESTIGATED = "already_investigated"
+
+
+class EvidenceImportStatus(str, Enum):
+    IMPORTED = "imported"
+    PENDING_VALIDATION = "pending_validation"
+    PENDING_REVIEW = "pending_review"
+    VALIDATED = "validated"
+    REJECTED = "rejected"
+    PROMOTED = "promoted"
+    FAILED = "failed"
+
+
+class EvidenceRecordStatus(str, Enum):
+    IMPORTED = "imported"
+    PENDING_VALIDATION = "pending_validation"
+    PENDING_REVIEW = "pending_review"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    DUPLICATE = "duplicate"
+    CONTRADICTORY = "contradictory"
+    INCOMPLETE = "incomplete"
