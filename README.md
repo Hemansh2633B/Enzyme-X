@@ -132,7 +132,10 @@ enzyme-x --help
 | `prediction` | scikit-learn + matplotlib |
 | `modeling` | CatBoost + XGBoost regressors |
 | `postgres` | psycopg driver for PostgreSQL deployments |
-| `all` / `full` | everything above |
+| `harness` | LangGraph execution engine for the research harness |
+| `deepagents` | Deep Agents exploration engine (heavy: LangChain + provider SDKs) |
+| `mcp` | MCP server exposing the harness tools read-only by default |
+| `all` / `full` | everything above **except** `harness`/`deepagents`/`mcp` (kept optional on purpose) |
 | `dev` | pytest, ruff, mypy (development) |
 
 ```bash
@@ -206,6 +209,28 @@ enzyme-x research loop compare <iter_a> <iter_b>
 enzyme-x research loop report <session_id> --output-dir reports/
 enzyme-x research gaps
 ```
+
+### Execution harness (EGIR-governed agents)
+
+The harness executes evidence-engineering work for a research session under
+EGIR policy. It is orchestration only: every step calls an existing Enzyme-X
+service through a typed tool, and governance approvals still come from EGIR.
+
+```bash
+pip install "enzyme-x[harness]"        # LangGraph engine (optional)
+pip install "enzyme-x[deepagents]"     # Deep Agents exploration (optional, heavy)
+pip install "enzyme-x[mcp]"            # MCP server surface (optional)
+
+enzyme-x harness capabilities          # engines/extras actually available
+enzyme-x harness run <session-id>      # deterministic, checkpointed, bounded
+enzyme-x harness status <run-id>       # steps, budgets, provenance, pending approval
+```
+
+Three engines share one tool registry and one step machine: `deterministic`
+(core, no model), `langgraph` (durable graph checkpoints) and `deep_agent`
+(requires an explicitly configured model; filesystem/shell/subagents are
+disabled, tool calls are policy-gated, nothing can self-approve). See
+`docs/harness/` for the full reference and the honest capability table.
 
 ## API
 
@@ -299,6 +324,8 @@ and corpus-scale SQL aggregations for dashboard statistics.
   `docs/autonomous-research/`, `docs/knowledge-graph/`,
   `docs/dashboard/`, `docs/active-learning/`,
   `docs/evidence-integration/`.
+- Execution harness (Milestone H1): `docs/harness/` (design note,
+  architecture, tools & policy, engines, checkpoints/resume, MCP, operations).
 
 ## Contributing
 

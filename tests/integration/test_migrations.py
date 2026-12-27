@@ -43,6 +43,10 @@ def test_alembic_upgrade_head_from_empty_database(tmp_path: Path, monkeypatch) -
         "data_provenance",
         "imported_datasets",
         "annotation_conflicts",
+        # Milestone H1 execution telemetry (runs reference research_sessions).
+        "harness_runs",
+        "harness_steps",
+        "harness_tool_invocations",
     }
     assert expected.issubset(tables)
 

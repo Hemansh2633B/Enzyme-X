@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+import enzyme_x.database.harness_models  # noqa: F401 - execution harness tables
 import enzyme_x.database.intelligence_models  # noqa: F401 - Phase 5+6 tables
 import enzyme_x.database.prediction_models  # noqa: F401 - Phase 3 tables
 import enzyme_x.database.protein_models  # noqa: F401 - Phase 2 tables
@@ -252,3 +253,68 @@ def tiny_cif(tmp_path: Path) -> Path:
     path = tmp_path / "tiny.cif"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+# -- execution harness fixtures (Milestone H1) ------------------------------------------
+@pytest.fixture()
+def egir_session(db, settings):
+    """Create an empty EGIR research session bound to the test database."""
+    from enzyme_x.research.orchestrator import ResearchOrchestrator
+
+    return ResearchOrchestrator(db, settings).create_session(
+        "Audit PET/PETase evidence for TPA release"
+    )
+
+
+@pytest.fixture()
+def staged_claim(db, egir_session):
+    """Create one synthetic staged candidate claim (test data, not evidence)."""
+    from enzyme_x.database.models import Protein, Publication, Substrate
+    from enzyme_x.database.research_models import CandidateClaim
+
+    protein = Protein(
+        name="Synthetic PETase (test fixture)",
+        uniprot_accession="P44444",
+        sequence="ACDEFGHIKLMNPQRSTVWY" * 12,
+        sequence_length=240,
+        source="synthetic_test",
+        source_id="synth-P44444",
+    )
+    substrate = Substrate(
+        name="PET film",
+        abbreviation="PET",
+        material_category="polymer",
+        source="synthetic_test",
+    )
+    publication = Publication(
+        source="fake",
+        source_id="fake-harness-1",
+        doi="10.9999/harness.test",
+        title="Synthetic PETase releases TPA from PET film at elevated temperature",
+        abstract=(
+            "We report TPA release during incubation of PET film with the enzyme "
+            "at 70 degrees C and pH 8."
+        ),
+    )
+    db.add_all([protein, substrate, publication])
+    db.commit()
+    claim = CandidateClaim(
+        session_id=egir_session.id,
+        publication_id=publication.id,
+        protein_id=protein.id,
+        claim_type="substrate_activity",
+        endpoint="tpa_release",
+        value=1.2,
+        unit="mM",
+        substrate_name="PET film",
+        material_category="polymer",
+        extracted_text="TPA release of 1.2 mM was measured at 70 C and pH 8.",
+        evidence_type="literature_assertion",
+        extraction_method="deterministic",
+        status="discovered",
+        review_status="pending",
+        dedup_key="c0ffee" * 10 + "c0ff",
+    )
+    db.add(claim)
+    db.commit()
+    return claim

@@ -82,6 +82,22 @@ research = [
     # declare intent explicitly and compose into `all`/`full`.
     "httpx>=0.27,<1.0",
 ]
+harness = [
+    # Execution harness graph runtime (optional). The deterministic engine
+    # needs none of this; LangGraph adds checkpointed thread state and a graph
+    # runtime over the same tool registry.
+    "langgraph>=1.3,<2.0",
+    "langgraph-checkpoint-sqlite>=3.2,<4.0",
+]
+deepagents = [
+    # Deep Agents (LangChain) exploratory engine. Heavy: pulls langchain and
+    # provider packages. Deliberately NOT part of `all`/`full`.
+    "deepagents>=0.7,<1.0",
+]
+mcp = [
+    # MCP server exposing the harness tools (thin adapters; read-only default).
+    "mcp>=2.4,<3.0",
+]
 postgres = [
     "psycopg[binary]>=3.1,<4.0",
 ]
