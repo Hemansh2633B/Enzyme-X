@@ -124,19 +124,26 @@ def _infer_embedding_dim(rows: list[dict[str, Any]]) -> int | None:
 def split_columns(
     block_columns: dict[str, list[str]],
     *,
-    categorical_suffixes: tuple[str, ...] = (
-        "assay_method",
-        "material_category",
-        "pretreatment",
-        "buffer",
-    ),
+    categorical_suffixes: tuple[str, ...] | None = None,
 ) -> dict[str, list[str]]:
-    """Partition assembled columns into numeric/categorical for pipelines."""
+    """Partition assembled columns into numeric/categorical for pipelines.
+
+    Defaults to ``CONDITION_CATEGORICAL_FEATURES`` so the partition can
+    never drift from the condition extractor: a categorical condition
+    (e.g. ``material_form='amorphous'``) mistakenly classified numeric
+    crashes the median imputer on real data. Column names are
+    ``cond_<feature>``, so suffix matching on the feature name is exact.
+    """
+    suffixes = (
+        tuple(CONDITION_CATEGORICAL_FEATURES)
+        if categorical_suffixes is None
+        else categorical_suffixes
+    )
     numeric: list[str] = []
     categorical: list[str] = []
     for cols in block_columns.values():
         for col in cols:
-            if any(col.endswith(s) for s in categorical_suffixes):
+            if any(col.endswith(s) for s in suffixes):
                 categorical.append(col)
             else:
                 numeric.append(col)

@@ -187,3 +187,33 @@ def test_domain_assessment_statuses() -> None:
     # No embedding and no observed numeric features -> insufficient, never in_domain.
     empty = {"desc_a": None, "__embedding__": None}
     assert assess_domain(empty, reference, expected_numeric=["desc_a"])["status"] == INSUFFICIENT
+
+
+def test_split_columns_classifies_all_categorical_conditions() -> None:
+    """Regression (Kaggle Stage 4): cond_material_form='amorphous' was
+    classified numeric because the legacy suffix list missed
+    morphology/material_form, crashing the median imputer."""
+    from enzyme_x.prediction.data.conditions import CONDITION_CATEGORICAL_FEATURES
+
+    rows = [
+        {
+            "conditions": {
+                "temperature_c": 30.0,
+                "material_form": "amorphous",
+                "morphology": "powder",
+                "assay_method": "HPLC",
+            },
+            "descriptors": {},
+            "embedding": None,
+            "structure": {},
+        }
+    ]
+    X, blocks = assemble_matrix(rows, blocks=["conditions"])
+    cols = split_columns(blocks)
+    for name in CONDITION_CATEGORICAL_FEATURES:
+        assert f"cond_{name}" in cols["categorical"], name
+        assert f"cond_{name}" not in cols["numeric"], name
+    assert "cond_temperature_c" in cols["numeric"]
+    # And the numeric bucket must contain no string values.
+    for col in cols["numeric"]:
+        assert not any(isinstance(v, str) for v in X[col].tolist())
