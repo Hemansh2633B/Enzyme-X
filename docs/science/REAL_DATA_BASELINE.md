@@ -1,5 +1,11 @@
 # Real-Data Baseline (Sprint 1, Task 6)
 
+> **Sprint 8 reconciliation:** the canonical scientific status is
+> [ENZYME_X_EVIDENCE_STATUS.md](ENZYME_X_EVIDENCE_STATUS.md). The
+> sandbox result immediately below is historical (empty sandbox DB);
+> corpus availability is superseded by the Kaggle section in this
+> document and by the canonical status. Nothing here was deleted.
+
 Tool: `scripts/baseline_evaluation.py` — builds versioned datasets with
 the existing builder (eligibility gates **never relaxed**), then, only
 for `ready` datasets, compares dummy_mean / Ridge / RandomForest /

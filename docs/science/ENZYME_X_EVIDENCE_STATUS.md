@@ -1,0 +1,195 @@
+# Enzyme-X Evidence Status (canonical, Sprint 8)
+
+**Status date:** 2026-12-27 · **Package version:** `1.0.0rc1` · **Alembic head:** `d6e7f8a9b0c1`
+
+This is the single canonical statement of what Enzyme-X has actually
+demonstrated scientifically. Where older documents disagree, this
+document wins; historical reports are kept and marked, never deleted.
+Companion Sprint 8 documents:
+
+- [TPA_DATASET_FORENSICS.md](TPA_DATASET_FORENSICS.md) — dataset quality investigation
+- [REPRESENTATION_EXPERIMENTS.md](REPRESENTATION_EXPERIMENTS.md) — feature-block experiments (protocol + status)
+- [ROBUSTNESS_AND_UNCERTAINTY.md](ROBUSTNESS_AND_UNCERTAINTY.md) — fold variance, conformal, locked test
+- [ACTIVE_LEARNING_REAL_DATA.md](ACTIVE_LEARNING_REAL_DATA.md) — real-data AL benchmark reassessment
+- [../hpc/REAL_GPU_BENCHMARKS.md](../hpc/REAL_GPU_BENCHMARKS.md) — GPU benchmarking status/harness
+
+## 1. Provenance of the historical Kaggle measurements
+
+All Stage 0–6 numbers below come from one recorded execution session
+on a Kaggle 2×T4 notebook on 2026-12-27 (driver
+`scripts/kaggle_t4_run.py`, guide `docs/runbooks/KAGGLE_T4_TESTING_GUIDE.md`),
+transcribed into the repository by PR #20 (merged `943ea08`) and PR #21
+(merged `d92b7a4`). Sprint 8 artifact recovery (2026-12-27) searched
+this repository for `kaggle_summary.json`, `benchmark_suite.json`,
+dataset manifests/artifacts, training records, and embedding metadata:
+
+> **None of those files exist in the repository.** The Kaggle working
+> directory is not available to this environment. The values below are
+> therefore *reported historical measurements* with session-log
+> provenance (execution/run/benchmark IDs and checksums quoted in
+> PR #20/#21 docs), **not** independently re-derived from artifacts in
+> this checkout. See `reproducibility/kaggle-2026-12-27/` for the
+> inventory and the regeneration commands. No log or output has been
+> reconstructed.
+
+Treat every number in §2–§6 as reported-but-not-reproducible-from-this-repo
+until the run is repeated on a host with the database (commands in
+`reproducibility/kaggle-2026-12-27/README.md`).
+
+## 2. Corpus: what the counts mean
+
+The PAZy assay import creates one `experiments` row per assay
+measurement record. **Records ≠ measurements aggregated ≠ proteins ≠
+publications** — the distinctions matter for every denominator below.
+
+| Quantity | Value | Notes |
+|---|---|---|
+| Imported assay records (`pazy_assay`, `experimental`) | 12,201 | 0 import errors |
+| Polymer-material records | 11,737 | |
+| Oligomer-material records | 464 | Kept identifiable, never merged into polymer targets |
+| Distinct proteins (full corpus) | *not retained* | Only sequenced/embedded subsets are known (below) |
+| Distinct publications (full corpus) | *not retained* | `tpa_release` subset: 31 |
+| Conditions present (corpus-wide) | temperature 11,823 · pH 11,538 · duration 11,491 · enzyme conc. 7,249 | Presence ≠ usable numeric value after unit governance |
+
+Target-mapping preview over all 12,201 records (builder governance,
+endpoints never merged):
+
+| Mapping | Records |
+|---|---|
+| `tpa_release` | 368 |
+| `mhet_release` | 316 |
+| `pet_mass_loss` | 176 |
+| `unmapped:ambiguous_endpoint_tpa_and_mhet` | 4,975 |
+| `unmapped:no_target_definition_for_endpoint` | 6,020 |
+| `unmapped:substrate_not_supported:*` (PUR 115, PBAT 98, PEF 98, PBS 25, PLA 6, PHA 4) | 346 |
+
+Eligibility gates (unchanged, never relaxed): ≥30 aggregated
+observations, ≥10 independent proteins, ≥3 linked publications,
+≥3 sequence clusters. Only `tpa_release` was built and trained in the
+recorded run; `mhet_release`/`pet_mass_loss` datasets were not built in
+the retained outputs, so their eligibility is **unknown**, not failed.
+
+## 3. Embedding coverage
+
+| Quantity | Value |
+|---|---|
+| Proteins with stored sequence after PAZy REST sync | ≥317 (exact sequenced total not retained) |
+| Proteins embedded (ESM2-650M, fp16, CUDA) | **317, 0 failed** — execution `9807f78b-4a75-4692-9d23-8e0c10522d14` |
+| Model | `facebook/esm2_t33_650M_UR50D`, 1280-dim, revision reported as `latest`/`unresolved` in the run log (a reproducibility weakness: pin the revision next run) |
+| Coverage denominator | Unknown → **coverage % is not estimable** from retained evidence |
+| UniProt enrichment | Skipped: systematic HTTP 500 retries from `rest.uniprot.org` during the run; PAZy sequences sufficed for the embedded set |
+
+The historical `tpa_release` dataset was built **without** `--embedding-model`,
+so its rows carry `has_embedding` from descriptor computation only and
+`embedding_artifact_path: null`. ESM2-feature experiments therefore
+still require a rebuilt dataset (protocol in
+[REPRESENTATION_EXPERIMENTS.md](REPRESENTATION_EXPERIMENTS.md)).
+
+## 4. Regression evidence (`tpa_release`, descriptors+conditions)
+
+Dataset: `tpa_release` v1 `948bb0ac…` (artifact checksum `944960e9…`),
+190 obs / 41 proteins / 31 publications, 203 recorded exclusions,
+190 replicate groups. Post-fix reruns used a rebuilt dataset
+(`cc47fd8b…`) for `sequence_cluster`. Config `E_descriptors_conditions`,
+identity transform, locked-test fraction 0.15 reserved (never evaluated
+in retained outputs — see §7).
+
+| Split | Model | RMSE OOF | MAE OOF | R² OOF |
+|---|---|---|---|---|
+| combined_strict | ridge | 24.88 | 11.83 | −18.76 |
+| combined_strict | hist_gradient_boosting | 7.288 | 4.111 | −0.695 |
+| combined_strict | random_forest | 6.267 | 2.660 | −0.253 |
+| sequence_cluster | hist_gradient_boosting | 7.639 | 3.580 | −0.378 |
+| sequence_cluster | ridge | 58.10 | 19.14 | −78.73 |
+
+(`random_forest`/`sequence_cluster` row was not in the retained tail
+output and is not quoted.) **Every reported grouped OOF R² is
+non-positive: no defensible generalisation has been demonstrated for
+any model/target/split combination evaluated so far.** Leakage audit
+(`sequence_cluster`): verdict `no_critical_leakage`, split not clean
+(publication straddle 4/3/4/3/1 per fold); all 190 rows lack
+`publication_year`, so chronological evaluation is unavailable.
+Full analysis: [ROBUSTNESS_AND_UNCERTAINTY.md](ROBUSTNESS_AND_UNCERTAINTY.md).
+
+## 5. Active-learning evidence (real data)
+
+Retrospective simulator benchmark `ea04857098edc3c9` (27 evaluations =
+9 strategies × seeds 42/43/44, component-disjoint partitions, hidden
+labels revealed only on selection), target `tpa_release`:
+
+- All 8 non-random strategies improved normalized learning-curve AUC
+  over random; `knowledge_gap` was best on both AUC (1.413 vs 2.458)
+  and final MAE (1.384 vs 2.330).
+- uncertainty / diversity / combined / pareto / cost_aware finished
+  with **worse** final MAE than random.
+- 3 seeds, no retained per-seed dispersion → **the knowledge-gap
+  advantage is not established confidently**; no strategy is promoted.
+  Detail: [ACTIVE_LEARNING_REAL_DATA.md](ACTIVE_LEARNING_REAL_DATA.md).
+
+## 6. HPC / hardware evidence
+
+Discovery (Kaggle): 2× Tesla T4 (15,360 MiB, CC 7.5, driver
+580.178.04), CUDA 13.0, Xeon 4 logical cores, ~31 GiB RAM,
+`recommended_profile: multi_gpu`, no scheduler/containers/bio-tools.
+Quick benchmark suite: `gpu: hardware_visible_not_benchmarked`,
+`multi_node: unavailable`. The embedding engine binds **one** adapter
+to **one** CUDA device (no DDP/DataParallel in code), so the recorded
+embedding run used a single T4; **multi-GPU scaling and GPU throughput
+are unverified** — harness prepared in Sprint 8:
+[../hpc/REAL_GPU_BENCHMARKS.md](../hpc/REAL_GPU_BENCHMARKS.md).
+
+## 7. Locked test and uncertainty status
+
+- A 15% group-aware locked test was reserved in the Stage 4 runs but
+  **never evaluated** (`locked_test_metrics: null`; evaluating it is a
+  separate, explicitly-gated action). It must stay untouched until an
+  evaluation protocol is frozen *before* looking at it.
+- Conformal half-width (ridge/`sequence_cluster`, α=0.1): 51.85,
+  empirical OOF coverage 0.919 (n=124) with the stored caveat that OOF
+  residuals are not an independent calibration sample under group shift.
+- Applicability-domain coverage for the historical runs was not
+  retained in transcribed outputs.
+
+## 8. Unverified capabilities (explicit)
+
+| Capability | Status |
+|---|---|
+| ESM2 embedding features for regression (configs E/F/G/H) | Implemented (registry + fold-local PCA path); **not yet evaluated on real data** |
+| Structural features (config H) | Implemented; no retained structure coverage/features for the 41 `tpa_release` proteins; AlphaFold refs observed on some PAZy records only |
+| PLS regression | **Absent from model catalogue** (KernelRidge/SVR present as kernel alternatives) |
+| Chronological splits | Implemented; blocked — publication years missing for all 190 rows |
+| Multi-GPU embedding execution | Not implemented (single-device engine) |
+| Multi-node/Slurm execution | Implemented abstractions; unverified |
+| UniProt enrichment at scale | Observed systematic HTTP 500s on Kaggle; root cause unresolved |
+| ProtT5/SaProt/ESMC/ESM3 real-data features | Probe-ready on Kaggle Stage 1; not run |
+| CatBoost/XGBoost | Optional deps; availability on Kaggle not recorded |
+
+## 9. Current scientific limitations (headline)
+
+1. One trainable target (`tpa_release`), 190 rows, 41 proteins,
+   31 publications — small, and publication years/metadata incomplete.
+2. No model has beaten the mean under leakage-safe grouped splits.
+3. Embedding contribution to *prediction* is untested (embeddings exist
+   for 317 proteins; the trained dataset did not use them).
+4. AL advantage for any strategy is statistically unestablished.
+5. GPU throughput/multi-GPU/multi-node claims would be fabricated —
+   hence labelled unverified, with a harness ready (Sprint 8).
+6. Historical artifacts live only in the Kaggle working directory;
+   this repo holds their transcribed summary values (§1 caveat).
+
+## 10. Document reconciliation map
+
+| Document | Status |
+|---|---|
+| `REAL_DATA_BASELINE.md` | Historical sandbox result retained at top; Kaggle section added by PR #21. Read the Kaggle section as current for corpus availability. |
+| `PERFORMANCE_BENCHMARKS.md` | Sandbox measurements retained; Kaggle section added by PR #21; Sprint 8 GPU harness linked from `REAL_GPU_BENCHMARKS.md`. |
+| `SPRINT_6_FINAL_REPORT.md` | §17/§18 statements superseded by its §20 addendum + Sprint 8 (this document). |
+| `COMPETITION_DEMO.md` | Sprint-4-era demo; claims are fixture/synthetic-scoped. Sprint 8 banner added pointing here. |
+| Sprint 8 set | This document + the five companions listed at top. |
+
+**Bottom line:** Enzyme-X today is a validated *evidence pipeline*
+(ingestion governance, leakage-safe evaluation machinery, honest
+benchmarks) that has **not yet demonstrated predictive generalisation**
+for enzyme activity. Sprint 8’s job — completed here as far as the
+available evidence allows — is to make that boundary exact and
+reproducible, not to move it.

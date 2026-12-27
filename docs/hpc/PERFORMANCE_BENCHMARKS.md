@@ -9,7 +9,9 @@ Every figure is measured on the host that ran it, with its discovery
 snapshot (CPU model, affinity, RAM, GPUs) recorded in the report.
 Synthetic fixture workloads measure orchestration plumbing — they are
 labelled `synthetic_benchmark_plumbing` in the report and are not
-biological throughput.
+biological throughput. Sprint 8 GPU status/harness:
+[REAL_GPU_BENCHMARKS.md](REAL_GPU_BENCHMARKS.md) (single-device engine;
+throughput unverified until the harness runs on GPU hardware).
 
 ## Measured 2026-12-27 (development sandbox)
 

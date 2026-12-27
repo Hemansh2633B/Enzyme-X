@@ -1,5 +1,12 @@
 # Competition Demonstration (Phase 10)
 
+> **Sprint 8 banner (2026-12-27):** this is a Sprint-4-era demo whose
+> claims are explicitly fixture/synthetic-scoped. Real-data status
+> (Kaggle run: corpus imported, 317 embeddings, no predictive
+> generalisation demonstrated yet) is canonical in
+> [../science/ENZYME_X_EVIDENCE_STATUS.md](../science/ENZYME_X_EVIDENCE_STATUS.md).
+> Read this demo as a workflow tour, not as current scientific evidence.
+
 One reproducible loop, three claims — each tied to evidence that exists
 in this repository today, with unavailable measurements named as such.
 

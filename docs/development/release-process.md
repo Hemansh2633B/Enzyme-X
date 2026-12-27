@@ -9,7 +9,9 @@ Owner-authorised only. Never publish to PyPI from CI automatically.
 2. Update `CHANGELOG.md` (move Unreleased → versioned section).
 3. Run full gates locally: ruff, mypy, pytest, frontend build,
    `uv build`, wheel+sdist install smoke in clean venvs.
-4. Tag `v<version>` and push the tag. The release workflow validates
+4. Tag `v<version>` and push the tag (workflow triggers only on
+   `v*.*.*`; a bare `v1` tag pushed on 2026-12-27 failed validation by
+   design and must not be treated as a release). The release workflow validates
    tag↔version, re-runs tests, builds artifacts, generates the CycloneDX
    SBOM, writes `SHA256SUMS.txt`, and creates a GitHub Release.
 5. Manual (owner): download artifacts, verify checksums, then
