@@ -60,6 +60,39 @@ def _first(payload: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+def _strain_identifier(payload: dict[str, Any]) -> str | None:
+    """Textual strain identifier from string or nested-object encodings.
+
+    The live PAZy API nests strain data as an object (``strain: {id, ...}``)
+    rather than the flat ``strain_identifier`` string used in fixtures.
+    Extract a name-like field when present; otherwise return ``None``
+    (the full object remains available in ``raw_payload``) instead of
+    crashing the whole sync on a pydantic type error.
+    """
+    raw = _first(payload, "strain_identifier", "strain", "strain_name")
+    if isinstance(raw, dict):
+        for key in (
+            "strain_identifier",
+            "identifier",
+            "name",
+            "scientific_name",
+            "strain_name",
+            "label",
+            "code",
+        ):
+            value = raw.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+            if isinstance(value, int):
+                return str(value)
+        return None
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    if isinstance(raw, int):
+        return str(raw)
+    return None
+
+
 def parse_organism(payload: Any) -> OrganismRecord | None:
     if not isinstance(payload, dict):
         return None
@@ -220,7 +253,7 @@ def parse_protein(payload: dict[str, Any]) -> ProteinRecord:
         accessions=accessions_raw,
         gene_names=payload.get("genes") or payload.get("gene_names") or [],
         organism=organism,
-        strain_identifier=_first(payload, "strain_identifier", "strain", "strain_name"),
+        strain_identifier=_strain_identifier(payload),
         substrates=substrates,
         verified=payload.get("verified"),
         publications=publications,

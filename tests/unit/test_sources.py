@@ -37,6 +37,37 @@ def test_parse_pazy_protein_preserves_oligomer_only(pazy_page) -> None:
     assert records[0].publications[0].doi == "10.1126/science.aad6359"
 
 
+def test_parse_pazy_protein_handles_nested_strain_object() -> None:
+    # Live PAZy API: strain is a nested object, not a flat string.
+    base = {
+        "id": 42,
+        "name": "LiveExamplePETase",
+        "sequence": "MKTAYIAKQRQISFVKSHFSRQDILDLWIYHTQGYFPDPTNSRYQQKIKD",
+    }
+    with_name = parse_protein(
+        {
+            **base,
+            "strain": {
+                "id": 1,
+                "source": "STRAIN_IDENTIFIER",
+                "name": "201-F6",
+                "ncbi_taxonomy_id": None,
+            },
+        }
+    )
+    assert with_name.strain_identifier == "201-F6"
+
+    # No textual identifier inside the object -> None, never a crash.
+    without_name = parse_protein(
+        {**base, "strain": {"id": 1, "source": "STRAIN_IDENTIFIER", "ncbi_taxonomy_id": None}}
+    )
+    assert without_name.strain_identifier is None
+
+    # Legacy flat string encoding still works.
+    flat = parse_protein({**base, "strain_identifier": "DSM 12345"})
+    assert flat.strain_identifier == "DSM 12345"
+
+
 @pytest.mark.asyncio
 @respx.mock
 async def test_pazy_list_and_detail(settings, pazy_page, pazy_detail) -> None:
