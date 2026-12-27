@@ -214,6 +214,53 @@ class Settings(BaseSettings):
     research_plateau_rounds: int = Field(
         default=2, description="Consecutive no-progress rounds before termination"
     )
+
+    # Execution harness (Milestone H1). Optional LangGraph / Deep Agents extras
+    # are detected at runtime; the deterministic engine always works.
+    harness_enabled: bool = Field(
+        default=True, description="Enable the execution harness (deterministic engine)."
+    )
+    harness_default_engine: str = Field(
+        default="deterministic",
+        description="deterministic | langgraph | deep_agent (optional engines require extras)",
+    )
+    harness_max_steps: int = Field(default=20, description="Max plan steps per harness run")
+    harness_max_tool_calls: int = Field(
+        default=40, description="Max tool invocations per harness run"
+    )
+    harness_max_seconds: float = Field(
+        default=600.0, description="Wall-clock budget per harness run (seconds)"
+    )
+    harness_max_retries_per_step: int = Field(
+        default=1, description="Retries for a failed harness step"
+    )
+    harness_max_approvals_per_run: int = Field(
+        default=25, description="Cap on approval requests recorded for one run"
+    )
+    harness_allow_network_tools: bool = Field(
+        default=True,
+        description=(
+            "Allow harness tools that perform bounded outbound reads "
+            "(literature search). Writes/promotions stay approval-gated."
+        ),
+    )
+    harness_checkpoint_dir: Path | None = Field(
+        default=None,
+        description="Checkpoint root (default: derived_dir/harness/checkpoints)",
+    )
+    harness_max_checkpoints_per_run: int = Field(
+        default=100, description="Checkpoint files retained per run"
+    )
+    harness_deep_agent_model: str | None = Field(
+        default=None,
+        description=(
+            "Explicit provider:model for the Deep Agents engine. No default: "
+            "the harness never calls an unconfigured model."
+        ),
+    )
+    harness_deep_agent_thread_limit: int = Field(
+        default=24, description="Max agent turns for a deep-agent run"
+    )
     prediction_min_observations: int = Field(
         default=30, description="Min aggregated observations to consider training eligible"
     )
@@ -415,6 +462,14 @@ class Settings(BaseSettings):
     @property
     def research_dir(self) -> Path:
         return self.derived_dir / "research"
+
+    @property
+    def harness_dir(self) -> Path:
+        return self.derived_dir / "harness"
+
+    @property
+    def resolved_harness_checkpoint_dir(self) -> Path:
+        return self.harness_checkpoint_dir or (self.harness_dir / "checkpoints")
 
     @property
     def llm_enabled(self) -> bool:

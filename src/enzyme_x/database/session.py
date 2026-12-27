@@ -37,6 +37,7 @@ def create_engine_and_sessionmaker(
     # builds the complete schema regardless of caller import order
     # (production deployments use Alembic; this hardens dev/test paths).
     from enzyme_x.database import (
+        harness_models,  # noqa: F401
         intelligence_models,  # noqa: F401
         prediction_models,  # noqa: F401
         protein_models,  # noqa: F401

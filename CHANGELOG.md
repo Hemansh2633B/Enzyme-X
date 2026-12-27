@@ -4,6 +4,52 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone H1: EGIR-governed execution harness
+
+### Added
+- **Execution harness** (`enzyme_x.harness`, optional extras): `HarnessService`
+  runs bounded, checkpointed tasks for an existing EGIR `ResearchSession` — it
+  never creates a competing research database. Tables `harness_runs`,
+  `harness_steps`, `harness_tool_invocations` (migration `96ecf336d02e`) store
+  execution telemetry only; science stays in the Phase 1–4 tables.
+- **Typed tool registry (15 tools)** as thin adapters over existing services
+  (research overview/indicators/gaps/planning/verification/retrieval/iterations,
+  governance review+apply, protein context, prediction status). Each tool
+  declares risk class, JSON schema with `additionalProperties: false`, service
+  path, evidence class and optional dependency; services are resolved at test
+  time.
+- **Policy engine**: allow / require-approval / deny / unavailable decisions by
+  risk class, tool allow/deny lists, network flag and budgets (steps, calls,
+  seconds, retries, approvals). Governance and expensive-compute tools need an
+  EGIR `research_decisions` row (`decision_type="harness_step_approval"`); no
+  self-approval path exists, including over MCP.
+- **Step machine + three engines**: `deterministic` (core install),
+  `langgraph` (durable SQLite graph checkpoints), `deep_agent` (Deep Agents with
+  an explicitly configured model, filesystem/shell/subagent tools disabled,
+  deny-all filesystem permissions, in-memory backend).
+- **Checkpoints & recovery**: checksummed JSON checkpoints, path-traversal
+  guards, resume that skips completed steps, terminal-state protection.
+- **Provenance & redaction**: per-invocation service path, service/tool version,
+  parameters (secret-redacted), input/output checksums, evidence class,
+  duration; untrusted tool output wrapped in `<untrusted_source_data>` before
+  it reaches a model.
+- **Interfaces**: `enzyme-x harness capabilities|tools|run|status|resume|runs|
+  approve|cancel`, REST `/api/v1/harness/*`, and an MCP server
+  (`python -m enzyme_x.mcp_adapter.server`) exposing five read-only tools by
+  default.
+- **CI**: dedicated `harness` job installing `--extra harness --extra
+  deepagents --extra mcp` and running the harness unit/integration suites plus
+  CLI smoke tests; the main job keeps proving the core install needs none of
+  them.
+- **Docs**: `docs/harness/` (design note, architecture, tools & policy, engines,
+  checkpoints/resume, MCP, operations) plus README/config/`.env.example` updates.
+
+### Notes
+- New optional extras `harness`, `deepagents`, `mcp`; deliberately excluded from
+  `all`/`full` so the default environment stays light. `uv.lock` refreshed.
+- Verified offline with fake providers/transports only. No live LLM provider was
+  used; Deep Agents quality and any real-provider behaviour remain unverified.
+
 ## [Unreleased] — Sprint 2+3 foundation models, structural intelligence, multimodal profiles
 
 ### Added

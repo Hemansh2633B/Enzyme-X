@@ -193,3 +193,25 @@ benchmarks) that has **not yet demonstrated predictive generalisation**
 for enzyme activity. Sprint 8’s job — completed here as far as the
 available evidence allows — is to make that boundary exact and
 reproducible, not to move it.
+
+## 11. Addendum (2026-12-27): execution harness (Milestone H1)
+
+The harness (`docs/harness/`) changes *how* evidence work is orchestrated, not
+what any result means. Statements below are deliberately narrow.
+
+| Statement | Status |
+|---|---|
+| Harness runs are bound to an existing EGIR session; no parallel research DB | Implemented and tested (FK + service guard + test asserting session count unchanged) |
+| Tools only call existing services (15 tools, service paths resolved in tests) | Implemented and tested |
+| Governance/expensive tools cannot execute without an EGIR approval row | Implemented and tested (API, CLI, service, MCP) |
+| Verification still writes `verified` claims, not experiments | Implemented and tested (experiment count asserted 0 until application) |
+| Checkpoints are integrity-checked and resume skips completed steps | Implemented and tested |
+| Deep Agents engine constrained to harness tools, no shell/filesystem/subagents | Implemented and tested with a fake chat model |
+| Deep Agents behaviour with a real LLM provider | **Unverified** — no credentials were available; no provider was called |
+| LangGraph engine at scale (long plans, many runs) | **Unverified** — small offline runs only |
+| Any scientific improvement from agent-driven exploration | **Not claimed** — no experiment was run against model quality |
+| MCP transport other than stdio; interaction with third-party clients | **Not implemented / unverified** |
+
+Consequence for the headline limitations in §9: none of them move. The harness
+makes existing evidence operations auditable, resumable and policy-gated; it
+adds no new predictive evidence.

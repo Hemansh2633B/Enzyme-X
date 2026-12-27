@@ -11,6 +11,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.console import Console
@@ -87,6 +88,11 @@ app.add_typer(research_app, name="research")
 
 agents_app = typer.Typer(help="Autonomous research agents & providers (Phase 4).")
 app.add_typer(agents_app, name="agents")
+
+harness_app = typer.Typer(
+    help="Execution harness: typed tools, policy, checkpoints (Milestone H1)."
+)
+app.add_typer(harness_app, name="harness")
 
 interactions_app = typer.Typer(help="Protein interaction hypotheses via Boltz-2 (Phase 7+).")
 app.add_typer(interactions_app, name="interactions")
@@ -2894,6 +2900,257 @@ def agents_explain(role: str = typer.Argument(...)) -> None:
     except Exception as exc:  # noqa: BLE001
         _fail(str(exc))
     console.print(f"[bold]{role}[/bold] (v{version})\n{text}")
+
+
+# -- execution harness (Milestone H1) ---------------------------------------------------
+def _parse_step_specs(raw_steps: list[str]) -> list[dict[str, Any]]:
+    """Parse ``key=tool:{json}`` / ``tool:{json}`` step specifications."""
+    parsed: list[dict[str, Any]] = []
+    for index, raw in enumerate(raw_steps, start=1):
+        key: str | None = None
+        body = raw
+        if "=" in raw.split(":", 1)[0]:
+            key, _, body = raw.partition("=")
+        tool, _, payload = body.partition(":")
+        if not tool:
+            _fail(f"step {raw!r} must name a tool")
+        try:
+            arguments = json.loads(payload) if payload.strip() else {}
+        except json.JSONDecodeError as exc:
+            _fail(f"step {raw!r} has invalid JSON arguments: {exc}")
+        if not isinstance(arguments, dict):
+            _fail(f"step {raw!r} arguments must be a JSON object")
+        parsed.append(
+            {
+                "step_key": key or f"step_{index}_{tool.replace('.', '_')}",
+                "tool": tool,
+                "arguments": arguments,
+            }
+        )
+    return parsed
+
+
+def _harness_service(session):  # type: ignore[no-untyped-def]
+    from enzyme_x.harness.service import HarnessService
+
+    return HarnessService(session, settings=_settings())
+
+
+@harness_app.command("capabilities")
+@_guard_research
+def harness_capabilities(as_json: bool = typer.Option(False, "--json", help="Raw JSON.")) -> None:
+    """Report engine/tool availability (never optimistic)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        caps = _harness_service(session).capabilities()
+    if as_json:
+        console.print_json(data=caps.model_dump(mode="json"))
+        return
+    table = Table(title="Harness engines")
+    for col in ("Engine", "Available", "Detail"):
+        table.add_column(col)
+    for engine in caps.engines:
+        table.add_row(
+            engine.engine.value,
+            "yes" if engine.available else "no",
+            engine.detail,
+        )
+    console.print(table)
+    console.print(
+        f"Tools: {len(caps.tools)} | checkpoints: {caps.checkpoint_store} | "
+        f"MCP available: {'yes' if caps.mcp_available else 'no'}"
+    )
+
+
+@harness_app.command("tools")
+@_guard_research
+def harness_tools(as_json: bool = typer.Option(False, "--json", help="Raw JSON.")) -> None:
+    """List registered harness tools, risk classes and canonical services."""
+    _, factory = _session_factory()
+    with factory() as session:
+        caps = _harness_service(session).capabilities()
+    if as_json:
+        console.print_json(data=[tool.model_dump(mode="json") for tool in caps.tools])
+        return
+    table = Table(title="Harness tools")
+    for col in ("Tool", "Risk", "Approval", "Service"):
+        table.add_column(col)
+    for tool in caps.tools:
+        table.add_row(
+            tool.name,
+            tool.risk.value,
+            "required" if tool.requires_approval_by_default else "-",
+            tool.service,
+        )
+    console.print(table)
+
+
+@harness_app.command("run")
+@_guard_research
+def harness_run(
+    session_id: str = typer.Argument(..., help="Existing EGIR research session id."),
+    objective: str = typer.Option(
+        None, "--objective", help="Run objective (default: session objective)."
+    ),
+    engine: str = typer.Option(None, "--engine", help="deterministic | langgraph | deep_agent"),
+    step: list[str] = typer.Option(
+        None,
+        "--step",
+        help="Explicit step: 'tool:{\"json\":\"args\"}' or 'key=tool:{...}' (repeatable).",
+    ),
+    include_literature: bool = typer.Option(
+        False, "--include-literature", help="Add bounded literature searches for planned queries."
+    ),
+    max_steps: int = typer.Option(None, "--max-steps", min=1, max=200),
+    max_seconds: float = typer.Option(None, "--max-seconds", min=1.0),
+    actor: str = typer.Option("cli", "--actor", help="Recorded actor for this run."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Create and execute a bounded harness run over an EGIR session."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        repo = ResearchRepository(session)
+        session_row = repo.get_session(session_id)
+        if session_row is None:
+            _fail(f"research session not found: {session_id}")
+            raise typer.Exit(code=1)
+        service = _harness_service(session)
+        policy_overrides: dict[str, Any] = {}
+        if max_steps is not None:
+            policy_overrides["max_steps"] = max_steps
+        if max_seconds is not None:
+            policy_overrides["max_seconds"] = max_seconds
+        run = service.create_run(
+            objective or session_row.objective,
+            session_id=session_id,
+            engine=engine or _settings().harness_default_engine,
+            actor=actor,
+            options={"include_literature": include_literature},
+            policy_overrides=policy_overrides,
+            steps=_parse_step_specs(list(step or [])),
+        )
+        run = service.execute(run.run_id)
+    if as_json:
+        console.print_json(data=run.model_dump(mode="json"))
+        return
+    _print_harness_run(run)
+
+
+def _print_harness_run(run) -> None:  # type: ignore[no-untyped-def]
+    console.print(
+        f"[bold]run[/bold] {run.run_id} state={run.state.value} "
+        f"engine={run.engine.value} steps={len(run.steps)}"
+    )
+    table = Table(title="Harness steps")
+    for col in ("Step", "Tool", "Status", "Attempts"):
+        table.add_column(col)
+    for item in run.steps:
+        table.add_row(item.step_key, item.tool, item.status.value, str(item.attempts))
+    console.print(table)
+    if run.pending_step:
+        console.print(
+            f"[yellow]awaiting approval[/yellow] for step {run.pending_step!r}: "
+            f"enzyme-x harness approve {run.run_id} {run.pending_step} --actor <name>"
+        )
+    if run.summary:
+        console.print(run.summary)
+    for limitation in run.limitations:
+        console.print(f"  - limitation: {limitation}")
+    if run.error:
+        console.print(f"[red]error:[/red] {run.error}")
+
+
+@harness_app.command("status")
+@_guard_research
+def harness_status(
+    run_id: str = typer.Argument(...),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Show a harness run and its tool provenance."""
+    _, factory = _session_factory()
+    with factory() as session:
+        run = _harness_service(session).view(run_id)
+    if as_json:
+        console.print_json(data=run.model_dump(mode="json"))
+        return
+    _print_harness_run(run)
+    console.print(f"invocations: {len(run.invocations)} | checkpoints: {run.checkpoint_sequence}")
+
+
+@harness_app.command("resume")
+@_guard_research
+def harness_resume(
+    run_id: str = typer.Argument(...),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Resume an interrupted run (completed steps are skipped)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        run = _harness_service(session).resume(run_id)
+    if as_json:
+        console.print_json(data=run.model_dump(mode="json"))
+        return
+    _print_harness_run(run)
+
+
+@harness_app.command("runs")
+@_guard_research
+def harness_runs(
+    session_id: str = typer.Option(None, "--session", help="Filter by EGIR session."),
+    limit: int = typer.Option(20, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """List recent harness runs."""
+    _, factory = _session_factory()
+    with factory() as session:
+        runs = _harness_service(session).list_runs(session_id=session_id, limit=limit)
+    if as_json:
+        console.print_json(data=[run.model_dump(mode="json") for run in runs])
+        return
+    table = Table(title="Harness runs")
+    for col in ("Run", "Session", "Engine", "State", "Objective"):
+        table.add_column(col)
+    for run in runs:
+        table.add_row(
+            run.run_id,
+            run.session_id,
+            run.engine.value,
+            run.state.value,
+            (run.objective or "")[:60],
+        )
+    console.print(table)
+
+
+@harness_app.command("approve")
+@_guard_research
+def harness_approve(
+    run_id: str = typer.Argument(...),
+    step_key: str = typer.Argument(..., help="Step key shown as pending."),
+    actor: str = typer.Option(..., "--actor", help="Accountable approver (required)."),
+    rationale: str = typer.Option("", "--rationale"),
+) -> None:
+    """Record an EGIR decision authorising one approval-gated step."""
+    _, factory = _session_factory()
+    with factory() as session:
+        run = _harness_service(session).approve_step(
+            run_id, step_key, actor=actor, rationale=rationale
+        )
+    _print_harness_run(run)
+
+
+@harness_app.command("cancel")
+@_guard_research
+def harness_cancel(
+    run_id: str = typer.Argument(...),
+    reason: str = typer.Option("", "--reason"),
+) -> None:
+    """Cancel a non-terminal harness run."""
+    _, factory = _session_factory()
+    with factory() as session:
+        run = _harness_service(session).cancel(run_id, reason=reason)
+    _print_harness_run(run)
 
 
 # -- knowledge graph / dashboard / active learning / evidence (Phase 5+6) --------------
