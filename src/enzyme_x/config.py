@@ -261,6 +261,83 @@ class Settings(BaseSettings):
     harness_deep_agent_thread_limit: int = Field(
         default=24, description="Max agent turns for a deep-agent run"
     )
+    # Optional agent runtime (Milestone 1). Everything here is inert unless
+    # agent_harness_enabled is true; the core install imports none of the SDKs.
+    agent_harness_enabled: bool = Field(
+        default=False,
+        description="Enable the optional agent runtime (requires the 'agents' extra).",
+    )
+    agent_harness_engine: str = Field(
+        default="deep_agents",
+        description="deep_agents | fake | none (fake is offline, for tests/demos).",
+    )
+    agent_harness_providers: str | None = Field(
+        default=None,
+        description=(
+            "JSON list of provider specs. Credentials are environment-variable "
+            "NAMES (api_key_env), never values."
+        ),
+    )
+    agent_harness_models: str | None = Field(
+        default=None,
+        description="JSON list of {provider, alias, model_id, capabilities} declarations.",
+    )
+    agent_harness_roles: str | None = Field(
+        default=None,
+        description=(
+            'JSON mapping of role -> "provider:alias" (or object), e.g. '
+            '{"supervisor": "main:reasoner", "worker": "main:cheap"}.'
+        ),
+    )
+    agent_harness_routing: str | None = Field(
+        default=None,
+        description="JSON routing policy overrides (capability requirements, provider allowlist).",
+    )
+    agent_harness_telemetry: str = Field(default="events", description="events | events+otel | off")
+    agent_harness_checkpoint_backend: str = Field(
+        default="auto", description="auto | sqlite | memory"
+    )
+    agent_harness_checkpoint_dir: Path | None = Field(
+        default=None, description="Checkpoint root (default: derived/harness/agent)"
+    )
+    agent_harness_max_workers: int = Field(default=2, description="Maximum concurrent agent tasks")
+    agent_harness_task_timeout: float = Field(
+        default=300.0, description="Wall-clock budget per agent task (seconds)"
+    )
+    agent_harness_session_timeout: float = Field(
+        default=1800.0, description="Wall-clock budget per EGIR session (seconds)"
+    )
+    agent_harness_max_tool_calls: int = Field(
+        default=20, description="Maximum tool calls per agent task"
+    )
+    agent_harness_max_delegation_depth: int = Field(
+        default=2, description="Maximum supervisor->worker delegation depth"
+    )
+    agent_harness_max_model_calls: int = Field(
+        default=30, description="Maximum model calls per agent task"
+    )
+    agent_harness_max_tokens: int = Field(
+        default=200_000, description="Maximum total tokens per agent task"
+    )
+    agent_harness_max_cost_usd: float | None = Field(
+        default=None, description="Optional cost ceiling per agent task (USD)"
+    )
+    agent_harness_max_retries: int = Field(
+        default=1, description="Retries per agent task on adapter failure"
+    )
+    agent_harness_max_context_bytes: int = Field(
+        default=200_000, description="Maximum prompt/context size per model call (bytes)"
+    )
+    agent_harness_max_artifact_bytes: int = Field(
+        default=1_000_000, description="Maximum agent output size persisted (bytes)"
+    )
+    agent_harness_max_payload_bytes: int = Field(
+        default=100_000, description="Maximum accepted task payload size (bytes)"
+    )
+    agent_harness_system_prompt_extra: str = Field(
+        default="", description="Operator-supplied additional system instructions"
+    )
+
     prediction_min_observations: int = Field(
         default=30, description="Min aggregated observations to consider training eligible"
     )
@@ -470,6 +547,14 @@ class Settings(BaseSettings):
     @property
     def resolved_harness_checkpoint_dir(self) -> Path:
         return self.harness_checkpoint_dir or (self.harness_dir / "checkpoints")
+
+    @property
+    def agent_harness_dir(self) -> Path:
+        return self.harness_dir / "agent"
+
+    @property
+    def resolved_agent_harness_checkpoint_dir(self) -> Path:
+        return self.agent_harness_checkpoint_dir or self.agent_harness_dir
 
     @property
     def llm_enabled(self) -> bool:

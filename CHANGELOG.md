@@ -4,6 +4,57 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 1: agent-harness foundation (roles, routing, runtime)
+
+### Added
+- **Optional package `enzyme_x.agent_harness`** (extras `agents`, `agents-openai`,
+  `agents-anthropic`): supervisor/worker/critic agent execution over existing
+  EGIR sessions, with a small stable interface — `create_harness(config,
+  dependencies)` plus `run_research_task`, `resume_task`, `cancel_task`,
+  `get_task_status`, `stream_events`.
+- **SDK isolation**: Deep Agents + LangGraph sit behind `AgentAdapter`,
+  `ChatModel` and `CheckpointStore` protocols; no SDK, provider client or
+  OpenTelemetry import happens at package import (proved by a subprocess test
+  with a meta-path blocker). Core installs are unaffected.
+- **Configurable model roles** resolved from settings aliases
+  (`ENZYME_X_AGENT_HARNESS_PROVIDERS/MODELS/ROLES`) — no model id in code.
+  Tri-state capability declarations (`supports_tools`,
+  `supports_structured_output`, `supports_streaming`, `context_window`, cost)
+  where unknown never satisfies a requirement.
+- **Capability-aware routing** (`routing.py`) over availability, operator policy
+  (fake-model allowance, provider allowlist, critic independence), capability
+  requirements and remaining budget; every decision records its rationale and
+  rejections, and is persisted without secrets.
+- **Bounded runtime** (`runtime.py`): worker concurrency, per-task and
+  per-session wall clock, tool calls, model calls, tokens, cost, delegation
+  depth, bounded retries with capped exponential backoff, cooperative
+  cancellation and hard deadlines, bounded context/artifact/payload sizes.
+- **Checkpoints** (`checkpoints.py`): LangGraph checkpointer adapter (durable
+  SQLite when `langgraph-checkpoint-sqlite` is installed, memory otherwise)
+  plus a checksummed JSON ledger; thread ids encode
+  `egir:<session>:<iteration|->:<task>` and round-trip to EGIR identity.
+  Restart/resume tested across runtime instances.
+- **Structured events + tracing hooks** (`telemetry.py`): sequenced events with
+  redaction, pluggable sinks, optional OpenTelemetry spans, no secret values.
+- **Secrets hygiene**: provider specs hold env-var *names* only; payloads,
+  outputs, errors and event payloads pass key-based and value-based redaction
+  (Bearer/Authorization/`key=` plus bare `sk-`, `AKIA`, `ghp_`, `xox` shapes).
+- **Offline fakes**: `FakeAgentAdapter`/`FakeStep`, `FakeChatModel`,
+  `DeterministicChatModel` and `langchain_fake_model()` for scripted tests with
+  no network; `HarnessConfig.fake()` for a complete offline configuration.
+- **Database**: `agent_harness_tasks` (migration `3f9c1d7a52be`) stores
+  execution metadata only — thread identity, route, usage, checkpoints, bounded
+  event history — FK-bound to research sessions/iterations/tasks.
+- **Docs**: `docs/agent-harness/01-runtime-architecture.md` and
+  `02-model-routing.md`, README/`.env.example` updates, CI job coverage.
+
+### Notes
+- No live provider was called in this milestone; declared capabilities are
+  configuration, not measurement. Tools/MCP integration is explicitly out of
+  scope (next milestone).
+- New settings (`ENZYME_X_AGENT_HARNESS_*`) are inert unless
+  `ENZYME_X_AGENT_HARNESS_ENABLED=true`; `uv.lock` refreshed.
+
 ## [Unreleased] — Milestone H1: EGIR-governed execution harness
 
 ### Added

@@ -133,6 +133,8 @@ enzyme-x --help
 | `modeling` | CatBoost + XGBoost regressors |
 | `postgres` | psycopg driver for PostgreSQL deployments |
 | `harness` | LangGraph execution engine for the research harness |
+| `agents` | agent runtime: Deep Agents + LangGraph + durable SQLite checkpoints (optional) |
+| `agents-openai` / `agents-anthropic` | native provider adapters for the agent runtime (optional) |
 | `deepagents` | Deep Agents exploration engine (heavy: LangChain + provider SDKs) |
 | `mcp` | MCP server exposing the harness tools read-only by default |
 | `all` / `full` | everything above **except** `harness`/`deepagents`/`mcp` (kept optional on purpose) |
@@ -209,6 +211,43 @@ enzyme-x research loop compare <iter_a> <iter_b>
 enzyme-x research loop report <session_id> --output-dir reports/
 enzyme-x research gaps
 ```
+
+### Agent runtime (supervisor / worker / critic)
+
+`enzyme_x.agent_harness` adds an optional, bounded agent runtime on top of EGIR
+sessions. It is inert unless `ENZYME_X_AGENT_HARNESS_ENABLED=true`, imports no
+agent SDK on a core install, and exposes a small interface:
+
+```python
+from enzyme_x.agent_harness import create_harness, TaskRequest
+
+harness = create_harness()                      # config + deps from settings
+result = harness.run_research_task(TaskRequest(session_id="<egir-session>",
+                                               objective="Audit TPA release evidence"))
+status = harness.get_task_status(result.thread_id)
+resumed = harness.resume_task(result.thread_id)  # after a pause or a crash
+harness.cancel_task(result.thread_id)
+for event in harness.stream_events(result.thread_id):
+    ...
+```
+
+Model roles (`supervisor`, `worker`, optional `critic`) map to provider/model
+*aliases* from configuration — no model id is hardcoded in Python. Routing is
+capability-aware (tools, structured output, context window, availability,
+operator policy, remaining budget) and records its rationale; unknown
+capabilities never satisfy a requirement. Budgets cover workers, wall clock per
+task and per session, tool calls, model calls, tokens, cost and delegation
+depth, with retries, cancellation and deadlines. Execution state is checkpointed
+(LangGraph saver + a checksummed ledger) with thread ids that encode the EGIR
+session/iteration/task; scientific records remain EGIR-only.
+
+```bash
+pip install "enzyme-x[agents]"            # Deep Agents + LangGraph
+pip install "enzyme-x[agents-openai]"     # + native OpenAI adapter
+```
+
+See `docs/agent-harness/01-runtime-architecture.md` and
+`docs/agent-harness/02-model-routing.md`.
 
 ### Execution harness (EGIR-governed agents)
 
@@ -326,6 +365,8 @@ and corpus-scale SQL aggregations for dashboard statistics.
   `docs/evidence-integration/`.
 - Execution harness (Milestone H1): `docs/harness/` (design note,
   architecture, tools & policy, engines, checkpoints/resume, MCP, operations).
+- Agent runtime (Milestone 1): `docs/agent-harness/` (runtime architecture,
+  model roles & capability-aware routing).
 
 ## Contributing
 
