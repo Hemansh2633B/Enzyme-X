@@ -7,6 +7,18 @@ Evidence classes used throughout: **EXPERIMENTAL** (measured/stored),
 (generated), **SYNTHETIC** (software-test data). Benchmarks below are
 SYNTHETIC unless stated otherwise.
 
+## Sprint 1 — Scientific data foundation ✅ complete (2026-12-27)
+
+See `docs/hpc/SPRINT_1_REPORT.md`. Delivered: per-target data-quality
+audit (`audit_by_target`, CLI + API `by_target`); material feature
+schema `exp-conditions-v2`; dataset manifest versioning (source
+version/checksums, transformation + feature-schema versions, counts,
+dataset checksum); baseline evaluation script with cluster/publication-
+aware splits. **Real-data baseline: all targets insufficient** (0 records
+in this sandbox — pazy.eu unreachable; exact gate reasons in
+`docs/science/REAL_DATA_BASELINE.md`). Tests: 12 new
+(`test_sprint1_data_foundation.py`); unit suite 308 passed.
+
 ## Phase 0 — Repository audit ✅ complete
 
 - `docs/hpc/INITIAL_AUDIT.md` written; every component classified.

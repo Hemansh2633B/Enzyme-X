@@ -46,6 +46,255 @@ def _substrate_abbreviation(row: Any) -> str | None:
     return None
 
 
+def _category_value(row: Any) -> str:
+    return str(
+        getattr(getattr(row, "material_category", "unknown"), "value", None)
+        or getattr(row, "material_category", "unknown")
+    )
+
+
+def _protein_key(row: Any) -> str | None:
+    key = (
+        getattr(row, "protein_uniprot_accession", None)
+        or getattr(row, "protein_source_id", None)
+        or getattr(row, "protein_id", None)
+    )
+    if not key:
+        protein = getattr(row, "protein", None)
+        key = getattr(protein, "id", None) if protein is not None else None
+    return str(key) if key else None
+
+
+def _publication_key(row: Any) -> str | None:
+    doi = getattr(row, "publication_doi", None)
+    if not doi:
+        pub = getattr(row, "publication", None)
+        doi = getattr(pub, "doi", None) if pub is not None else None
+        if doi is None and pub is not None:
+            doi = getattr(pub, "id", None)
+    return str(doi) if doi else None
+
+
+def _sequence_of(row: Any) -> str | None:
+    seq = getattr(row, "sequence", None)
+    if not seq:
+        protein = getattr(row, "protein", None)
+        seq = getattr(protein, "sequence", None) if protein is not None else None
+    return str(seq) if seq else None
+
+
+def _props(row: Any) -> dict[str, Any]:
+    props = getattr(row, "substrate_properties", None) or {}
+    return props if isinstance(props, dict) else {}
+
+
+def audit_by_target(rows: list[Any]) -> dict[str, Any]:
+    """Per-target dataset-quality audit (Sprint 1, Task 3).
+
+    For every registered target: raw/numeric/eligible-PET-polymer counts,
+    distinct proteins/publications/sequence clusters, condition and
+    material-metadata availability, missing-value percentages, unit
+    compatibility, duplicates, conflicts and evidence completeness.
+    PET polymer measurements are separated from oligomer/monomer/model
+    substrates; no artificial negatives are ever created.
+    """
+    from enzyme_x.prediction.data.units import convert as unit_convert
+
+    fields = (
+        "value",
+        "unit",
+        "temperature_c",
+        "ph",
+        "duration_value",
+        "enzyme_concentration_value",
+    )
+    material_fields = ("crystallinity_percent", "mw_value", "morphology", "form", "pretreatment")
+    per_target: dict[str, Any] = {}
+    for target in TARGET_REGISTRY.values():
+        raw_rows: list[Any] = []
+        eligible_rows: list[Any] = []
+        for row in rows:
+            endpoint = str(getattr(row, "endpoint", "") or "")
+            mapped, _ = map_endpoint(endpoint)
+            if mapped is None or mapped.id != target.id:
+                continue
+            raw_rows.append(row)
+            eligible, _reason = map_endpoint(
+                endpoint,
+                substrate_abbreviation=_substrate_abbreviation(row),
+                material_category=_category_value(row),
+            )
+            if eligible is not None and eligible.id == target.id:
+                eligible_rows.append(row)
+
+        def _fraction(subset: list[Any], present) -> float | None:  # type: ignore[no-untyped-def]
+            if not subset:
+                return None
+            return sum(1 for r in subset if present(r)) / len(subset)
+
+        # Unit compatibility + incompatibility reasons (eligible numeric).
+        unit_ok = 0
+        unit_reasons: Counter[str] = Counter()
+        for row in eligible_rows:
+            if getattr(row, "value", None) is None:
+                continue
+            conv = unit_convert(
+                float(row.value),
+                getattr(row, "unit", None),
+                expected_dimension=target.dimension,
+                expected_canonical_unit=target.canonical_unit,
+            )
+            if conv.ok:
+                unit_ok += 1
+            else:
+                unit_reasons[str(conv.reason)] += 1
+
+        # Sequence clusters among eligible proteins (needs sequences).
+        seq_by_protein: dict[str, str] = {}
+        for row in eligible_rows:
+            key, seq = _protein_key(row), _sequence_of(row)
+            if key and seq:
+                seq_by_protein[key] = seq
+        cluster_count: int | None = None
+        if seq_by_protein:
+            from enzyme_x.prediction.splits.clustering import cluster_sequences
+
+            cluster_count = int(cluster_sequences(seq_by_protein)["cluster_count"])
+
+        # Duplicates (identical protein/endpoint/value/unit/category/doi)
+        # and conflicts (same protein/endpoint/publication, >1 values).
+        dup_keys: Counter[tuple] = Counter()
+        conflict_values: dict[tuple, set[float]] = {}
+        for row in raw_rows:
+            dup_keys[
+                (
+                    _protein_key(row),
+                    str(getattr(row, "endpoint", "") or ""),
+                    getattr(row, "value", None),
+                    getattr(row, "unit", None),
+                    _category_value(row),
+                    _publication_key(row),
+                )
+            ] += 1
+            if getattr(row, "value", None) is not None:
+                ckey = (
+                    _protein_key(row),
+                    str(getattr(row, "endpoint", "") or ""),
+                    _publication_key(row),
+                )
+                conflict_values.setdefault(ckey, set()).add(float(row.value))
+        duplicates = sum(c - 1 for c in dup_keys.values() if c > 1)
+        conflicts = [
+            {"protein": k[0], "endpoint": k[1], "publication": k[2], "values": sorted(v)}
+            for k, v in sorted(conflict_values.items(), key=lambda kv: str(kv[0]))
+            if len(v) > 1
+        ][:10]
+
+        def _missing_pct(subset: list[Any], getter) -> float | None:  # type: ignore[no-untyped-def]
+            if not subset:
+                return None
+            return 100.0 * sum(1 for r in subset if getter(r) is None) / len(subset)
+
+        per_target[target.id] = {
+            "target": target.id,
+            "raw_measurement_count": len(raw_rows),
+            "numeric_measurement_count": sum(
+                1 for r in raw_rows if getattr(r, "value", None) is not None
+            ),
+            "eligible_pet_polymer_count": len(eligible_rows),
+            "eligible_numeric_count": sum(
+                1 for r in eligible_rows if getattr(r, "value", None) is not None
+            ),
+            "distinct_proteins": len({k for r in eligible_rows if (k := _protein_key(r))}),
+            "distinct_publications": len({k for r in eligible_rows if (k := _publication_key(r))}),
+            "distinct_sequence_clusters": cluster_count,
+            "sequence_cluster_note": (
+                "computed from available sequences (threshold 0.9)"
+                if cluster_count is not None
+                else "unavailable: no eligible protein sequences in audited records"
+            ),
+            "by_material_category_raw": dict(Counter(_category_value(r) for r in raw_rows)),
+            "non_polymer_categories_separated": {
+                cat: n
+                for cat, n in Counter(_category_value(r) for r in raw_rows).items()
+                if cat != "polymer"
+            },
+            "conditions_available_eligible": {
+                f: sum(1 for r in eligible_rows if getattr(r, f, None) is not None)
+                for f in fields[2:]
+            },
+            "material_metadata_available_eligible": {
+                f: sum(1 for r in eligible_rows if _props(r).get(f) is not None)
+                for f in material_fields
+            },
+            "missing_percentages_raw": {
+                **{f: _missing_pct(raw_rows, lambda r, f=f: getattr(r, f, None)) for f in fields},
+                **{
+                    f"material.{f}": _missing_pct(raw_rows, lambda r, f=f: _props(r).get(f))
+                    for f in material_fields
+                },
+            },
+            "unit_compatibility_eligible_numeric": {
+                "compatible": unit_ok,
+                "incompatible": sum(unit_reasons.values()),
+                "reasons": dict(unit_reasons),
+            },
+            "duplicate_observations": duplicates,
+            "conflicting_observations": {"groups": len(conflicts), "examples": conflicts},
+            "evidence_completeness_eligible": {
+                "with_uncertainty": _fraction(
+                    eligible_rows, lambda r: getattr(r, "uncertainty_value", None) is not None
+                ),
+                "with_replicates": _fraction(
+                    eligible_rows, lambda r: getattr(r, "replicate_n", None) is not None
+                ),
+                "with_reported_or_categorical_result": _fraction(
+                    eligible_rows,
+                    lambda r: bool(
+                        getattr(r, "reported_result", None)
+                        or getattr(r, "categorical_result", None)
+                    ),
+                ),
+                "digitisation_known": _fraction(
+                    eligible_rows, lambda r: getattr(r, "value_is_digitized", None) is not None
+                ),
+                "digitized_fraction": _fraction(
+                    eligible_rows, lambda r: bool(getattr(r, "value_is_digitized", None))
+                ),
+                "with_source_location": _fraction(
+                    eligible_rows,
+                    lambda r: bool(
+                        getattr(r, "source_location", None)
+                        and (
+                            getattr(r.source_location, "locator", None)
+                            if not isinstance(r.source_location, dict)
+                            else r.source_location.get("locator")
+                        )
+                    ),
+                ),
+                "complete_core_conditions": _fraction(
+                    eligible_rows,
+                    lambda r: all(
+                        getattr(r, f, None) is not None
+                        for f in (
+                            "temperature_c",
+                            "ph",
+                            "duration_value",
+                            "enzyme_concentration_value",
+                        )
+                    ),
+                ),
+            },
+            "note": (
+                "Eligible = endpoint maps to this target AND polymer material "
+                "(target registry). Oligomer/other-material measurements are "
+                "counted separately above and never treated as polymer labels "
+                "or as negatives."
+            ),
+        }
+    return per_target
+
+
 def summarize_experiments(rows: list[Any]) -> dict[str, Any]:
     """Summarize experiment rows/records (duck-typed) without mutating them."""
     by_category: Counter[str] = Counter()
@@ -124,6 +373,7 @@ def summarize_experiments(rows: list[Any]) -> dict[str, Any]:
             }
             for field in (*_CONDITION_FIELDS, "crystallinity_percent", "mw_value")
         },
+        "by_target": audit_by_target(rows),
         "note": (
             "Counts describe stored experimental records only. Missing "
             "conditions are reported as missing — never imputed here."

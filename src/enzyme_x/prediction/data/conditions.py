@@ -12,6 +12,26 @@ from typing import Any
 
 from enzyme_x.prediction.data.units import convert
 
+# Versioned feature schema (Sprint 1, Task 4). v2 adds PAZy v4.2 material
+# fields. Raw value+unit pairs are preserved — fields without a safe unit
+# conversion (molecular weight, thickness, surface area) are extracted for
+# audit/provenance but are NOT model-matrix numeric features until a
+# documented normalization exists. Missing stays None, never imputed.
+CONDITION_FEATURE_SCHEMA_VERSION = "exp-conditions-v2"
+
+MATERIAL_NUMERIC_FEATURES = [
+    "crystallinity",
+    "particle_size",
+    "dispersity_mw_mn",
+]
+
+MATERIAL_CATEGORICAL_FEATURES = [
+    "material_form",
+    "morphology",
+    "polymer_architecture",
+    "pretreatment",
+]
+
 
 def _pick(mapping: dict[str, Any], *keys: str) -> Any:
     for key in keys:
@@ -80,8 +100,33 @@ def extract_conditions(experiment: Any) -> dict[str, Any]:
         or _pick(conditions, "crystallinity", "crystallinity_percent")
     )
     particle_size = _as_float(
-        _pick(substrate_props, "particle_size", "particle_size_um")
-        or _pick(conditions, "particle_size", "particle_size_um")
+        _pick(substrate_props, "particle_size_value", "particle_size", "particle_size_um")
+        or _pick(conditions, "particle_size_value", "particle_size", "particle_size_um")
+    )
+    particle_size_unit = _pick(substrate_props, "particle_size_unit") or _pick(
+        conditions, "particle_size_unit"
+    )
+    # PAZy v4.2 material fields (raw, with original units where reported).
+    mw_value = _as_float(_pick(substrate_props, "mw_value", "molecular_weight_value"))
+    mw_unit = _pick(substrate_props, "mw_unit", "molecular_weight_unit")
+    mn_value = _as_float(_pick(substrate_props, "mn_value"))
+    mn_unit = _pick(substrate_props, "mn_unit")
+    dispersity = _as_float(_pick(substrate_props, "dispersity_mw_mn", "dispersity"))
+    thickness_value = _as_float(_pick(substrate_props, "thickness_value", "thickness"))
+    thickness_unit = _pick(substrate_props, "thickness_unit")
+    surface_area_value = _as_float(_pick(substrate_props, "surface_area_value", "surface_area"))
+    surface_area_unit = _pick(substrate_props, "surface_area_unit")
+    morphology = _pick(substrate_props, "morphology") or _pick(conditions, "morphology")
+    material_form = _pick(substrate_props, "form", "material_form") or _pick(
+        conditions, "form", "material_form"
+    )
+    polymer_architecture = _pick(substrate_props, "polymer_architecture")
+    degree_of_polymerization = _as_float(_pick(substrate_props, "degree_of_polymerization"))
+    pretreatment_steps = substrate_props.get("pretreatment_steps") or conditions.get(
+        "pretreatment_steps"
+    )
+    pretreatment_steps_count = (
+        len(pretreatment_steps) if isinstance(pretreatment_steps, list) else None
     )
     pretreatment = _pick(conditions, "pretreatment", "pre_treatment", "treatment") or _pick(
         substrate_props, "pretreatment", "pre_treatment"
@@ -112,6 +157,23 @@ def extract_conditions(experiment: Any) -> dict[str, Any]:
         "substrate_concentration_unit_raw": substrate_conc_unit,
         "crystallinity": crystallinity,
         "particle_size": particle_size,
+        "particle_size_unit": str(particle_size_unit) if particle_size_unit else None,
+        "molecular_weight_value": mw_value,
+        "molecular_weight_unit": str(mw_unit) if mw_unit else None,
+        "mn_value": mn_value,
+        "mn_unit": str(mn_unit) if mn_unit else None,
+        "dispersity_mw_mn": dispersity,
+        "thickness_value": thickness_value,
+        "thickness_unit": str(thickness_unit) if thickness_unit else None,
+        "surface_area_value": surface_area_value,
+        "surface_area_unit": str(surface_area_unit) if surface_area_unit else None,
+        "morphology": str(morphology) if morphology is not None else None,
+        "material_form": str(material_form) if material_form is not None else None,
+        "polymer_architecture": (
+            str(polymer_architecture) if polymer_architecture is not None else None
+        ),
+        "degree_of_polymerization": degree_of_polymerization,
+        "pretreatment_steps_count": pretreatment_steps_count,
         "pretreatment": str(pretreatment) if pretreatment is not None else None,
         "buffer": str(buffer_info) if buffer_info is not None else None,
         "assay_method": str(assay_method) if assay_method else None,
@@ -128,6 +190,10 @@ CONDITION_NUMERIC_FEATURES = [
     "substrate_concentration_normalized",
     "crystallinity",
     "particle_size",
+    # Sprint 1 (Task 4): dimensionless dispersity is safely numeric;
+    # morphology/form are categorical. Raw-unit fields (Mw, thickness,
+    # surface area) stay out of the matrix until normalized (see above).
+    "dispersity_mw_mn",
 ]
 
 CONDITION_CATEGORICAL_FEATURES = [
@@ -135,4 +201,6 @@ CONDITION_CATEGORICAL_FEATURES = [
     "material_category",
     "pretreatment",
     "buffer",
+    "morphology",
+    "material_form",
 ]

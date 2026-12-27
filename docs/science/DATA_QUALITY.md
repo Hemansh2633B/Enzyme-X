@@ -29,7 +29,13 @@ Fixture-verified example (legacy test fixture, 3 records): polymer 2 /
 oligomer 1; `mhet_release` polymer-eligible = 0 (oligomer) as required;
 crystallinity/Mw missing 3/3 — reported, not filled.
 
-## Real-data baseline: NOT YET MEASURED
+## Real-data baseline: MEASURED INSUFFICIENT (Sprint 1)
+
+`scripts/baseline_evaluation.py` run 2026-12-27: all targets
+`not_eligible` with 0 records (gates 30/10/3/3 unmet; gates not relaxed).
+Detail: `docs/science/REAL_DATA_BASELINE.md`.
+
+## Real-data baseline: NOT YET MEASURED (superseded above)
 
 This sandbox cannot reach `pazy.eu` (network allowlist), so no real
 counts of PET polymer observations/proteins/publications/clusters are
@@ -51,3 +57,26 @@ surface area, pretreatment steps, enzyme loading/preparation, substrate
 loading, reaction volume, agitation, buffer, detection method. Feature
 availability/provenance travels with each dataset build; downstream
 condition extraction keeps missing values missing.
+
+## Sprint 1: per-target audit (Task 3)
+
+`enzyme_x.datasets.audit.audit_by_target()` (also exposed via
+`enzyme-x datasets audit` and `GET /api/v1/datasets/audit` as
+`by_target`) reports, **per registered target**: raw measurement count,
+numeric count, eligible PET-polymer count, distinct proteins /
+publications / sequence clusters (clusters computed only when sequences
+are present, otherwise explicitly unavailable), conditions and material
+metadata availability, missing-value percentages, unit-compatibility
+counts with reasons (`prediction.data.units.convert`), duplicate
+observations, conflicting-value groups with examples, and evidence
+completeness (uncertainty / replicates / reported-or-categorical /
+digitisation-known / source-location / complete core conditions).
+Oligomer/monomer/model-substrate measurements matching a target endpoint
+are counted separately (`non_polymer_categories_separated`) and never
+used as polymer labels or negatives.
+
+Measured on fixtures: legacy fixture → `mhet_release` raw 1 (oligomer),
+eligible 0; official v4.2 example → 0 raw for all three polymer targets
+(total-soluble-products is a distinct endpoint). See
+`docs/science/REAL_DATA_BASELINE.md` for the (currently empty) real-data
+baseline and exact gate reasons.

@@ -37,10 +37,13 @@ from sqlalchemy.orm import Session
 
 from enzyme_x.config import Settings
 from enzyme_x.core.exceptions import EnzymeXError
-from enzyme_x.database.models import Experiment
+from enzyme_x.database.models import Experiment, ImportedDataset
 from enzyme_x.database.prediction_models import DatasetObservation, PredictionDataset
 from enzyme_x.database.repositories import PredictionRepository, ProteinIntelligenceRepository
-from enzyme_x.prediction.data.conditions import extract_conditions
+from enzyme_x.prediction.data.conditions import (
+    CONDITION_FEATURE_SCHEMA_VERSION,
+    extract_conditions,
+)
 from enzyme_x.prediction.data.units import convert
 from enzyme_x.prediction.splits.clustering import cluster_sequences
 from enzyme_x.prediction.targets.registry import get_target, map_endpoint
@@ -594,8 +597,35 @@ class DatasetBuilder:
                     "has_embedding": bool(row.get("has_embedding")),
                 }
             )
+        # Sprint 1 (Task 5): complete versioning/provenance for the manifest.
+        source_versions = Counter(
+            str(e.dataset_version) if e.dataset_version else "unknown" for e in experiments
+        )
+        source_checksums: dict[str, str] = {}
+        if source_set:
+            imported_rows: list[ImportedDataset] = list(
+                self.session.query(ImportedDataset)
+                .filter(ImportedDataset.source.in_(sorted(source_set)))
+                .all()
+            )
+            for imported in imported_rows:
+                source_checksums[str(imported.source)] = str(imported.checksum)
         manifest = {
             "builder_version": BUILDER_VERSION,
+            "transformation_version": BUILDER_VERSION,
+            "feature_schema_version": CONDITION_FEATURE_SCHEMA_VERSION,
+            "source_version": source_versions.most_common(1)[0][0] if source_versions else None,
+            "source_versions": dict(source_versions),
+            "source_checksums": source_checksums,
+            "provenance": {
+                "sources": sorted(source_set),
+                "source_checksums": source_checksums,
+                "builder_version": BUILDER_VERSION,
+                "feature_schema_version": CONDITION_FEATURE_SCHEMA_VERSION,
+            },
+            "included_observation_count": len(aggregated),
+            "excluded_count": len(exclusions),
+            "raw_experiment_count": len(experiments),
             "built_at": datetime.now(UTC).isoformat(),
             "target": target.model_dump(mode="json"),
             "aggregation_method": aggregation,
@@ -617,6 +647,9 @@ class DatasetBuilder:
             handle.write(payload)
         dataset.artifact_path = str(artifact_path.relative_to(self.settings.data_dir))
         dataset.artifact_checksum = _sha256_file(artifact_path)
+        # Dataset checksum = artifact checksum (recorded in the DB manifest;
+        # it cannot be embedded in the artifact payload itself).
+        manifest["dataset_checksum"] = dataset.artifact_checksum
         if embedding_matrix is not None:
             emb_path = out_dir / "embeddings.npy"
             np.save(emb_path, embedding_matrix, allow_pickle=False)
