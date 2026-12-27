@@ -60,20 +60,35 @@ def test_rank_candidates_pareto_strategy() -> None:
     candidates = [
         {
             "protein_id": "p1",
-            "components": {"uncertainty": 0.9, "novelty": 0.1, "disagreement": 0.5,
-                           "scarcity": 0.5, "gap_relevance": 0.5},
+            "components": {
+                "uncertainty": 0.9,
+                "novelty": 0.1,
+                "disagreement": 0.5,
+                "scarcity": 0.5,
+                "gap_relevance": 0.5,
+            },
             "combined_score": 0.5,
         },
         {
             "protein_id": "p2",
-            "components": {"uncertainty": 0.1, "novelty": 0.9, "disagreement": 0.5,
-                           "scarcity": 0.5, "gap_relevance": 0.5},
+            "components": {
+                "uncertainty": 0.1,
+                "novelty": 0.9,
+                "disagreement": 0.5,
+                "scarcity": 0.5,
+                "gap_relevance": 0.5,
+            },
             "combined_score": 0.5,
         },
         {
             "protein_id": "p3",
-            "components": {"uncertainty": 0.1, "novelty": 0.1, "disagreement": 0.1,
-                           "scarcity": 0.1, "gap_relevance": 0.1},
+            "components": {
+                "uncertainty": 0.1,
+                "novelty": 0.1,
+                "disagreement": 0.1,
+                "scarcity": 0.1,
+                "gap_relevance": 0.1,
+            },
             "combined_score": 0.1,
         },
     ]

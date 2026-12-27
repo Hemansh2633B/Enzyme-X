@@ -4,6 +4,7 @@ import {
   BarChart, ComponentBars, ComputationalBadge, ErrorBox, Kv, Loading, Pager, StatCard, StatusBadge,
 } from "./components";
 const GraphExplorer = lazy(() => import("./GraphExplorer"));
+const ModelsHpcView = lazy(() => import("./ModelsHpc"));
 
 type AnyRec = Record<string, any>;
 
@@ -17,6 +18,7 @@ const TABS = [
   ["research", "Research Sessions"],
   ["active-learning", "Active Learning"],
   ["imports", "Evidence Imports"],
+  ["models-hpc", "Models & HPC"],
 ] as const;
 
 type TabId = (typeof TABS)[number][0];
@@ -73,6 +75,11 @@ export default function App() {
         {tab === "research" && <ResearchView />}
         {tab === "active-learning" && <ActiveLearningView />}
         {tab === "imports" && <ImportsView />}
+        {tab === "models-hpc" && (
+          <Suspense fallback={<Loading label="Loading models & HPC… " />}>
+            <ModelsHpcView />
+          </Suspense>
+        )}
       </main>
       <footer style={{ padding: "0 20px 24px 20px" }} className="mut">
         Enzyme-X dashboard · All statistics are computed live from the relational database.

@@ -404,6 +404,11 @@ def probe_model(key: str) -> dict[str, Any]:
     }
 
 
+def probe_all_models() -> list[dict[str, Any]]:
+    """Probe every registered model (no downloads); used by the API/UI."""
+    return [probe_model(key) for key in sorted(MODEL_REGISTRY)]
+
+
 def create_adapter(key: str, config: EmbeddingModelConfig | None = None) -> Any:
     """Construct an adapter for implemented/gated representation models.
 

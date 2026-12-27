@@ -11,6 +11,7 @@ from enzyme_x.model_zoo.registry import (
     create_adapter,
     get_model_card,
     list_model_cards,
+    probe_all_models,
     probe_model,
 )
 
@@ -20,5 +21,6 @@ __all__ = [
     "create_adapter",
     "get_model_card",
     "list_model_cards",
+    "probe_all_models",
     "probe_model",
 ]

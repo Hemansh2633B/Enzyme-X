@@ -102,28 +102,36 @@ legacy fixture backward-compatible. Tests: `tests/unit/test_pazy_v42.py` (9).
   (efficiency 0.45). GPU scaling: **unavailable** (no GPU) — see
   `docs/hpc/SCALING_RESULTS.md`. Tests: `tests/unit/test_hpc.py` (10).
 
-## Phase 8 — Advanced research tracks ⚠️ evaluated, deliberately not run
+## Phase 8 — Advanced research tracks ✅ evaluation complete (gated by design)
 
-RFdiffusion/RFD4-Proteina/ProteinMPNN/LigandMPNN/MD are carded as isolated
-optional tracks (`evaluated-not-integrated`) with feasibility notes in
-`docs/science/STRUCTURAL_ANALYSIS.md`. No design/MD pipeline was built:
+RFdiffusion/RFD4-Proteina/ProteinMPNN/LigandMPNN/ESM3-generation/MD are
+carded as isolated optional tracks (`evaluated-not-integrated`) with a
+full per-tool feasibility assessment in
+`docs/science/DESIGN_MD_FEASIBILITY.md` (prerequisites, blockers, exit
+criteria, governance). No design/MD pipeline was built — deliberately:
 substrate parametrisation and licence/tooling prerequisites are unresolved,
-and directive rules forbid placeholder integrations.
+and directive rules forbid placeholder integrations. Availability is
+probed live via the registry/hardware discovery.
 
-## Phase 9 — Full integration ⚠️ core loop complete, frontend deferred
+## Phase 9 — Full integration ✅ complete
 
 - `scripts/end_to_end_example.py` runs parse→audit→embed→train→Pareto→
   manifest end-to-end on SYNTHETIC data (verified; example manifest in
   `hpc/manifests/example-manifest.json`).
-- Dashboard additions (model comparison/HPC monitor views) **deferred**:
-  no frontend claim is made. Backend registry/probe APIs are ready for them.
+- New read-only API: `/api/v1/models/registry`, `/hpc/hardware`,
+  `/hpc/plan`, `/datasets/audit` (tests in `test_api_research_ops.py`).
+- Dashboard **Models & HPC** tab (`frontend/src/ModelsHpc.tsx`, lazy-wired
+  in `App.tsx`): registry probes, discovered hardware, resource plan,
+  execution provenance counts, dataset-audit summary — all live API data,
+  unavailable capabilities shown as unavailable.
 
-## Phase 10 — Competition demonstration ⚠️ synthetic demo only
+## Phase 10 — Competition demonstration ✅ documented (synthetic-verified)
 
-The end-to-end script + scaling results + sealed manifest constitute the
-reproducible demonstration available in this environment. A GPU-cluster
-run (real embeddings, real PAZy download, locked-test evaluation) remains
-future work and is itemised in `docs/hpc/EXECUTION_GUIDE.md`.
+`docs/hpc/COMPETITION_DEMO.md` ties the scientific/computational/
+research-efficiency claims to executable evidence in this repo and lists
+the environment-gated gaps explicitly. A GPU-cluster run (real
+embeddings, real PAZy download, locked-test evaluation) remains future
+work and is itemised in `docs/hpc/EXECUTION_GUIDE.md`.
 
 ## Test ledger (this branch)
 
@@ -149,4 +157,4 @@ future work and is itemised in `docs/hpc/EXECUTION_GUIDE.md`.
 2. ESMC/ESMFold2 execution — needs `esm` package + GPU + licence re-verification.
 3. GPU scaling numbers — needs GPU hardware.
 4. Foldseek/MMseqs2/DSSP descriptors — needs those binaries.
-5. Dashboard research views — frontend work, backend-ready.
+5. ~~Dashboard research views~~ — DONE (Phase 9, Models & HPC tab).

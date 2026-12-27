@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -21,9 +22,12 @@ from enzyme_x.hpc.hardware import discover_hardware
 
 
 def _git_commit() -> str | None:
+    exe = shutil.which("git")
+    if not exe:
+        return None
     try:
         completed = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
+            [exe, "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
             timeout=10,
