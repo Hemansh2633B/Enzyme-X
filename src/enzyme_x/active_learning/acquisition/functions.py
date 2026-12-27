@@ -247,6 +247,34 @@ def rank_candidates(
             return -(comps.get("scarcity") or 0.0)
         return -(candidate.get("combined_score") or 0.0)
 
+    if strat == AcquisitionStrategy.PARETO:
+        from enzyme_x.active_learning.acquisition.pareto import select_pareto_batch
+
+        objective_keys = [
+            "uncertainty",
+            "disagreement",
+            "novelty",
+            "scarcity",
+            "gap_relevance",
+        ]
+        objectives = {
+            c["protein_id"]: {
+                k: float((c.get("components") or {}).get(k) or 0.0) for k in objective_keys
+            }
+            for c in ordered
+        }
+        selected_ids, details = select_pareto_batch(
+            objectives, batch_size=batch_size, keys=objective_keys
+        )
+        by_id = {c["protein_id"]: c for c in ordered}
+        ranks = details.get("front_ranks") or {}
+        out = []
+        for pid in selected_ids:
+            cand = by_id[pid]
+            cand["pareto_rank"] = ranks.get(pid)
+            out.append(cand)
+        return out
+
     if strat in {
         AcquisitionStrategy.DIVERSITY,
         AcquisitionStrategy.CLUSTER,

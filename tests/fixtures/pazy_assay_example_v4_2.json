@@ -1,0 +1,125 @@
+{
+  "schema_version": "4.2",
+  "protein_id": 999999,
+  "protein_name": "Example PET hydrolase",
+  "synonyms": [
+    {
+      "name": "Example enzyme A",
+      "synonym_type": "publication_alias",
+      "source_doi": "10.0000/example",
+      "source_database": null
+    }
+  ],
+  "literature_doi": "10.0000/example",
+  "reference_role": "activity_evidence",
+  "supporting_types": ["protein_characterization"],
+  "assays": [
+    {
+      "substrate": "PET",
+      "is_representative": true,
+      "representative_group": null,
+      "material": {
+        "reported_name": "amorphous PET film",
+        "material_category": "polymer",
+        "polymer_architecture": "linear",
+        "degree_of_polymerization": null,
+        "degree_of_polymerization_reported": null,
+        "form": "film",
+        "morphology": "amorphous",
+        "crystallinity_percent": 8.5,
+        "mw_value": 42000,
+        "mw_unit": "g/mol",
+        "mn_value": 21000,
+        "mn_unit": "g/mol",
+        "dispersity_mw_mn": 2.0,
+        "molecular_weight_reported": "Mw 42 kDa; Mn 21 kDa",
+        "supplier": "Example supplier",
+        "thickness_value": 0.25,
+        "thickness_unit": "mm",
+        "particle_size_value": null,
+        "particle_size_unit": null,
+        "surface_area_value": null,
+        "surface_area_unit": null,
+        "dimensions": "10 mm × 10 mm",
+        "pretreatment": "washed before use",
+        "pretreatment_steps": [
+          {
+            "step_order": 1,
+            "type": "washing",
+            "description": "Washed with ethanol and water",
+            "reagent": "70% ethanol",
+            "concentration_value": 70,
+            "concentration_unit": "% (v/v)",
+            "temperature_c": 22,
+            "duration_value": 10,
+            "duration_min_value": null,
+            "duration_max_value": null,
+            "duration_unit": "min",
+            "duration_reported": "10 min"
+          }
+        ]
+      },
+      "conditions": {
+        "temperature_c": 50,
+        "temperature_reported": "50 °C",
+        "ph": 8.0,
+        "duration_value": 24,
+        "duration_unit": "h",
+        "enzyme_concentration_value": 1.0,
+        "enzyme_concentration_unit": "µM",
+        "enzyme_amount_value": null,
+        "enzyme_amount_unit": null,
+        "enzyme_preparation": "purified",
+        "enzyme_features": [],
+        "substrate_amount_value": 10,
+        "substrate_amount_unit": "mg",
+        "substrate_concentration_value": null,
+        "substrate_concentration_unit": null,
+        "reaction_volume_value": 1.0,
+        "reaction_volume_unit": "mL",
+        "agitation_mode": "shaking",
+        "agitation_speed_rpm": 150,
+        "buffer": "50 mM phosphate buffer",
+        "additional_conditions": {
+          "calcium_chloride": "1 mM"
+        }
+      },
+      "degradation_chemistry": [
+        {
+          "reaction_type": "hydrolysis",
+          "bond_type": "ester",
+          "evidence_level": "supported_by_products",
+          "reported_description": "Release of soluble PET hydrolysis products",
+          "evidence_source": "main_text",
+          "evidence_location": "Results, Figure 2"
+        }
+      ],
+      "detection_methods": [
+        {
+          "method": "HPLC",
+          "role": "quantitative"
+        }
+      ],
+      "measurements": [
+        {
+          "metric_type": "product_concentration",
+          "analyte": "total soluble PET hydrolysis products",
+          "value": 125.4,
+          "unit": "µM",
+          "qualifier": null,
+          "categorical_result": "positive",
+          "reported_result": "125.4 ± 8.2 µM total soluble products",
+          "uncertainty_value": 8.2,
+          "uncertainty_type": "SD",
+          "replicate_n": 3,
+          "replicate_n_reported": "n = 3",
+          "value_is_digitized": false
+        }
+      ],
+      "evidence": {
+        "source": "main_text",
+        "location": "Results, Figure 2"
+      }
+    }
+  ]
+}

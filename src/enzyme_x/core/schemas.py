@@ -273,6 +273,24 @@ class ExperimentRecord(NormalizedModel):
     material_name: str | None = None
     material_category: MaterialCategory = MaterialCategory.UNKNOWN
     endpoint: str
+    # PAZy v4.2 measurement structure (additive, Phase 1): metric/analyte
+    # are kept separately from the derived endpoint so distinct endpoints
+    # (TPA vs MHET vs total soluble products vs mass loss) are never merged.
+    metric_type: str | None = None
+    analyte: str | None = None
+    qualifier: str | None = None
+    categorical_result: str | None = None
+    reported_result: str | None = None
+    uncertainty_value: float | None = None
+    uncertainty_type: str | None = None
+    replicate_n: int | None = None
+    replicate_n_reported: str | None = None
+    value_is_digitized: bool | None = None
+    # PAZy v4.2 protein/assay-level provenance (additive).
+    reference_role: str | None = None
+    supporting_types: list[str] = Field(default_factory=list)
+    is_representative: bool | None = None
+    representative_group: str | None = None
     value: float | None = None
     value_text: str | None = None
     unit: str | None = None

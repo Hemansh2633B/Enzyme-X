@@ -1,0 +1,10 @@
+# Single-GPU profile: one inference worker owns the device.
+profile: single_gpu
+workers: 1
+embedding:
+  device: cuda:0
+  dtype: bfloat16
+  max_residues_per_batch: 16384
+  max_batch_size: 32
+training:
+  n_jobs: 0

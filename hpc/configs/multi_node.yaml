@@ -1,0 +1,13 @@
+# Multi-node profile: several single-GPU tasks, no shared-DB writes.
+# Each task writes its own shard directory (artifacts + manifest.jsonl);
+# a central aggregation step ingests validated artifacts afterwards.
+profile: multi_node
+workers: 1  # per node/task; node count comes from the scheduler array
+embedding:
+  device: cuda:0
+  dtype: bfloat16
+  max_residues_per_batch: 16384
+  max_batch_size: 32
+scheduler:
+  type: slurm
+  array_concurrency: 8

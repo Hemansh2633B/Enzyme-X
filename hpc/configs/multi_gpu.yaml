@@ -1,0 +1,11 @@
+# Multi-GPU profile: one shard worker process per GPU (set via --workers
+# and CUDA_VISIBLE_DEVICES per task in the scheduler template).
+profile: multi_gpu
+workers: 4
+embedding:
+  device: cuda
+  dtype: bfloat16
+  max_residues_per_batch: 16384
+  max_batch_size: 32
+training:
+  n_jobs: 1  # avoid nested oversubscription when trials run in parallel

@@ -99,6 +99,36 @@ def _metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
     }
 
 
+def _committee_disagreement(
+    train_rows: list[tuple[np.ndarray, float]],
+    protein_rows: dict[str, list[tuple[np.ndarray, float]]],
+    protein_ids: list[str],
+) -> dict[str, float]:
+    """Std across genuinely different model families (RF / ExtraTrees / Ridge)."""
+    from sklearn.ensemble import ExtraTreesRegressor, RandomForestRegressor
+    from sklearn.linear_model import Ridge
+
+    flat = [(pid, row) for pid in protein_ids for row in protein_rows[pid]]
+    if not flat or not train_rows:
+        return {}
+    x_train = np.vstack([r[0] for r in train_rows])
+    y_train = np.array([r[1] for r in train_rows])
+    x_test = np.vstack([r[0] for r in flat])
+    preds = []
+    for est in (
+        RandomForestRegressor(n_estimators=40, random_state=0, n_jobs=1),
+        ExtraTreesRegressor(n_estimators=40, random_state=0, n_jobs=1),
+        Ridge(alpha=1.0),
+    ):
+        est.fit(x_train, y_train)
+        preds.append(np.asarray(est.predict(x_test), dtype=float))
+    spread = np.vstack(preds).std(axis=0)
+    out: dict[str, float] = {}
+    for (pid, _), value in zip(flat, spread, strict=True):
+        out[pid] = max(out.get(pid, 0.0), float(value))
+    return out
+
+
 def _protein_uncertainty(
     train_rows: list[tuple[np.ndarray, float]],
     protein_rows: dict[str, list[tuple[np.ndarray, float]]],
@@ -122,6 +152,7 @@ def _select_batch(
     uncertainty: dict[str, float],
     batch_size: int,
     rng: random.Random,
+    train_ids: list[str] | None = None,
 ) -> list[str]:
     if strategy == "random":
         pool = list(hidden_ids)
@@ -155,6 +186,28 @@ def _select_batch(
                 # max() tie handling above is deterministic given sorted input.
             selected.append(pick)
             remaining.remove(pick)
+        return selected
+    if strategy == "committee":
+        # Same ordering key as uncertainty sampling, but the signal is
+        # cross-family disagreement (see _committee_disagreement).
+        return sorted(hidden_ids, key=lambda p: (-uncertainty.get(p, 0.0), p))[:batch_size]
+    if strategy == "pareto":
+        from enzyme_x.active_learning.acquisition.pareto import select_pareto_batch
+
+        train_kmers = [kmer_set(protein_by_id[pid].sequence) for pid in (train_ids or [])]
+        objectives: dict[str, dict[str, float]] = {}
+        for pid in hidden_ids:
+            kmers = kmer_set(protein_by_id[pid].sequence)
+            novelty = (
+                min(sequence_distance(kmers, tk) for tk in train_kmers) if train_kmers else 1.0
+            )
+            objectives[pid] = {
+                "uncertainty": float(uncertainty.get(pid, 0.0)),
+                "novelty": float(novelty),
+            }
+        selected, _details = select_pareto_batch(
+            objectives, batch_size=batch_size, keys=["uncertainty", "novelty"]
+        )
         return selected
     if strategy == "combined":
         # Uncertainty-first greedy with a diversity penalty (MMR-style).
@@ -260,11 +313,12 @@ def run_simulation(
             )
             if round_no == rounds or not hidden:
                 break
-            uncertainties = (
-                _protein_uncertainty(train_rows, by_protein, hidden)
-                if strategy in {"uncertainty", "combined"}
-                else {}
-            )
+            if strategy in {"uncertainty", "combined", "pareto"}:
+                uncertainties = _protein_uncertainty(train_rows, by_protein, hidden)
+            elif strategy == "committee":
+                uncertainties = _committee_disagreement(train_rows, by_protein, hidden)
+            else:
+                uncertainties = {}
             batch = _select_batch(
                 strategy,
                 hidden,
@@ -272,6 +326,7 @@ def run_simulation(
                 uncertainty=uncertainties,
                 batch_size=batch_size,
                 rng=s_rng,
+                train_ids=sorted(revealed),
             )
             if not batch:
                 break
@@ -280,7 +335,9 @@ def run_simulation(
                 revealed.add(pid)
         results[strategy] = history
 
-    final = {name: (hist[-1] if hist else {}) for name, hist in results.items()}
+    final: dict[str, dict[str, Any]] = {
+        name: (hist[-1] if hist else {}) for name, hist in results.items()
+    }
     random_final = final.get("random", {})
     comparison = {}
     for name, vals in final.items():

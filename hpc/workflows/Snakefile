@@ -1,0 +1,28 @@
+"""Minimal Snakemake staging for the embedding shard workflow.
+
+Stages are intentionally thin wrappers around the tested Python worker;
+per-node parallelism is expressed with Snakemake's sge/slurm executor
+(--executor slurm) rather than reimplemented here. Artifacts are
+immutable per shard directory; aggregation is a separate, central step.
+"""
+import os
+
+SEQ_FILE = os.environ.get("SEQ_FILE", "hpc/reports/sequences.jsonl")
+MODEL = os.environ.get("MODEL", "fixture-test")
+OUT_ROOT = os.environ.get("OUT_ROOT", "hpc/reports/embeddings-snakemake")
+SHARDS = int(os.environ.get("SHARDS", "1"))
+
+rule all:
+    input:
+        [f"{OUT_ROOT}/shard-{i}/summary.json" for i in range(SHARDS)]
+
+rule embed_shard:
+    input:
+        SEQ_FILE,
+    output:
+        summary=f"{OUT_ROOT}/shard-{{shard}}/summary.json",
+    params:
+        shard_dir=lambda wildcards: f"{OUT_ROOT}/shard-{wildcards.shard}",
+    shell:
+        "PYTHONPATH=src python3 -m enzyme_x.hpc.worker "
+        "--input {input} --model " + MODEL + " --out {params.shard_dir} --workers 1"

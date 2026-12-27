@@ -770,6 +770,17 @@ def datasets_list() -> None:
         )
 
 
+@datasets_app.command("audit")
+def datasets_audit() -> None:
+    """Audit stored experimental data (counts + condition missingness)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        from enzyme_x.datasets.audit import audit_database
+
+        summary = audit_database(session)
+    console.print_json(data=summary)
+
+
 @datasets_app.command("export")
 def datasets_export(
     format: str = typer.Option("csv", "--format", help="csv or json."),
