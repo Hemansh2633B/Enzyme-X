@@ -98,6 +98,22 @@ mcp = [
     # MCP server exposing the harness tools (thin adapters; read-only default).
     "mcp>=2.4,<3.0",
 ]
+agents = [
+    # Agent harness (Milestone 1): Deep Agents as the agent SDK, LangGraph as
+    # its execution runtime and durable checkpointer. Core installs import none
+    # of this; `enzyme_x.agent_harness` stays import-safe without it.
+    "deepagents>=0.7,<1.0",
+    "langgraph>=1.3,<2.0",
+    "langgraph-checkpoint-sqlite>=3.2,<4.0",
+]
+agents-openai = [
+    # Native OpenAI(-compatible) provider adapter for the agent harness.
+    "langchain-openai>=0.3,<2.0",
+]
+agents-anthropic = [
+    # Native Anthropic provider adapter for the agent harness.
+    "langchain-anthropic>=0.3,<2.0",
+]
 postgres = [
     "psycopg[binary]>=3.1,<4.0",
 ]

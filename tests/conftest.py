@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+import enzyme_x.database.agent_harness_models  # noqa: F401 - agent runtime tables
 import enzyme_x.database.harness_models  # noqa: F401 - execution harness tables
 import enzyme_x.database.intelligence_models  # noqa: F401 - Phase 5+6 tables
 import enzyme_x.database.prediction_models  # noqa: F401 - Phase 3 tables

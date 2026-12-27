@@ -20,6 +20,7 @@ _src = Path(__file__).resolve().parents[3]
 if str(_src) not in sys.path:
     sys.path.insert(0, str(_src))
 
+import enzyme_x.database.agent_harness_models  # noqa: E402,F401  (agent runtime tables)
 import enzyme_x.database.harness_models  # noqa: E402,F401  (execution harness tables)
 import enzyme_x.database.intelligence_models  # noqa: E402,F401  (Phase 5/6 tables)
 import enzyme_x.database.prediction_models  # noqa: E402,F401  (Phase 3 tables)

@@ -215,3 +215,27 @@ what any result means. Statements below are deliberately narrow.
 Consequence for the headline limitations in §9: none of them move. The harness
 makes existing evidence operations auditable, resumable and policy-gated; it
 adds no new predictive evidence.
+
+## 12. Addendum (2026-12-27): agent runtime foundation (Milestone 1)
+
+The optional agent runtime (`docs/agent-harness/`) adds supervisor/worker/critic
+execution over EGIR sessions. It changes *how* work can be orchestrated, not
+what any result means.
+
+| Statement | Status |
+|---|---|
+| Core install imports with no agent SDK (subprocess meta-path blocker test) | Implemented and tested |
+| Roles/aliases and capabilities come from configuration; no model id in code | Implemented and tested |
+| Unknown capability never satisfies a requirement | Implemented and tested |
+| Budgets, deadlines, cancellation, retries and delegation depth are enforced | Implemented and tested offline |
+| Thread ids map to EGIR session/iteration/task and resume across runtimes | Implemented and tested |
+| Secrets absent from rows, events, checkpoints, errors and capability reports | Implemented and tested |
+| Deep Agents adapter works with a fake LangChain chat model | Implemented and tested |
+| Any live provider call (real model, real cost, real latency) | **Unverified** — no credentials used, no network call made |
+| Declared provider capabilities (tool use, structured output, context) | **Unverified** — configuration, not measurement |
+| OpenTelemetry export to a collector | **Unverified** — `opentelemetry-sdk` not installed; span creation untested against a backend |
+| Tool calling / MCP / specialist agents | **Not implemented** — deliberately out of scope for this milestone |
+
+Consequence: the §9 headline limitations do not move. No experiment, claim or
+model was produced by the agent runtime; it only prepares bounded model calls
+whose outputs are proposals for EGIR's verification and governance.

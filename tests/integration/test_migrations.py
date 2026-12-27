@@ -47,6 +47,8 @@ def test_alembic_upgrade_head_from_empty_database(tmp_path: Path, monkeypatch) -
         "harness_runs",
         "harness_steps",
         "harness_tool_invocations",
+        # Milestone 1 agent runtime metadata (threads reference research_tasks).
+        "agent_harness_tasks",
     }
     assert expected.issubset(tables)
 
