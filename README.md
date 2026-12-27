@@ -240,6 +240,10 @@ and corpus-scale SQL aggregations for dashboard statistics.
   reproducibility, performance, troubleshooting, attribution).
 - Development: `docs/development/` (setup, testing, conventions, release
   process, dependency policy, governance).
+- HPC research program (Sprint 1 data foundation + Phases 0–10):
+  `docs/hpc/` (audit, architecture, SPRINT_1_REPORT, guides, scaling),
+  `docs/models/` (registry, licensing), `docs/science/` (PAZy schema
+  compatibility, data quality, real-data baseline, limitations).
 - Feature docs: `docs/protein-intelligence/`, `docs/prediction/`,
   `docs/autonomous-research/`, `docs/knowledge-graph/`,
   `docs/dashboard/`, `docs/active-learning/`,
