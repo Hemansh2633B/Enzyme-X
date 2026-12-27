@@ -1,0 +1,43 @@
+{
+  "package": "kaggle-2026-12-27",
+  "created": "2026-12-27",
+  "sprint": 8,
+  "provenance": "Transcribed from the recorded Kaggle session outputs (2026-12-27) as preserved in PR #20/#21 documentation. The original artifacts were NOT recovered into this repository (see artifact_inventory); values below are reported historical measurements, not files present in this checkout.",
+  "artifact_inventory": {
+    "kaggle_summary.json": "absent_from_repository (existed at /kaggle/working/enzyme_x_results/kaggle_summary.json, 6.9 KiB)",
+    "benchmark_suite.json": "absent_from_repository (existed at /kaggle/working/enzyme_x_data/hpc/reports/benchmark_suite.json, 2.6 KiB)",
+    "dataset_artifact": "absent_from_repository (derived/prediction/datasets/tpa_release/v1/dataset.json.gz in Kaggle data dir)",
+    "training_run_artifacts": "absent_from_repository (model.pkl/OOF/manifests under Kaggle data dir)",
+    "embedding_artifacts": "absent_from_repository (content-addressed cache in Kaggle DB/data dir)",
+    "database": "absent_from_repository (SQLite at /kaggle/working/enzyme_x_data/enzyme_x.db; must not be committed)"
+  },
+  "environment_reported": {
+    "platform": "Kaggle notebook, Linux x86_64",
+    "python": "3.13.16",
+    "torch": "2.11.0+cu130",
+    "cuda": "13.0 (nvcc 13.0.88), driver 580.178.04",
+    "gpus": "2x NVIDIA Tesla T4, 15360 MiB, CC 7.5",
+    "cpu": "Intel Xeon @ 2.00 GHz, 4 logical cores",
+    "ram_bytes": 33658019840,
+    "disk_total_bytes": 20957446144,
+    "recommended_profile": "multi_gpu",
+    "install": "pip install -e . --no-deps (reusing Kaggle torch) + light deps"
+  },
+  "identifiers_reported": {
+    "embedding_execution_id": "9807f78b-4a75-4692-9d23-8e0c10522d14",
+    "embedding_model": "facebook/esm2_t33_650M_UR50D",
+    "embedding_revision_reported": "latest/unresolved (pin on rerun)",
+    "dataset_v1_id": "948bb0ac-4c2f-4d67-ae43-c51a6db930a6",
+    "dataset_v1_artifact_checksum_sha256": "944960e9f82acd24804b2d8ddb36d03a527e3173f533c9180beb32f175f865c9",
+    "dataset_rerun_id": "cc47fd8b-3a6a-4379-a09b-7b27aba8c828",
+    "al_benchmark_id": "ea04857098edc3c9",
+    "al_evaluations": 27,
+    "training_run_ids_sequence_cluster": {
+      "hist_gradient_boosting": "990b5c8e-1072-4782-bd8c-0b2b40941eea",
+      "ridge": "0c18f630-48c3-4638-aa06-f53e9ebcb6cd"
+    },
+    "failed_run_ids_pre_fix": ["93c90078-f492-4761-a2ab-68d63893dbd2", "fd34d784-11f1-479c-a733-aea59c6a3dc2", "0e4a1b6c-4689-447c-8268-458c9e4f7286"]
+  },
+  "code_commits": ["aba0695", "e516ac2", "c894fd3", "3c22d99", "39d4dea", "3166e07", "dab5904", "d92b7a4 (merge PR #21)"],
+  "regeneration": "See README.md in this directory."
+}

@@ -12,6 +12,21 @@ at every step.
 
 Current release: **1.0.0rc1** (release candidate). See `CHANGELOG.md`.
 
+## Current scientific status (Sprint 8 — read before citing results)
+
+Canonical status: [`docs/science/ENZYME_X_EVIDENCE_STATUS.md`](docs/science/ENZYME_X_EVIDENCE_STATUS.md).
+In brief, from the measured Kaggle real-data run (2026-12-27): the
+12,201-record PAZy corpus is imported and governed; 317 proteins carry
+ESM-2 embeddings; the `tpa_release` modelling set (190 obs / 41
+proteins / 31 publications) shows **no demonstrated generalisation**
+under leakage-safe grouped splits (all OOF R² ≤ 0), and the
+real-data active-learning advantage for any single strategy is
+**not established** (3 seeds, mixed final MAE). GPU throughput and
+multi-node execution remain unverified (harness in
+`docs/hpc/REAL_GPU_BENCHMARKS.md`). Enzyme-X today is a validated
+evidence pipeline whose predictive claims await the representation
+experiments in `docs/science/REPRESENTATION_EXPERIMENTS.md`.
+
 ## Scientific objectives
 
 - Build a trustworthy, provenance-rich evidence base for plastic-degrading

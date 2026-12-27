@@ -8,7 +8,12 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
+      # SemVer-like tags only (vX.Y.Z with optional pre-release suffix,
+      # e.g. v1.0.0rc1). A bare "v1" tag (pushed 2026-12-27) fired this
+      # workflow and failed the tag<->version validation below; the
+      # narrowed pattern makes that class of mistake a no-op. The
+      # validation step remains the authoritative check.
+      - "v*.*.*"
 
 permissions:
   contents: write
