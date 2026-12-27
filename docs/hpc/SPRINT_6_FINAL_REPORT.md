@@ -184,12 +184,44 @@ only live literature source; multi-node HPC unverified.
 
 | Capability | Planned | Implemented | Unit-tested | Integration-tested | Real-data-tested | Scientifically benchmarked |
 |---|---|---|---|---|---|---|
-| EI / cost-aware / committee-v2 / gap-v2 acquisition | | ✅ | ✅ | ✅ (service+pool) | ❌ (no corpus) | ❌ |
+| EI / cost-aware / committee-v2 / gap-v2 acquisition | | ✅ | ✅ | ✅ (service+pool) | ✅ Kaggle tpa_release retrospective (mixed, noise-dominated) | ❌ (no win claimed) |
 | Batch constraints (cluster cap, cost budget) | | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Simulator v2 + isolation | | ✅ | ✅ | ✅ (persisted evals) | ❌ inconclusive on real | ❌ (fixture ≈ random) |
+| Simulator v2 + isolation | | ✅ | ✅ | ✅ (persisted evals) | ✅ estimable on Kaggle tpa_release (190 rows) | ❌ (final MAE mixed vs random) |
 | Research cycle stages | | ✅ | ✅ | ✅ (orchestrator suites) | ❌ | ❌ |
 | Iteration manager + budgets | | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Plateau detection / self-improvement proposals | | ✅ | ✅ | ✅ | ❌ | ❌ |
-| HPC workload submission (local) | | ✅ | ✅ | ✅ | ✅ local only | ❌ (GPU/cluster unverified) |
+| HPC workload submission (local) | | ✅ | ✅ | ✅ | ✅ local + Kaggle 2×T4 embeddings measured | ❌ (multi-node/GPU benchmark arms unverified) |
 | Reports + iteration comparison | | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Dashboard research centre / AL laboratory | | ✅ | build ✅ | API ✅ | ❌ | ❌ |
+
+
+## 20. Addendum (2026-12-27): Kaggle real-data verification run
+
+After the Sprint 6 merge, the full staged Kaggle run
+(`docs/runbooks/KAGGLE_T4_TESTING_GUIDE.md`) completed on 2× Tesla T4:
+
+- **Corpus:** PAZy assay import 12,201 records, 0 errors
+  (see `docs/science/REAL_DATA_BASELINE.md` for mapping/condition counts).
+- **Embeddings:** 317 proteins embedded with ESM2-650M on CUDA
+  (execution `9807f78b…`, 0 failed) after PAZy REST sequence merge.
+- **Dataset/training:** `tpa_release` 190 obs / 41 proteins /
+  31 publications; grouped-split OOF R² ≤ 0 for ridge/HGB/RF under both
+  `sequence_cluster` and `combined_strict` — no generalization claim.
+- **AL benchmark:** `ea04857098edc3c9` (27 evaluations) estimable on
+  real data; all strategies beat random on normalized AUC,
+  `knowledge_gap` best final MAE, several strategies worse than random
+  on final MAE — directional only, no win claimed.
+- **HPC:** quick suite reports `gpu: hardware_visible_not_benchmarked`,
+  `multi_node: unavailable`; measured GPU evidence is the embedding
+  run itself (see `docs/hpc/PERFORMANCE_BENCHMARKS.md`).
+- **Live fixes with regression tests:** `e516ac2` (init before import),
+  `c894fd3` (UniProt-attributed accession harvest + Stage-3 sync),
+  `3c22d99` (nested PAZy `strain` object), `39d4dea` (duplicate
+  accession across PAZy entries), `3166e07` (categorical-condition
+  classification by construction).
+
+Capability-matrix updates above supersede the §17/§18 statements that
+the real-data benchmark was inconclusive/absent; multi-node Slurm
+remains unverified. Unchanged governance: predictions were never
+promoted to labels, failed runs are retained, and no eligibility gate
+was relaxed at any point.

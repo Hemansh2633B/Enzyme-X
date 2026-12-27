@@ -52,3 +52,38 @@ regression-training scaling, hyperparameter-trial throughput,
 end-to-end workflow wall time. Each must record host discovery +
 repetitions + variability; first-use spawn overhead is warmed up and
 excluded from steady-state timings.
+
+
+## Measured 2026-12-27 (Kaggle 2× Tesla T4)
+
+Host discovery (`enzyme-x hpc hardware --json`, Stage 6 summary):
+2× NVIDIA Tesla T4 (15,360 MiB each, compute capability 7.5, driver
+580.178.04), CUDA 13.0 (`nvcc` 13.0.88), Intel Xeon @ 2.00 GHz,
+4 logical cores, 33,658,019,840 B RAM (cgroup limit 32,212,254,720 B),
+disk 20,957,446,144 B total / 16,967,467,008 B free, Python 3.13.16,
+torch 2.11.0+cu130. `recommended_profile: multi_gpu`. No Slurm,
+containers, workflow engines, or bioinformatics tools detected
+(all `null`, reported not assumed).
+
+### Quick benchmark suite (`hpc benchmark --quick`)
+
+| Arm | Status on Kaggle |
+|---|---|
+| cpu_scaling | `synthetic_cpu_numeric_chunks` (plumbing) |
+| embedding_throughput | `fixture_embedding_shard` (plumbing) |
+| gpu | `hardware_visible_not_benchmarked` |
+| multi_node | `unavailable` |
+
+Report: `<data_dir>/hpc/reports/benchmark_suite.json` (2.6 KiB).
+The quick suite does **not** measure a GPU arm even with 2×T4 visible —
+recorded as-is; no throughput figure is claimed from it.
+
+### Real GPU workload measured this session
+
+ESM2 embedding generation (Stage 3): `facebook/esm2_t33_650M_UR50D`,
+fp16 on CUDA, **317 proteins embedded, 0 failed**, single execution
+`9807f78b-4a75-4692-9d23-8e0c10522d14`. This is the first measured
+real-model GPU inference in this project (sandbox had no GPU). A
+per-protein throughput figure is not quoted: weights were cached and
+the run completed within the same minute as model load, so a precise
+steady-state rate was not isolated.
