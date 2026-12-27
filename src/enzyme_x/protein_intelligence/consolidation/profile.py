@@ -34,17 +34,27 @@ def build_profile(
     embeddings: Iterable[dict[str, Any]] | None = None,
     structures: Iterable[dict[str, Any]] | None = None,
     feature_sets: Iterable[dict[str, Any]] | None = None,
+    structural_features: Iterable[dict[str, Any]] | None = None,
+    interaction_hypotheses: Iterable[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     descriptor_rows = [f.model_dump(mode="json") for f in (descriptors or [])]
+    categories: dict[str, Any] = {
+        FeatureCategory.SEQUENCE_DESCRIPTOR.value: descriptor_rows,
+        FeatureCategory.PROTEIN_EMBEDDING.value: list(embeddings or []),
+        FeatureCategory.STRUCTURAL_DESCRIPTOR.value: list(structures or []),
+    }
+    # Sprint 2/3: structural-feature sets and interaction hypotheses are
+    # separate, labelled categories (added only when supplied so legacy
+    # profile shapes are unchanged).
+    if structural_features is not None:
+        categories["structural_features"] = list(structural_features)
+    if interaction_hypotheses is not None:
+        categories["interaction_hypotheses"] = list(interaction_hypotheses)
     return {
         "profile_version": PROFILE_VERSION,
         "feature_schema_version": FEATURE_SCHEMA_VERSION,
         "protein": protein,
-        "categories": {
-            FeatureCategory.SEQUENCE_DESCRIPTOR.value: descriptor_rows,
-            FeatureCategory.PROTEIN_EMBEDDING.value: list(embeddings or []),
-            FeatureCategory.STRUCTURAL_DESCRIPTOR.value: list(structures or []),
-        },
+        "categories": categories,
         "sequence_validation": validation,
         "feature_sets": list(feature_sets or []),
         "scientific_notes": [

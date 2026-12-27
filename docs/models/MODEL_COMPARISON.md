@@ -1,5 +1,10 @@
 # Model Comparison
 
+> Sprint 2/3 supersedes the capability framing here: see
+> FOUNDATION_MODEL_COMPARISON.md (representations) and
+> STRUCTURE_MODEL_COMPARISON.md (structure). This page's environment
+> measurement table below remains accurate and is retained.
+
 ## Measured in this environment
 
 | Model | Executed? | Evidence |

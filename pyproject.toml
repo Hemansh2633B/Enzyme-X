@@ -90,6 +90,18 @@ openfold3 = [
     # deliberately NOT part of `all`/`full`.
     "openfold3>=0.5,<1.0",
 ]
+esm = [
+    # Biohub `esm` package: ESMC embeddings, ESMFold2 structure
+    # prediction, ESM3-open. Pulls its own torch build (~5 GB), so it is
+    # deliberately NOT part of `all`/`full` — install in an isolated
+    # environment per docs/models/MODEL_INSTALLATION.md.
+    "esm>=3.0",
+]
+chai = [
+    # Chai-1 complex-structure hypotheses (Apache-2.0, subprocess CLI).
+    # Requires Linux + CUDA/bf16 GPU; weights download on first use.
+    "chai_lab==0.6.1",
+]
 dashboard = [
     # The dashboard frontend is built with Node/Vite and served as static
     # assets; there are intentionally no Python dependencies for it, so

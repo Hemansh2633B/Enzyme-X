@@ -131,6 +131,60 @@ class Settings(BaseSettings):
         default=3600.0, description="Timeout for OpenFold3/Boltz subprocess runs"
     )
 
+    # Sprint 2/3 foundation/structure/interaction providers (all optional).
+    esmc_model_id: str | None = Field(
+        default=None,
+        description="Biohub ESMC repo id (e.g. biohub/ESMC-300M); None uses registry default",
+    )
+    esmc_revision: str | None = Field(
+        default=None, description="Pinned ESMC checkpoint revision; None = latest"
+    )
+    esm3_model_id: str | None = Field(
+        default=None,
+        description="ESM3 model identifier (e.g. esm3-open); None uses registry default",
+    )
+    esmfold2_model_id: str | None = Field(
+        default=None,
+        description="Biohub ESMFold2 repo id (biohub/ESMFold2-Fast default in registry)",
+    )
+    alphafold3_path: str | None = Field(
+        default=None, description="Path to AlphaFold3 runner (official repo; never bundled)"
+    )
+    alphafold3_model_dir: str | None = Field(
+        default=None,
+        description="Path to operator-supplied AF3 model parameters (request-gated; never bundled)",
+    )
+    alphafold3_db_dir: str | None = Field(
+        default=None, description="Path to AF3 genetic databases (operator-provisioned)"
+    )
+    chai_lab_path: str | None = Field(
+        default=None, description="Path to chai-lab executable (default: from PATH)"
+    )
+    foldseek_path: str | None = Field(
+        default=None, description="Path to foldseek executable (default: from PATH)"
+    )
+    dssp_path: str | None = Field(
+        default=None, description="Path to mkdssp executable (default: dssp/mkdssp from PATH)"
+    )
+    freesasa_path: str | None = Field(
+        default=None, description="Path to freesasa executable (default: from PATH)"
+    )
+    hmmsearch_path: str | None = Field(
+        default=None, description="Path to hmmsearch executable (default: from PATH)"
+    )
+    interproscan_path: str | None = Field(
+        default=None, description="Path to interproscan.sh executable (default: from PATH)"
+    )
+    bionemo_endpoint: str | None = Field(
+        default=None,
+        description="BioNeMo NIM base URL (env-only; no URL is bundled in code)",
+    )
+    bionemo_api_key_env: str | None = Field(
+        default=None,
+        description="Name of the environment variable holding the BioNeMo API key (never the key)",
+    )
+    bionemo_timeout_seconds: float = Field(default=120.0, description="BioNeMo request timeout")
+
     # Prediction / regression (Phase 3). All optional; CPU-only by design.
     prediction_random_seed: int = Field(default=42, description="Seed for splits and training")
 

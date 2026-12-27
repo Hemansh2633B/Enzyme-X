@@ -64,3 +64,47 @@ enzyme-x doctor --check-protein-models
 Reports torch/transformers/Bio/numpy presence, configured model +
 revision pinning, and derived-directory readiness. **Never downloads** —
 safe for CI/support bundles.
+
+
+## Sprint 2/3 commands
+
+Foundation-model and structural-tooling commands added in Sprint 2/3
+(all probes are download-free; unknown keys/engines fail with exit code 1
+and actionable messages):
+
+```bash
+# Model registry (typed cards, licences, readiness)
+enzyme-x models list
+enzyme-x models show esmc-300m
+enzyme-x models probe esmc-300m        # JSON; ready/configured/dependencies
+enzyme-x models probe                  # all models
+enzyme-x models install-info esmfold2-fast
+
+# Structure prediction (multi-engine; seeds recorded in provenance)
+enzyme-x structures predict <id> --engine openfold3 --seeds 1,2
+enzyme-x structures predict <id> --engine esmfold2-fast --seeds 1 --device cuda
+enzyme-x structures predict <id> --engine esmfold2 --device cuda
+enzyme-x structures predict <id> --engine alphafold3 --seeds 1
+
+# Structural features + search
+enzyme-x structures features <id> --source rcsb_pdb --external-id 1ABC \
+    --model-version <ver> --dssp --freesasa
+enzyme-x structures foldseek <structure-pdb-path> --db <db-dir>
+
+# Interactions (hypotheses; Boltz-2 default, Chai-1 gated)
+enzyme-x interactions predict <id> --smiles CCO --engine boltz2
+enzyme-x interactions predict <id> --smiles CCO --engine chai1
+enzyme-x interactions predict <id> --partner-protein <id2> --engine chai1
+
+# Multimodal profile
+enzyme-x intelligence multimodal <id> [--output profile.json]
+```
+
+## Sprint 2/3 API endpoints
+
+```
+GET  /api/v1/models/{model_key}              # typed card + probe (404 if unknown)
+GET  /api/v1/tools/status                    # binary/tool availability map
+GET  /api/v1/proteins/{id}/multimodal        # grouped multimodal profile
+POST /api/v1/proteins/{id}/structures/features   # structural feature extraction
+```

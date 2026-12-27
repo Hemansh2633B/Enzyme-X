@@ -336,6 +336,39 @@ class ProteinIntelligenceService:
             return config
         return config.model_copy(update={"structure_tokens": sequence_tokens})
 
+    def _make_adapter(self, config: EmbeddingModelConfig) -> ProteinEmbeddingModel:
+        """Create an embedding adapter, zoo-aware for Sprint 2/3 models.
+
+        ESMC/ESM3/BioNeMo keys route through the model zoo; established
+        ESM-2/ProtT5/SaProt/fixture adapters stay in the embeddings
+        registry (no behaviour change for existing models).
+        """
+        name = (config.model_name or "").lower()
+        if name.startswith("esmc-") or name in {"esm3-open", "bionemo-esm2", "bionemo-esm1nv"}:
+            from enzyme_x.model_zoo.registry import create_adapter as _zoo_create
+
+            return _zoo_create(name, config)  # type: ignore[return-value]
+        return create_embedding_model(config.model_name, config)
+
+    def _reuse_outcome(
+        self, protein: Protein, existing: Any, digest: str, cache_key: str
+    ) -> dict[str, Any]:
+        """Outcome dict for a cache hit (shared by singular + batch paths)."""
+        return {
+            "embedding_id": existing.id,
+            "protein_id": protein.id,
+            "sequence_sha256": digest,
+            "cache_key": cache_key,
+            "created": False,
+            "reused": True,
+            "dimension": existing.dimension,
+            "artifact_path": existing.artifact_path,
+            "artifact_checksum": existing.artifact_checksum,
+            "model_name": existing.model_name,
+            "model_revision": existing.model_revision,
+            "model_type": existing.model_type,
+        }
+
     def generate_embedding(
         self,
         identifier: str,
@@ -359,7 +392,7 @@ class ProteinIntelligenceService:
             raise DataValidationError(f"protein {identifier} sequence is invalid: {report.errors}")
         active_config = config or EmbeddingModelConfig.from_settings(self.settings)
         active_config = self._apply_saprot_tokens(active_config, protein, normalized)
-        adapter = model or create_embedding_model(active_config.model_name, active_config)
+        adapter = model or self._make_adapter(active_config)
         metadata = adapter.load()
         cache_key, components = self._cache_key(
             sequence_sha=digest, config=active_config, metadata=metadata
@@ -368,27 +401,44 @@ class ProteinIntelligenceService:
         if existing is not None and not force:
             artifact_abs = self._resolve_artifact(existing.artifact_path)
             if artifact_abs is not None and artifact_abs.exists():
-                return {
-                    "embedding_id": existing.id,
-                    "protein_id": protein.id,
-                    "sequence_sha256": digest,
-                    "cache_key": cache_key,
-                    "created": False,
-                    "reused": True,
-                    "dimension": existing.dimension,
-                    "artifact_path": existing.artifact_path,
-                    "artifact_checksum": existing.artifact_checksum,
-                    "model_name": existing.model_name,
-                    "model_revision": existing.model_revision,
-                    "model_type": existing.model_type,
-                }
+                return self._reuse_outcome(protein, existing, digest, cache_key)
         result = adapter.embed_sequence(normalized)
+        return self._persist_embedding(
+            protein=protein,
+            normalized=normalized,
+            digest=digest,
+            cache_key=cache_key,
+            components=components,
+            existing=existing,
+            result=result,
+            metadata=metadata,
+            config=active_config,
+        )
+
+    def _persist_embedding(
+        self,
+        *,
+        protein: Protein,
+        normalized: str,
+        digest: str,
+        cache_key: str,
+        components: dict[str, Any],
+        existing: Any,
+        result: Any,
+        metadata: Any,
+        config: EmbeddingModelConfig,
+    ) -> dict[str, Any]:
+        """Store one computed embedding (create or force-refresh in place).
+
+        Extracted verbatim from the original singular path so the batched
+        engine persists through exactly the same identity/provenance logic.
+        """
         stored = self.embedding_store.save(
             sequence=normalized,
             result=result,
             metadata=metadata,
-            config={**active_config.as_dict(), "cache_key_components": components},
-            save_residue_embeddings=active_config.save_residue_embeddings,
+            config={**config.as_dict(), "cache_key_components": components},
+            save_residue_embeddings=config.save_residue_embeddings,
         )
         resolved_layer = result.layer_index
         if resolved_layer is None and metadata.num_layers:
@@ -402,17 +452,17 @@ class ProteinIntelligenceService:
             existing.artifact_path = stored["pooled_relative_path"]
             existing.artifact_checksum = stored["pooled_checksum"]
             existing.residue_artifact_path = stored.get("residue_relative_path")
-            existing.dtype = metadata.dtype or active_config.dtype
-            existing.device = metadata.device or active_config.device
+            existing.dtype = metadata.dtype or config.dtype
+            existing.device = metadata.device or config.device
             existing.is_chunked = result.is_chunked
             existing.windowing = {
                 "boundaries": stored["window_boundaries"],
                 "is_chunked": result.is_chunked,
                 "aggregation": "mean across overlapping windows (no double-counting)",
-                "parameters": active_config.windowing_parameters(),
+                "parameters": config.windowing_parameters(),
             }
             existing.model_metadata = metadata.model_dump(mode="json")
-            existing.configuration = active_config.as_dict()
+            existing.configuration = config.as_dict()
             self.session.commit()
             return {
                 "embedding_id": existing.id,
@@ -447,17 +497,17 @@ class ProteinIntelligenceService:
             artifact_path=stored["pooled_relative_path"],
             artifact_checksum=stored["pooled_checksum"],
             residue_artifact_path=stored.get("residue_relative_path"),
-            dtype=metadata.dtype or active_config.dtype,
-            device=metadata.device or active_config.device,
+            dtype=metadata.dtype or config.dtype,
+            device=metadata.device or config.device,
             is_chunked=result.is_chunked,
             windowing={
                 "boundaries": stored["window_boundaries"],
                 "is_chunked": result.is_chunked,
                 "aggregation": "mean across overlapping windows (no double-counting)",
-                "parameters": active_config.windowing_parameters(),
+                "parameters": config.windowing_parameters(),
             },
             model_metadata=metadata.model_dump(mode="json"),
-            configuration=active_config.as_dict(),
+            configuration=config.as_dict(),
         )
         self.session.add(row)
         self.session.flush()
@@ -497,6 +547,238 @@ class ProteinIntelligenceService:
         force: bool = False,
         execution: ModelExecution | None = None,
     ) -> dict[str, Any]:
+        """Batched, resumable embedding generation (Sprint 2/3 engine).
+
+        Resolves/validates every identifier, serves cache hits without
+        recompute, then embeds all misses through the length-bucketed
+        batch engine (``adapter.embed_batch`` per bucket with per-record
+        isolation). SaProt keeps the legacy sequential path because its
+        per-protein structure-token config changes cache identity per
+        item. Return shape matches the legacy sequential implementation.
+        """
+        from enzyme_x.protein_intelligence.embeddings.batch import (
+            EmbeddingBatchItem,
+            run_embedding_batches,
+        )
+
+        probe_config = config or EmbeddingModelConfig.from_settings(self.settings)
+        if (probe_config.model_name or "").lower().startswith("saprot"):
+            return self._generate_embeddings_batch_sequential(
+                identifiers, model=model, config=probe_config, force=force, execution=execution
+            )
+        active_config = self._saprot_batch_tokens(probe_config, identifiers)
+        adapter = model or self._make_adapter(active_config)
+        if execution is None:
+            execution = ModelExecution(
+                model_name=active_config.model_name,
+                model_id=active_config.model_id,
+                device=active_config.device,
+                dtype=active_config.dtype,
+                status=ModelExecutionStatus.RUNNING.value,
+                input_count=len(identifiers),
+                configuration=active_config.as_dict(),
+                software_versions=_software_versions(),
+                started_at=_utcnow(),
+                log=[],
+            )
+            self.session.add(execution)
+        else:
+            execution.status = ModelExecutionStatus.RUNNING.value
+            execution.model_name = active_config.model_name
+            execution.model_id = active_config.model_id
+            execution.device = active_config.device
+            execution.dtype = active_config.dtype
+            execution.input_count = len(identifiers)
+            execution.configuration = active_config.as_dict()
+            execution.software_versions = _software_versions()
+            execution.started_at = execution.started_at or _utcnow()
+            execution.log = execution.log or []
+        self.session.commit()
+        self.session.refresh(execution)
+
+        results_by_index: dict[int, dict[str, Any]] = {}
+        errors: list[str] = []
+        plan_info: dict[str, Any] = {}
+        try:
+            try:
+                metadata = adapter.load()
+            except Exception as exc:
+                execution.status = ModelExecutionStatus.FAILED.value
+                execution.error = str(exc)[:2000]
+                execution.ended_at = _utcnow()
+                self.session.commit()
+                raise
+            # Phase 1: resolve + validate + cache-check every identifier.
+            misses: list[EmbeddingBatchItem] = []
+            pending: dict[int, dict[str, Any]] = {}
+            for index, identifier in enumerate(identifiers):
+                try:
+                    protein = self.get_protein(identifier)
+                    normalized, digest = self._normalized_sequence(protein)
+                    if not normalized or not digest:
+                        raise DataValidationError(f"protein {identifier} has no sequence to embed")
+                    report = validate_sequence(protein.sequence, protein_id=protein.id)
+                    if report.status is SequenceValidationStatus.INVALID:
+                        raise DataValidationError(
+                            f"protein {identifier} sequence is invalid: {report.errors}"
+                        )
+                    cache_key, components = self._cache_key(
+                        sequence_sha=digest, config=active_config, metadata=metadata
+                    )
+                    existing = self.repo.embedding_by_cache_key(cache_key)
+                    if existing is not None and not force:
+                        artifact_abs = self._resolve_artifact(existing.artifact_path)
+                        if artifact_abs is not None and artifact_abs.exists():
+                            reused = self._reuse_outcome(protein, existing, digest, cache_key)
+                            results_by_index[index] = reused
+                            execution.success_count += 1
+                            execution.log = list(execution.log or []) + [
+                                {
+                                    "protein": identifier,
+                                    "status": "reused",
+                                    "embedding_id": reused["embedding_id"],
+                                }
+                            ]
+                            self.session.commit()
+                            continue
+                    misses.append(
+                        EmbeddingBatchItem(key=identifier, sequence=normalized, index=index)
+                    )
+                    pending[index] = {
+                        "protein": protein,
+                        "normalized": normalized,
+                        "digest": digest,
+                        "cache_key": cache_key,
+                        "components": components,
+                        "existing": existing,
+                    }
+                except Exception as exc:  # noqa: BLE001 - per-record isolation
+                    self.session.rollback()
+                    execution = self.repo.execution_by_id(execution.id) or execution
+                    execution.failed_count += 1
+                    errors.append(f"{identifier}: {exc}")
+                    execution.log = list(execution.log or []) + [
+                        {"protein": identifier, "status": "failed", "error": str(exc)}
+                    ]
+                    logger.warning("embedding failed for %s: %s", identifier, exc)
+                    self.session.commit()
+            # Phase 2: batched inference over misses (order preserved).
+            outcomes, plan = run_embedding_batches(
+                adapter,
+                misses,
+                batch_size=active_config.batch_size,
+                max_residues_per_batch=active_config.batch_size
+                * max(1, active_config.max_residues_per_window),
+            )
+            plan_info = plan.as_dict()
+            for outcome in outcomes:
+                entry = pending[outcome.index]
+                identifier = outcome.key
+                if outcome.error is not None or outcome.result is None:
+                    execution.failed_count += 1
+                    errors.append(f"{identifier}: {outcome.error}")
+                    execution.log = list(execution.log or []) + [
+                        {
+                            "protein": identifier,
+                            "status": "failed",
+                            "error": outcome.error,
+                            "batch_id": outcome.batch_id,
+                        }
+                    ]
+                    self.session.commit()
+                    continue
+                try:
+                    # Identical sequences in one batch share a cache key: an
+                    # earlier item may have just created the row (the legacy
+                    # sequential loop reused it via its per-item cache check).
+                    existing_now = self.repo.embedding_by_cache_key(entry["cache_key"])
+                    if existing_now is not None and not force:
+                        artifact_abs = self._resolve_artifact(existing_now.artifact_path)
+                        if artifact_abs is not None and artifact_abs.exists():
+                            stored_outcome = self._reuse_outcome(
+                                entry["protein"],
+                                existing_now,
+                                entry["digest"],
+                                entry["cache_key"],
+                            )
+                        else:
+                            stored_outcome = self._persist_embedding(
+                                protein=entry["protein"],
+                                normalized=entry["normalized"],
+                                digest=entry["digest"],
+                                cache_key=entry["cache_key"],
+                                components=entry["components"],
+                                existing=existing_now,
+                                result=outcome.result,
+                                metadata=metadata,
+                                config=active_config,
+                            )
+                    else:
+                        stored_outcome = self._persist_embedding(
+                            protein=entry["protein"],
+                            normalized=entry["normalized"],
+                            digest=entry["digest"],
+                            cache_key=entry["cache_key"],
+                            components=entry["components"],
+                            existing=existing_now or entry["existing"],
+                            result=outcome.result,
+                            metadata=metadata,
+                            config=active_config,
+                        )
+                    results_by_index[outcome.index] = stored_outcome
+                    execution.success_count += 1
+                    execution.log = list(execution.log or []) + [
+                        {
+                            "protein": identifier,
+                            "status": "reused" if stored_outcome["reused"] else "created",
+                            "embedding_id": stored_outcome["embedding_id"],
+                            "batch_id": outcome.batch_id,
+                            "batched": outcome.batched,
+                        }
+                    ]
+                except Exception as exc:  # noqa: BLE001 - per-record isolation
+                    self.session.rollback()
+                    execution = self.repo.execution_by_id(execution.id) or execution
+                    execution.failed_count += 1
+                    errors.append(f"{identifier}: {exc}")
+                    execution.log = list(execution.log or []) + [
+                        {"protein": identifier, "status": "failed", "error": str(exc)}
+                    ]
+                    logger.warning("embedding failed for %s: %s", identifier, exc)
+                self.session.commit()
+        finally:
+            adapter.close()
+            if execution.status == ModelExecutionStatus.RUNNING.value:
+                execution.ended_at = _utcnow()
+                if execution.failed_count and execution.success_count:
+                    execution.status = ModelExecutionStatus.PARTIAL.value
+                elif execution.failed_count:
+                    execution.status = ModelExecutionStatus.FAILED.value
+                    execution.error = "; ".join(errors)[:2000]
+                else:
+                    execution.status = ModelExecutionStatus.COMPLETED.value
+                self.session.commit()
+        results = [results_by_index[i] for i in sorted(results_by_index)]
+        return {
+            "execution_id": execution.id,
+            "status": execution.status,
+            "input_count": execution.input_count,
+            "success_count": execution.success_count,
+            "failed_count": execution.failed_count,
+            "errors": errors,
+            "results": results,
+            "batch_plan": plan_info,
+        }
+
+    def _generate_embeddings_batch_sequential(
+        self,
+        identifiers: list[str],
+        *,
+        model: ProteinEmbeddingModel | None = None,
+        config: EmbeddingModelConfig | None = None,
+        force: bool = False,
+        execution: ModelExecution | None = None,
+    ) -> dict[str, Any]:
         """Resumable batch: completed work is reused, failures are isolated.
 
         ``execution`` may be supplied (e.g. pre-created as ``queued`` by the
@@ -504,7 +786,7 @@ class ProteinIntelligenceService:
         """
         active_config = config or EmbeddingModelConfig.from_settings(self.settings)
         active_config = self._saprot_batch_tokens(active_config, identifiers)
-        adapter = model or create_embedding_model(active_config.model_name, active_config)
+        adapter = model or self._make_adapter(active_config)
         if execution is None:
             execution = ModelExecution(
                 model_name=active_config.model_name,
@@ -869,6 +1151,289 @@ class ProteinIntelligenceService:
             "chains": [dict(c) for c in chain_results],
         }
 
+    # -- structural feature engine (Sprint 2/3 Phase H) ------------------------
+
+    def _structure_path(self, row: Any) -> Path:
+        """Resolve a stored structure's coordinate file (mirrors analyze)."""
+        if not row.coordinate_path:
+            raise StructureError("structure has no coordinate file; download/predict it first")
+        path = (
+            self.settings.structures_dir / row.coordinate_path
+            if not Path(row.coordinate_path).is_absolute()
+            else Path(row.coordinate_path)
+        )
+        if not path.exists():
+            alt = self.structure_store.root / row.coordinate_path
+            if alt.exists():
+                return alt
+            raise StructureError(f"coordinate file missing on disk: {row.coordinate_path}")
+        return path
+
+    def resolve_structure_file(
+        self,
+        identifier: str,
+        *,
+        source: str,
+        external_id: str,
+        model_version: str | None = None,
+    ) -> dict[str, Any]:
+        """Resolve a stored structure to its on-disk coordinate file."""
+        protein = self.get_protein(identifier)
+        row = self.repo.structure_by_external(source, external_id, model_version)
+        if row is None:
+            raise NotFoundError("ProteinStructure", f"{source}:{external_id}")
+        return {
+            "protein_id": protein.id,
+            "structure_id": row.id,
+            "source": row.source,
+            "external_id": row.external_id,
+            "classification": row.classification,
+            "model_version": row.model_version,
+            "coordinate_checksum": row.coordinate_checksum,
+            "path": str(self._structure_path(row)),
+        }
+
+    def extract_structural_features(
+        self,
+        identifier: str,
+        *,
+        source: str,
+        external_id: str,
+        model_version: str | None = None,
+        run_dssp: bool = False,
+        run_freesasa: bool = False,
+    ) -> dict[str, Any]:
+        """Compute + store versioned structural features for one structure.
+
+        Experimental and predicted structures produce distinct feature
+        sets (per-structure schema versions). DSSP/FreeSASA layers run
+        only when requested *and* the binary is available; unavailable
+        tools degrade to explicit warnings, never fabricated values.
+        """
+        from enzyme_x.protein_intelligence.structures.features import (
+            STRUCTURAL_FEATURES_VERSION,
+            compute_structural_features,
+            feature_artifact_checksum,
+            feature_artifact_payload,
+            structural_feature_schema_version,
+        )
+        from enzyme_x.protein_intelligence.structures.tools import (
+            run_dssp as _run_dssp_binary,
+        )
+        from enzyme_x.protein_intelligence.structures.tools import (
+            run_freesasa as _run_freesasa_binary,
+        )
+
+        protein = self.get_protein(identifier)
+        normalized, digest = self._normalized_sequence(protein)
+        if not normalized or not digest:
+            raise DataValidationError(f"protein {identifier} has no sequence for mapping")
+        row = self.repo.structure_by_external(source, external_id, model_version)
+        if row is None:
+            raise NotFoundError("ProteinStructure", f"{source}:{external_id}")
+        path = self._structure_path(row)
+        checksum = row.coordinate_checksum or hashlib.sha256(path.read_bytes()).hexdigest()
+        warnings: list[str] = []
+        dssp_result: dict[str, Any] | None = None
+        freesasa_result: dict[str, Any] | None = None
+        if run_dssp:
+            try:
+                dssp_result = _run_dssp_binary(path, settings=self.settings)
+            except Exception as exc:  # noqa: BLE001 - recorded, never fabricated
+                warnings.append(f"DSSP requested but unavailable/failed: {exc}")
+        if run_freesasa:
+            try:
+                freesasa_result = _run_freesasa_binary(path, settings=self.settings)
+            except Exception as exc:  # noqa: BLE001
+                warnings.append(f"FreeSASA requested but unavailable/failed: {exc}")
+        computed = compute_structural_features(
+            structure_path=path,
+            classification=row.classification,
+            target_sequence=normalized,
+            sequence_sha256=digest,
+            dssp_result=dssp_result,
+            freesasa_result=freesasa_result,
+        )
+        computed["warnings"] = [*warnings, *computed.get("warnings", [])]
+        schema_version = structural_feature_schema_version(
+            source=row.source, coordinate_checksum=checksum
+        )
+        text, _payload = feature_artifact_payload(
+            protein_id=protein.id,
+            sequence_sha256=digest,
+            schema_version=schema_version,
+            structure_source=row.source,
+            external_id=row.external_id,
+            coordinate_checksum=checksum,
+            classification=row.classification,
+            computed=computed,
+        )
+        artifact_dir = self.settings.feature_sets_dir / digest
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        artifact_path = artifact_dir / f"structural_{row.source}_{checksum[:12]}.json"
+        tmp = artifact_path.with_suffix(".tmp.json")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(artifact_path)
+        artifact_checksum = feature_artifact_checksum(text)
+        relative = str(artifact_path.relative_to(self.settings.data_dir))
+        existing = self.repo.feature_set(
+            protein.id,
+            digest,
+            schema_version,
+            FeatureCategory.STRUCTURAL_DESCRIPTOR.value,
+        )
+        metadata = {
+            "structure": {
+                "id": row.id,
+                "source": row.source,
+                "external_id": row.external_id,
+                "model_version": row.model_version,
+                "coordinate_checksum_sha256": checksum,
+            },
+            "classification": row.classification,
+            "confidence_kind": computed["confidence_kind"],
+            "tools_used": computed["tools_used"],
+            "warnings": computed["warnings"],
+        }
+        if existing is None:
+            feature_row = ProteinFeatureSet(
+                protein_id=protein.id,
+                sequence_sha256=digest,
+                feature_schema_version=schema_version,
+                category=FeatureCategory.STRUCTURAL_DESCRIPTOR.value,
+                artifact_path=relative,
+                artifact_checksum=artifact_checksum,
+                descriptor_count=len(computed["descriptors"]),
+                extraction_software_version=STRUCTURAL_FEATURES_VERSION,
+                metadata_=metadata,
+            )
+            self.session.add(feature_row)
+            self.session.flush()
+            self._provenance(
+                "protein_feature_set", feature_row.id, "enzyme-x-structural-features", metadata
+            )
+            self.session.commit()
+            feature_set_id = feature_row.id
+        else:
+            existing.artifact_path = relative
+            existing.artifact_checksum = artifact_checksum
+            existing.descriptor_count = len(computed["descriptors"])
+            existing.metadata_ = metadata
+            self.session.commit()
+            feature_set_id = existing.id
+        return {
+            "protein_id": protein.id,
+            "structure_id": row.id,
+            "source": row.source,
+            "external_id": row.external_id,
+            "classification": row.classification,
+            "feature_schema_version": schema_version,
+            "feature_set_id": feature_set_id,
+            "descriptor_count": len(computed["descriptors"]),
+            "descriptor_values": computed["descriptor_values"],
+            "confidence_kind": computed["confidence_kind"],
+            "coverage": computed["coverage"],
+            "identical_coverage": computed["identical_coverage"],
+            "residue_count": len(computed["residues"]),
+            "tools_used": computed["tools_used"],
+            "warnings": computed["warnings"],
+            "artifact_path": relative,
+            "artifact_checksum": artifact_checksum,
+        }
+
+    def get_multimodal_profile(self, identifier: str) -> dict[str, Any]:
+        """Grouped multimodal profile (Phase I): modalities stay separate.
+
+        Embeddings are keyed by model, structural feature sets stay tied
+        to their structure/classification, and interaction hypotheses are
+        labelled computational. Missing modalities report as absent.
+        """
+        from enzyme_x.protein_intelligence.consolidation.multimodal import (
+            assemble_multimodal_profile,
+        )
+
+        protein = self.get_protein(identifier)
+        normalized, digest = self._normalized_sequence(protein)
+        _ = normalized
+        descriptors = [f.model_dump(mode="json") for f in self.get_features(identifier)]
+        embeddings_by_model: dict[str, list[dict[str, Any]]] = {}
+        for row in self.repo.embeddings_for(protein.id):
+            embeddings_by_model.setdefault(row.model_name, []).append(
+                {
+                    "id": row.id,
+                    "model_name": row.model_name,
+                    "model_id": row.model_id,
+                    "model_revision": row.model_revision,
+                    "dimension": row.dimension,
+                    "layer_index": row.layer_index,
+                    "pooling": row.pooling,
+                    "artifact_path": row.artifact_path,
+                    "artifact_checksum": row.artifact_checksum,
+                    "evidence_class": "computational_prediction",
+                }
+            )
+        structural_features: list[dict[str, Any]] = []
+        for row in self.repo.feature_sets_for(protein.id):
+            if not row.feature_schema_version.startswith("structural-features-v1"):
+                continue
+            summary: dict[str, Any] = {}
+            if row.artifact_path:
+                artifact = self.settings.data_dir / row.artifact_path
+                if artifact.exists():
+                    try:
+                        payload = json.loads(artifact.read_text(encoding="utf-8"))
+                        summary = payload.get("summary", {}) or {}
+                    except (OSError, json.JSONDecodeError):
+                        summary = {"warning": "feature artifact unreadable"}
+            structural_features.append(
+                {
+                    "feature_set_id": row.id,
+                    "feature_schema_version": row.feature_schema_version,
+                    "category": row.category,
+                    "structure": (row.metadata_ or {}).get("structure"),
+                    "classification": (row.metadata_ or {}).get("classification"),
+                    "confidence_kind": (row.metadata_ or {}).get("confidence_kind"),
+                    "descriptor_count": row.descriptor_count,
+                    "descriptor_values": summary.get("descriptor_values", {}),
+                    "warnings": summary.get("warnings", []),
+                    "artifact_path": row.artifact_path,
+                    "artifact_checksum": row.artifact_checksum,
+                }
+            )
+        interactions: list[dict[str, Any]] = []
+        for row in self.repo.structures_for(protein.id):
+            if row.source not in {"boltz2", "chai1"}:
+                continue
+            meta = row.experimental_metadata or {}
+            interactions.append(
+                {
+                    "structure_id": row.id,
+                    "external_id": row.external_id,
+                    "source": row.source,
+                    "evidence_class": "computational_prediction",
+                    "ligand_smiles": meta.get("ligand_smiles"),
+                    "partner_accession": meta.get("partner_accession"),
+                    "confidence": row.confidence_metadata or {},
+                    "affinity": meta.get("affinity"),
+                }
+            )
+        protein_dict = {
+            "id": protein.id,
+            "name": protein.name,
+            "uniprot_accession": protein.uniprot_accession,
+            "sequence_length": protein.sequence_length,
+            "sequence_sha256": digest,
+        }
+        return assemble_multimodal_profile(
+            protein=protein_dict,
+            sequence_descriptors=descriptors,
+            embeddings_by_model=embeddings_by_model,
+            structural_features=structural_features,
+            interaction_hypotheses=interactions,
+            experimental_annotations=[],
+            sequence_sha256=digest,
+        )
+
     # -- profile / models -------------------------------------------------------
     def get_profile(self, identifier: str) -> dict[str, Any]:
         protein = self.get_protein(identifier)
@@ -941,6 +1506,7 @@ class ProteinIntelligenceService:
             "sequence_sha256": digest,
             "organism": protein.organism.scientific_name if protein.organism else None,
         }
+        feature_sets_rows = list(self.repo.feature_sets_for(protein.id))
         feature_sets = [
             {
                 "id": row.id,
@@ -950,8 +1516,46 @@ class ProteinIntelligenceService:
                 "artifact_checksum": row.artifact_checksum,
                 "descriptor_count": row.descriptor_count,
             }
-            for row in self.repo.feature_sets_for(protein.id)
+            for row in feature_sets_rows
         ]
+        structural_feature_sets = [
+            {
+                "id": row.id,
+                "category": row.category,
+                "feature_schema_version": row.feature_schema_version,
+                "artifact_path": row.artifact_path,
+                "artifact_checksum": row.artifact_checksum,
+                "descriptor_count": row.descriptor_count,
+                "structure": (row.metadata_ or {}).get("structure"),
+                "classification": (row.metadata_ or {}).get("classification"),
+                "confidence_kind": (row.metadata_ or {}).get("confidence_kind"),
+            }
+            for row in feature_sets_rows
+            if row.feature_schema_version.startswith("structural-features-v1")
+        ]
+        interaction_hypotheses = []
+        for row in self.repo.structures_for(protein.id):
+            if row.source not in {"boltz2", "chai1"}:
+                continue
+            meta = row.experimental_metadata or {}
+            interaction_hypotheses.append(
+                {
+                    "structure_id": row.id,
+                    "external_id": row.external_id,
+                    "source": row.source,
+                    "model_version": row.model_version,
+                    "classification": row.classification,
+                    "evidence_class": "computational_prediction",
+                    "ligand_smiles": meta.get("ligand_smiles"),
+                    "partner_accession": meta.get("partner_accession"),
+                    "confidence": row.confidence_metadata or {},
+                    "affinity": meta.get("affinity"),
+                    "note": (
+                        "computational interaction hypothesis; not measured binding "
+                        "and not PET-degradation evidence"
+                    ),
+                }
+            )
         return build_profile(
             protein=protein_dict,
             validation=validation,
@@ -959,6 +1563,8 @@ class ProteinIntelligenceService:
             embeddings=embeddings,
             structures=structures,
             feature_sets=feature_sets,
+            structural_features=structural_feature_sets,
+            interaction_hypotheses=interaction_hypotheses,
         )
 
     def models_info(self) -> list[dict[str, Any]]:
