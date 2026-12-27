@@ -333,3 +333,57 @@ def test_official_example_ingestion_preserves_measurement_provenance(db) -> None
 
     prov = db.query(DataProvenance).filter(DataProvenance.entity_id == row.id).count()
     assert prov >= 1
+
+
+def test_upsert_protein_duplicate_accession_keeps_sequence_and_records_conflict(db) -> None:
+    """Two source entries sharing one UniProt accession (seen live on
+    PAZy IDs 21/153 -> Q6A0I4 with different sequences) must not violate
+    the UNIQUE accession constraint: the accession stays with its first
+    owner, the duplicate stub still receives its sequence, and an
+    annotation conflict is recorded."""
+    from enzyme_x.core.schemas import ProteinRecord
+    from enzyme_x.database.models import AnnotationConflict
+
+    service = IngestionService(db)
+    owner, _ = service.upsert_protein(
+        ProteinRecord(
+            name="OwnerEntry",
+            uniprot_accession="Q6A0I4",
+            sequence="AAAA",
+            source="pazy",
+            source_id="999",
+        ),
+        commit=True,
+    )
+    stub, _ = service.upsert_protein(
+        ProteinRecord(name="StubEntry", source="pazy", source_id="21"),
+        commit=True,
+    )
+    incoming_seq = "MANPYERGPNPTDALLEARSGPFSVSEENVSRLSASGFGGGTIYYPRENNTYGAVAISP"
+    updated, created = service.upsert_protein(
+        ProteinRecord(
+            name="StubEntry",
+            uniprot_accession="Q6A0I4",
+            sequence=incoming_seq,
+            source="pazy",
+            source_id="21",
+        ),
+        commit=True,
+    )
+    assert not created
+    assert updated.id == stub.id
+    # Sequence accepted even though the accession is owned elsewhere.
+    assert updated.sequence == incoming_seq
+    # Accession remains unique to the owner; duplicate stub stays unset.
+    assert updated.uniprot_accession is None
+    db.refresh(owner)
+    assert owner.uniprot_accession == "Q6A0I4"
+    conflicts = (
+        db.query(AnnotationConflict)
+        .filter(
+            AnnotationConflict.entity_id == stub.id,
+            AnnotationConflict.field == "uniprot_accession",
+        )
+        .all()
+    )
+    assert len(conflicts) == 1

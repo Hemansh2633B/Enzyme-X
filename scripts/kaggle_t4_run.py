@@ -118,14 +118,18 @@ def stage1_hardware() -> None:
 
 def stage2_data() -> None:
     exe = _enzyme_x()
+    # Fresh DBs have no tables: migrate BEFORE importing (idempotent).
+    _run([exe, "init"], check=False)
     proc = _run([exe, "prediction", "data", "import-pazy"], check=False)
     if proc.returncode != 0:
         print(
-            "PAZy download/import failed (network?). Alternatives:\n"
-            "  1) Enable Kaggle Internet (Settings → Internet ON).\n"
-            "  2) Download pazy_polymer_assays.json.gz on your machine, upload as a\n"
-            "     Kaggle Dataset, then:\n"
-            "     enzyme-x datasets import-pazy-assays /kaggle/input/<ds>/file.json.gz"
+            "PAZy import failed. Diagnose from the traceback above:\n"
+            "  - 'no such table' -> DB not migrated: run `enzyme-x init`, then retry.\n"
+            "  - network/TLS error -> enable Kaggle Internet (Settings -> Internet ON),\n"
+            "    or download pazy_polymer_assays.json.gz locally, upload as a Kaggle\n"
+            "    Dataset, then:\n"
+            "    enzyme-x datasets import-pazy-assays /kaggle/input/<ds>/file.json.gz\n"
+            "  - validation error -> original file is preserved; read its reasons."
         )
     _run([exe, "prediction", "audit"], check=False)
     _run([exe, "datasets", "audit"], check=False)
@@ -138,9 +142,18 @@ def stage2_data() -> None:
 def stage3_embeddings(limit: int) -> None:
     exe = _enzyme_x()
     _run([exe, "models", "probe", "esm2-650m"], check=False)
+    # PAZy assay import creates sequence-less protein stubs by design.
+    # Enrich sequences/accessions via PAZy REST (merges by PAZy id),
+    # then UniProt for any remaining accessioned stubs.
+    _run([exe, "sync", "pazy", "--substrate", "PET"], check=False)
+    _run([exe, "sync", "uniprot", "--limit", "2000"], check=False)
     # Bounded first run: embed up to --limit proteins with sequences.
     _run([exe, "embeddings", "generate", "--all", "--device", "cuda"], check=False)
     _run([exe, "embeddings", "status"], check=False)
+    print(
+        "CHECKPOINT: if generate says 'provide protein ids or --all', sequences are "
+        "still missing — re-run the sync lines above and check `proteins list`."
+    )
     print(
         "CHECKPOINT: execution line reports success/failed counts; embeddings are cached "
         "content-addressed, so re-runs only compute missing items. "
