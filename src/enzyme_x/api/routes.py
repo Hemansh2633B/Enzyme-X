@@ -8,6 +8,8 @@ the human-verification step of the extraction pipeline.
 
 from __future__ import annotations
 
+from pathlib import Path as _Path
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 from pydantic import Field as PydField
@@ -691,6 +693,12 @@ def hpc_hardware() -> dict:
         "containers_available": _present(hw.get("containers") or {}),
         "tools_available": _present(hw.get("tools") or {}),
         "workflow_engines_available": _present(hw.get("workflow_engines") or {}),
+        "cpu": hw.get("cpu"),
+        "memory": hw.get("memory"),
+        "gpu_runtime": hw.get("gpu_runtime"),
+        "slurm": hw.get("slurm"),
+        "recommended_profile": hw.get("recommended_profile"),
+        "unsupported_requirements": hw.get("unsupported_requirements") or [],
     }
 
 
@@ -700,6 +708,106 @@ def hpc_resource_plan() -> dict:
     from enzyme_x.hpc.hardware import resource_plan
 
     return resource_plan()
+
+
+@router.get("/hpc/resources")
+def hpc_resources(
+    workload: str = Query(default="embedding"),
+    n_items: int = Query(default=0, ge=0),
+) -> dict:
+    """Resource-aware plan for a workload on this host (read-only)."""
+    from enzyme_x.hpc.resource_planner import WORKLOAD_TYPES, plan_workload
+
+    if workload not in WORKLOAD_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown workload {workload!r}; expected one of {list(WORKLOAD_TYPES)}",
+        )
+    return plan_workload(workload, n_items=n_items)
+
+
+def _hpc_store(settings: _Settings):
+    from enzyme_x.hpc.jobs import JobStore
+
+    return JobStore(settings.data_dir / "hpc" / "jobs")
+
+
+@router.get("/hpc/jobs")
+def hpc_jobs_list(
+    settings: _Settings = Depends(_get_settings_dep),
+    limit: int = Query(default=50, ge=1, le=500),
+) -> dict:
+    """Recorded HPC job records, newest first (read-only)."""
+    from enzyme_x.hpc.monitoring import execution_report
+
+    store = _hpc_store(settings)
+    jobs = [job.to_dict() for job in store.list(limit=limit)]
+    return {
+        "jobs": jobs,
+        "count": len(jobs),
+        "by_status": store.count_by_status(),
+        "execution_report": execution_report(settings.data_dir / "hpc" / "jobs", limit=limit),
+    }
+
+
+@router.get("/hpc/jobs/{job_id}")
+def hpc_job_detail(job_id: str, settings: _Settings = Depends(_get_settings_dep)) -> dict:
+    """One job record plus its task state when locally executed."""
+
+    store = _hpc_store(settings)
+    record = store.load(job_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"unknown HPC job {job_id!r}")
+    payload = record.to_dict()
+    if record.work_dir:
+        from enzyme_x.hpc.executor import read_task_state
+
+        payload["task_state"] = read_task_state(_Path(record.work_dir).parent, record.task_id)
+    return payload
+
+
+@router.post("/hpc/jobs/{job_id}/cancel")
+def hpc_job_cancel(job_id: str, settings: _Settings = Depends(_get_settings_dep)) -> dict:
+    """Cancel a queued local job (completed jobs cannot be cancelled)."""
+    from enzyme_x.hpc.scheduler import LocalScheduler
+
+    store = _hpc_store(settings)
+    record = store.load(job_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"unknown HPC job {job_id!r}")
+    scheduler = LocalScheduler(
+        settings.data_dir / "hpc" / "jobs", settings.data_dir / "hpc" / "tasks"
+    )
+    scheduler.store = store
+    try:
+        updated = scheduler.cancel(job_id)
+    except EnzymeXError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return updated.to_dict()
+
+
+@router.get("/hpc/benchmarks")
+def hpc_benchmarks(settings: _Settings = Depends(_get_settings_dep)) -> dict:
+    """Last persisted benchmark-suite report.
+
+    Benchmarks are never executed inside an HTTP handler; run
+    `enzyme-x hpc benchmark` to produce the report this endpoint reads.
+    """
+    import json as _json
+
+    report_path = settings.data_dir / "hpc" / "reports" / "benchmark_suite.json"
+    if not report_path.is_file():
+        return {
+            "report": None,
+            "detail": (
+                "no benchmark report recorded yet; run `enzyme-x hpc benchmark` "
+                "(benchmarks are executed via CLI/scheduler, never in HTTP handlers)"
+            ),
+        }
+    try:
+        return {"report": _json.loads(report_path.read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        return {"report": None, "detail": "benchmark report exists but is unreadable"}
 
 
 @router.get("/datasets/audit")
@@ -812,6 +920,21 @@ class DatasetBuildRequest(BaseModel):
     aggregation: str = "median"
     embedding_model_name: str | None = None
     cluster_threshold: float | None = None
+
+
+class OptimizeRequest(BaseModel):
+    target_key: str = "tpa_release"
+    model_key: str = "ridge"
+    n_trials: int = 12
+    seed: int | None = None
+    strategy: str = "sequence_cluster"
+    locked_test_fraction: float = 0.2
+    dataset_id: str | None = None
+
+
+class CompareRunsRequest(BaseModel):
+    run_a: str
+    run_b: str
 
 
 class TrainRequest(BaseModel):
@@ -956,6 +1079,118 @@ def prediction_get_run(
 ) -> dict:
     try:
         return _prediction_service(db, settings).get_run(run_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/experiments")
+def prediction_experiments_list(
+    target_key: str | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> list[dict]:
+    """Experiment-registry view over training runs (Sprint 5F)."""
+    try:
+        return _prediction_service(db, settings).list_runs(target_key, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/experiments/{run_id}")
+def prediction_experiment_manifest(
+    run_id: str, db: Session = Depends(get_db), settings: _Settings = Depends(_get_settings_dep)
+) -> dict:
+    """Sealed unified experiment manifest for one run."""
+    try:
+        return _prediction_service(db, settings).experiment_manifest(run_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.post("/prediction/comparisons")
+def prediction_compare_runs(
+    payload: CompareRunsRequest,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    """Equivalence-checked run comparison (champion promotion is protocol-bound)."""
+    try:
+        return _prediction_service(db, settings).compare_runs(payload.run_a, payload.run_b)
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.post("/prediction/optimization")
+def prediction_optimize(
+    payload: OptimizeRequest,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    """Optuna study on training rows only.
+
+    Synchronous and budget-bounded like training-runs; for large trial
+    budgets use the CLI/scheduler path (`enzyme-x prediction optimize`).
+    Locked test rows are excluded before the study starts.
+    """
+    try:
+        return _prediction_service(db, settings).optimize(
+            payload.target_key,
+            payload.model_key,
+            n_trials=payload.n_trials,
+            seed=payload.seed,
+            dataset_id=payload.dataset_id,
+            strategy=payload.strategy,
+            locked_test_fraction=payload.locked_test_fraction,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _prediction_error(exc) from exc
+
+
+@router.get("/prediction/uncertainty/methods")
+def prediction_uncertainty_methods() -> dict:
+    """Uncertainty method catalogue with Sprint 5 validity audit."""
+    return {
+        "methods": [
+            {
+                "key": "group_disjoint_split_conformal",
+                "claim": "marginal coverage over exchangeable groups",
+                "use_for": "unseen-protein / unseen-publication claims",
+            },
+            {
+                "key": "split_conformal_oof_absolute_residuals",
+                "claim": (
+                    "approximate width (OOF residuals are not an independent calibration sample)"
+                ),
+                "use_for": "model comparison on identical folds",
+            },
+            {
+                "key": "cross_conformal_leave_fold_out_oof",
+                "claim": "approximate; per-point widths exclude the point's fold",
+                "use_for": "per-point intervals from existing CV runs",
+            },
+            {
+                "key": "ensemble_spread",
+                "claim": "member disagreement signal only",
+                "use_for": "secondary uncertainty diagnostic",
+            },
+            {
+                "key": "gaussian_process_variance",
+                "claim": "model-based posterior variance; requires calibration",
+                "use_for": "small-data probabilistic regression",
+            },
+        ],
+        "note": "high uncertainty means insufficient confidence, never high degradation activity",
+    }
+
+
+@router.get("/prediction/uncertainty/runs/{run_id}")
+def prediction_uncertainty_audit(
+    run_id: str, db: Session = Depends(get_db), settings: _Settings = Depends(_get_settings_dep)
+) -> dict:
+    """Coverage audit computed from a run's stored OOF predictions."""
+    try:
+        return _prediction_service(db, settings).uncertainty_audit(run_id)
     except Exception as exc:  # noqa: BLE001
         raise _prediction_error(exc) from exc
 

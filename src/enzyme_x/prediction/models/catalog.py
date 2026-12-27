@@ -123,6 +123,64 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
             "member disagreement is an uncertainty signal, not a label."
         ),
     ),
+    "kernel_ridge": ModelSpec(
+        "kernel_ridge",
+        "Kernel Ridge (RBF)",
+        "svm_kernel",
+        requires_scaling=True,
+        description=(
+            "RBF kernel ridge on frozen embeddings; strong small-data kernel "
+            "baseline alongside SVR. O(n^3) in training rows."
+        ),
+    ),
+    "huber": ModelSpec(
+        "huber",
+        "Huber robust linear regression",
+        "linear",
+        requires_scaling=True,
+        description="Robust linear regression; less sensitive to assay outliers than squared loss.",
+    ),
+    "gaussian_process_matern": ModelSpec(
+        "gaussian_process_matern",
+        "Gaussian Process (Matern 2.5)",
+        "gaussian_process",
+        requires_scaling=True,
+        description=(
+            "GP regression with Matern-2.5 kernel; predictive variance is a "
+            "genuine model-based uncertainty (still requires calibration)."
+        ),
+    ),
+    "stacking_ensemble": ModelSpec(
+        "stacking_ensemble",
+        "Stacking ensemble (Ridge meta)",
+        "ensemble",
+        requires_scaling=True,
+        description=(
+            "Stacked generalization: Ridge meta-learner over Ridge/ExtraTrees/"
+            "HistGB out-of-fold predictions. Meta weights are learned inside "
+            "the training fold only."
+        ),
+    ),
+    "blending_ensemble": ModelSpec(
+        "blending_ensemble",
+        "OOF-weighted blending ensemble",
+        "ensemble",
+        requires_scaling=True,
+        description=(
+            "Non-negative OOF-weighted blend of Ridge/ExtraTrees/HistGB; "
+            "weights estimated from training-fold OOF predictions only."
+        ),
+    ),
+    "multi_task_heads": ModelSpec(
+        "multi_task_heads",
+        "Multi-task heads (shared representation)",
+        "multi_task",
+        description=(
+            "Container (not a single-target estimator): independent per-endpoint "
+            "heads over one shared frozen representation. Endpoints/units are "
+            "never merged; heads with <3 observed labels are not fitted."
+        ),
+    ),
     "gaussian_process": ModelSpec(
         "gaussian_process",
         "Gaussian Process",
@@ -297,4 +355,72 @@ def create_estimator(model_key: str, *, seed: int = 42) -> Any:
         return GaussianProcessRegressor(
             kernel=kernel, normalize_y=True, n_restarts_optimizer=0, random_state=seed
         )
+    if model_key == "kernel_ridge":
+        from sklearn.kernel_ridge import KernelRidge
+
+        return KernelRidge(kernel="rbf", alpha=1.0, gamma=0.01)
+    if model_key == "huber":
+        from sklearn.linear_model import HuberRegressor
+
+        return HuberRegressor(alpha=0.001, epsilon=1.35, max_iter=500)
+    if model_key == "gaussian_process_matern":
+        from sklearn.gaussian_process import GaussianProcessRegressor
+        from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
+
+        kernel = ConstantKernel(1.0, (1e-3, 1e3)) * Matern(
+            length_scale=1.0, length_scale_bounds=(1e-2, 1e2), nu=2.5
+        ) + WhiteKernel(noise_level=0.1, noise_level_bounds=(1e-10, 1e1))
+        return GaussianProcessRegressor(
+            kernel=kernel, normalize_y=True, n_restarts_optimizer=0, random_state=seed
+        )
+    if model_key == "stacking_ensemble":
+        from sklearn.ensemble import (
+            ExtraTreesRegressor,
+            HistGradientBoostingRegressor,
+            StackingRegressor,
+        )
+        from sklearn.linear_model import Ridge
+
+        return StackingRegressor(
+            estimators=[
+                ("ridge", Ridge(alpha=1.0)),
+                (
+                    "extra_trees",
+                    ExtraTreesRegressor(
+                        n_estimators=200, min_samples_leaf=2, random_state=seed, n_jobs=-1
+                    ),
+                ),
+                (
+                    "hist_gb",
+                    HistGradientBoostingRegressor(
+                        max_iter=200,
+                        learning_rate=0.06,
+                        max_leaf_nodes=15,
+                        min_samples_leaf=5,
+                        early_stopping=False,
+                        random_state=seed,
+                    ),
+                ),
+            ],
+            final_estimator=Ridge(alpha=1.0),
+            cv=3,
+            passthrough=False,
+            n_jobs=-1,
+        )
+    if model_key == "blending_ensemble":
+        from enzyme_x.prediction.models.blending import BlendingRegressor
+
+        return BlendingRegressor(
+            member_factories=(
+                ("ridge", create_estimator("ridge", seed=seed)),
+                ("extra_trees", create_estimator("extra_trees", seed=seed)),
+                ("hist_gradient_boosting", create_estimator("hist_gradient_boosting", seed=seed)),
+            ),
+            n_splits=3,
+            seed=seed,
+        )
+    if model_key == "multi_task_heads":
+        from enzyme_x.prediction.models.multitask import MultiTaskHeads
+
+        return MultiTaskHeads(seed=seed)
     raise EnzymeXError(f"unhandled model {model_key!r}")  # pragma: no cover

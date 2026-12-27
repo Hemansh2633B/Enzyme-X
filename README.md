@@ -163,6 +163,23 @@ enzyme-x prediction bundle <run_id> --out bundle.json
 
 (Full command list: `enzyme-x --help`.)
 
+### HPC & experiments (Sprint 4+5)
+
+```bash
+enzyme-x hpc hardware                 # discovered CPU/RAM/GPU/schedulers
+enzyme-x hpc doctor                   # readiness checks with remediation hints
+enzyme-x hpc resources --workload embedding --items 1000
+enzyme-x hpc workflow run demo        # resumable local DAG workflow
+enzyme-x hpc jobs list
+enzyme-x hpc benchmark                # measured local benchmark suite
+enzyme-x prediction optimize --model ridge --trials 24
+enzyme-x prediction leakage-audit --target tpa_release
+enzyme-x prediction benchmark --target tpa_release
+enzyme-x experiments list
+enzyme-x experiments compare <run_a> <run_b>
+enzyme-x experiments replay <run_id>
+```
+
 ## API
 
 ```bash
@@ -242,6 +259,10 @@ and corpus-scale SQL aggregations for dashboard statistics.
   process, dependency policy, governance).
 - HPC research program (Sprint 1 data foundation + Phases 0–10):
   `docs/hpc/` (audit, architecture, SPRINT_1_REPORT, guides, scaling),
+- Sprint 4 HPC engine + Sprint 5 scientific ML:
+  `docs/hpc/HPC_ENGINE_ARCHITECTURE.md`, `docs/hpc/SPRINT_4_5_FINAL_REPORT.md`,
+  `docs/ml/` (catalogue, fusion, optimisation, validation, uncertainty,
+  applicability domain, experiment tracking),
   `docs/models/` (registry, licensing), `docs/science/` (PAZy schema
   compatibility, data quality, real-data baseline, limitations).
 - Feature docs: `docs/protein-intelligence/`, `docs/prediction/`,

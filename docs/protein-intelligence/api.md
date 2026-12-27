@@ -72,3 +72,17 @@ curl localhost:8000/api/v1/proteins/A0A0K8P6T7/intelligence
 
 Structure *prediction* intentionally has no HTTP endpoint: it is a
 GPU/long-running operation exposed via CLI/HPC workers.
+
+## Sprint 4+5 endpoints
+
+- `GET /api/v1/hpc/resources?workload=&n_items=` — resource-aware plan (read-only).
+- `GET /api/v1/hpc/jobs` — recorded job manifests + execution report (read-only).
+- `GET /api/v1/hpc/jobs/{job_id}` — one job + task state.
+- `POST /api/v1/hpc/jobs/{job_id}/cancel` — cancel queued local job (409 if finished).
+- `GET /api/v1/hpc/benchmarks` — last persisted benchmark report (never executes inline).
+- `GET /api/v1/prediction/experiments` — experiment registry over training runs.
+- `GET /api/v1/prediction/experiments/{run_id}` — sealed experiment manifest.
+- `POST /api/v1/prediction/comparisons` — equivalence-checked run comparison.
+- `POST /api/v1/prediction/optimization` — bounded Optuna study on training rows only.
+- `GET /api/v1/prediction/uncertainty/methods` — method catalogue + validity audit.
+- `GET /api/v1/prediction/uncertainty/runs/{run_id}` — coverage audit from stored OOF.

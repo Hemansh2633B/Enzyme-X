@@ -639,6 +639,418 @@ class PredictionService:
         summary["hyperparameters"] = run.hyperparameters
         return summary
 
+    # -- Sprint 5: experiments, leakage, optimisation, uncertainty audit ----
+
+    def experiment_manifest(self, run_id: str) -> dict[str, Any]:
+        """Unified, sealed experiment manifest for one training run."""
+        from enzyme_x.prediction.evaluation.experiments import (
+            build_run_experiment_manifest,
+        )
+        from enzyme_x.prediction.targets.registry import get_target
+
+        run = self.repo.get_run(run_id)
+        if run is None:
+            raise NotFoundError("TrainingRun", run_id)
+        dataset = self.repo.get_dataset(run.dataset_id)
+        target = get_target(run.target_key)
+        summary = self.get_run(run_id)
+        return build_run_experiment_manifest(
+            run_summary={
+                "id": run.id,
+                "run_key": run.run_key,
+                "model_key": run.model_key,
+                "feature_config_id": run.feature_config_id,
+                "split_strategy": run.split_strategy,
+                "target_transform": run.target_transform,
+                "seed": run.seed,
+                "hyperparameters": run.hyperparameters,
+                "status": run.status,
+                "error": run.error,
+                "artifact_path": run.artifact_path,
+                "artifact_checksum": run.artifact_checksum,
+                "is_synthetic": run.is_synthetic,
+                "oof_metrics": summary.get("oof_metrics"),
+                "cv_summary": run.cv_summary,
+                "uncertainty_summary": run.uncertainty_summary,
+                "warnings": run.metrics.get("warnings") if run.metrics else [],
+            },
+            dataset_manifest=(dataset.manifest if dataset else {}) or {},
+            dataset_id=run.dataset_id,
+            dataset_version=dataset.version if dataset else None,
+            dataset_checksum=(
+                (dataset.manifest or {}).get("dataset_checksum") if dataset else None
+            ),
+            target_key=run.target_key,
+            target_unit=target.canonical_unit if target else None,
+        )
+
+    def compare_runs(self, run_a: str, run_b: str) -> dict[str, Any]:
+        """Equivalence-checked comparison of two runs (champion-safe)."""
+        from enzyme_x.prediction.evaluation.experiments import (
+            compare_manifests,
+            summarise_run_identity,
+        )
+
+        manifest_a = self.experiment_manifest(run_a)
+        manifest_b = self.experiment_manifest(run_b)
+        comparison = compare_manifests(manifest_a, manifest_b)
+        return {
+            **comparison,
+            "run_a": summarise_run_identity(self.get_run(run_a)),
+            "run_b": summarise_run_identity(self.get_run(run_b)),
+        }
+
+    def replay_run(self, run_id: str) -> dict[str, Any]:
+        """Re-execute a recorded run's exact configuration on its dataset.
+
+        Refuses (rather than silently retraining) when the dataset's
+        manifest checksum has changed since the recorded run — replay
+        onto different data would forge reproducibility evidence.
+        """
+        run = self.repo.get_run(run_id)
+        if run is None:
+            raise NotFoundError("TrainingRun", run_id)
+        dataset = self.repo.get_dataset(run.dataset_id)
+        if dataset is None:
+            raise NotFoundError("PredictionDataset", run.dataset_id)
+        recorded_manifest = self.experiment_manifest(run_id)
+        recorded_checksum = (recorded_manifest.get("dataset") or {}).get("dataset_checksum")
+        current_checksum = (dataset.manifest or {}).get("dataset_checksum")
+        if recorded_checksum and current_checksum and recorded_checksum != current_checksum:
+            raise EnzymeXError(
+                "dataset checksum changed since the recorded run "
+                f"({current_checksum} != {recorded_checksum}); refusing to replay "
+                "onto different data"
+            )
+        result = self.train_runs(
+            target_key=run.target_key,
+            dataset_id=run.dataset_id,
+            model_keys=[run.model_key],
+            feature_config_ids=[run.feature_config_id],
+            split_strategy=run.split_strategy,
+            target_transform=run.target_transform,
+            seed=run.seed,
+        )
+        return {
+            "replayed_run_id": run.id,
+            "recorded_dataset_checksum": recorded_checksum,
+            "result": result,
+        }
+
+    def _modelling_frame(self, target_key: str, dataset_id: str | None = None) -> dict[str, Any]:
+        """Build + assemble the modelling frame (shared by Sprint 5 tools)."""
+        target = get_target(target_key)
+        if target is None:
+            raise EnzymeXError(f"unknown prediction target {target_key!r}")
+        self.register_targets()
+        if dataset_id is None:
+            built = self.build_dataset(target_key)
+            dataset_id = built.get("id") if built.get("status") == "ready" else None
+            if dataset_id is None:
+                return {
+                    "status": "not_eligible",
+                    "target_key": target_key,
+                    "reasons": (built.get("eligibility") or {}).get("reasons")
+                    or [built.get("status") or "dataset_not_ready"],
+                    "dataset_id": built.get("id"),
+                    "dataset_status": built.get("status"),
+                }
+        dataset = self._resolve_dataset(target_key, dataset_id, None)
+        if dataset.status != "ready":
+            return {
+                "status": "not_eligible",
+                "target_key": target_key,
+                "reasons": (dataset.eligibility or {}).get("reasons") or ["dataset_not_ready"],
+                "dataset_id": dataset.id,
+                "dataset_status": dataset.status,
+            }
+        rows = load_dataset_rows(self.session, self.settings, dataset)
+        # Blocks actually present in this dataset (absent blocks are reported
+        # by callers, never zero-filled): embedding/structure are opt-in.
+        blocks: list[str] = ["conditions", "descriptors"]
+        if any(r.get("embedding") is not None for r in rows):
+            blocks.append("embedding")
+        if any(r.get("structure") is not None for r in rows):
+            blocks.append("structure")
+        X, block_columns = assemble_matrix(rows, blocks=blocks)
+        columns = split_columns(block_columns)
+        cluster_assignments = (dataset.manifest or {}).get("cluster_assignments_protein_id", {})
+        return {
+            "status": "ready",
+            "target_key": target_key,
+            "dataset": dataset,
+            "rows": rows,
+            "y": np.array([float(r["y"]) for r in rows], dtype=float),
+            "X": X,
+            "block_columns": block_columns,
+            "numeric_cols": columns["numeric"],
+            "categorical_cols": columns["categorical"],
+            "embedding_cols": block_columns.get("embedding", []),
+            "cluster_assignments": cluster_assignments,
+            "is_synthetic": bool(dataset.is_synthetic),
+        }
+
+    def leakage_audit(
+        self,
+        target_key: str,
+        *,
+        dataset_id: str | None = None,
+        strategy: str = "sequence_cluster",
+    ) -> dict[str, Any]:
+        """Automated leakage audit on the built dataset under a split strategy."""
+        from enzyme_x.prediction.evaluation.leakage import audit_leakage
+        from enzyme_x.prediction.splits.strategies import (
+            make_cv_splits,
+            row_groups,
+        )
+
+        frame = self._modelling_frame(target_key, dataset_id)
+        if frame["status"] != "ready":
+            return {**frame, "audit": None}
+        rows = frame["rows"]
+        groups = row_groups(
+            rows, strategy=strategy, cluster_assignments=frame["cluster_assignments"]
+        )
+        splits, meta = make_cv_splits(len(rows), groups, strategy=strategy, n_splits=5)
+        report = audit_leakage(
+            rows,
+            splits if splits else None,
+            strategy=strategy,
+            feature_columns=list(frame["X"].columns),
+        )
+        return {
+            "status": "ready",
+            "target_key": target_key,
+            "strategy": strategy,
+            "split_metadata": meta,
+            "n_rows": len(rows),
+            "is_synthetic": frame["is_synthetic"],
+            **report,
+        }
+
+    def optimize(
+        self,
+        target_key: str,
+        model_key: str,
+        *,
+        n_trials: int = 12,
+        seed: int | None = None,
+        dataset_id: str | None = None,
+        strategy: str = "sequence_cluster",
+        locked_test_fraction: float = 0.2,
+        storage: str | None = None,
+    ) -> dict[str, Any]:
+        """Optuna study on TRAINING rows only (locked test excluded first)."""
+        from enzyme_x.prediction.models.optuna_search import run_optuna_study
+        from enzyme_x.prediction.splits.strategies import (
+            make_holdout_split,
+            row_groups,
+        )
+
+        seed = int(seed if seed is not None else self.settings.prediction_random_seed)
+        frame = self._modelling_frame(target_key, dataset_id)
+        if frame["status"] != "ready":
+            return {**frame, "study": None}
+        rows, X, y = frame["rows"], frame["X"], frame["y"]
+        groups_all = row_groups(
+            rows, strategy=strategy, cluster_assignments=frame["cluster_assignments"]
+        )
+        work_idx = np.arange(len(rows))
+        locked_meta: dict[str, Any] = {"n_locked": 0}
+        if locked_test_fraction and locked_test_fraction > 0:
+            holdout, meta = make_holdout_split(
+                len(rows),
+                groups_all,
+                strategy=strategy,
+                test_fraction=locked_test_fraction,
+                seed=seed,
+            )
+            if holdout is not None:
+                work_idx, locked_idx = holdout
+                locked_meta = {
+                    "n_locked": int(len(locked_idx)),
+                    "used_for_selection": False,
+                    **meta,
+                }
+            else:
+                locked_meta = {"n_locked": 0, "not_estimable": meta.get("reason")}
+        study = run_optuna_study(
+            model_key,
+            X.iloc[work_idx],
+            y[work_idx],
+            groups_all[work_idx],
+            numeric_cols=frame["numeric_cols"],
+            categorical_cols=frame["categorical_cols"],
+            embedding_cols=frame["embedding_cols"],
+            n_trials=n_trials,
+            seed=seed,
+            storage=storage,
+            strategy=strategy,
+        )
+        return {
+            "status": "ready",
+            "target_key": target_key,
+            "model_key": model_key,
+            "locked_test": locked_meta,
+            "is_synthetic": frame["is_synthetic"],
+            "study": study,
+        }
+
+    def benchmark_models(
+        self,
+        target_key: str,
+        *,
+        dataset_id: str | None = None,
+        strategy: str = "sequence_cluster",
+        n_splits: int = 3,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        """Same-protocol comparison across available single-target models."""
+        from enzyme_x.prediction.models.catalog import MODEL_CATALOG, is_available
+        from enzyme_x.prediction.models.pipelines import build_pipeline, safe_pca_components
+        from enzyme_x.prediction.models.training import run_cross_validation
+        from enzyme_x.prediction.splits.strategies import make_cv_splits, row_groups
+
+        seed = int(seed if seed is not None else self.settings.prediction_random_seed)
+        frame = self._modelling_frame(target_key, dataset_id)
+        if frame["status"] != "ready":
+            return {**frame, "benchmarks": []}
+        rows, X, y = frame["rows"], frame["X"], frame["y"]
+        groups = row_groups(
+            rows, strategy=strategy, cluster_assignments=frame["cluster_assignments"]
+        )
+        splits, meta = make_cv_splits(
+            len(rows), groups, strategy=strategy, n_splits=n_splits, seed=seed
+        )
+        if not splits:
+            return {
+                "status": "not_estimable",
+                "target_key": target_key,
+                "reason": meta.get("reason"),
+                "benchmarks": [],
+            }
+        results: list[dict[str, Any]] = []
+        for model_key, spec in sorted(MODEL_CATALOG.items()):
+            if spec.family in {"multi_task"}:
+                results.append(
+                    {
+                        "model_key": model_key,
+                        "status": "skipped",
+                        "reason": (
+                            "multi-target container; benchmark per-endpoint via MultiTaskHeads"
+                        ),
+                    }
+                )
+                continue
+            if not is_available(model_key):
+                results.append(
+                    {
+                        "model_key": model_key,
+                        "status": "skipped",
+                        "reason": "optional_dependency_missing",
+                    }
+                )
+                continue
+
+            def make_pipeline(n_train: int, _key: str = model_key, _spec: Any = spec) -> Any:
+                pca = None
+                if frame["embedding_cols"] and _spec.family not in TREE_FAMILIES:
+                    pca = safe_pca_components(len(frame["embedding_cols"]), n_train)
+                return build_pipeline(
+                    _key,
+                    numeric_cols=frame["numeric_cols"],
+                    categorical_cols=frame["categorical_cols"],
+                    embedding_cols=frame["embedding_cols"],
+                    seed=seed,
+                    pca_components=pca,
+                )
+
+            try:
+                cv = run_cross_validation(make_pipeline, X, y, splits)
+                results.append(
+                    {
+                        "model_key": model_key,
+                        "status": "evaluated",
+                        "oof_metrics": cv["oof_metrics"],
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 - recorded, never hidden
+                results.append(
+                    {
+                        "model_key": model_key,
+                        "status": "failed",
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                )
+        results.sort(
+            key=lambda r: (
+                r["status"] != "evaluated",
+                (r.get("oof_metrics") or {}).get("mae", float("inf")),
+            )
+        )
+        return {
+            "status": "ready",
+            "target_key": target_key,
+            "strategy": strategy,
+            "split_metadata": meta,
+            "n_rows": len(rows),
+            "is_synthetic": frame["is_synthetic"],
+            "benchmarks": results,
+        }
+
+    def uncertainty_audit(self, run_id: str) -> dict[str, Any]:
+        """Coverage audit from a run's stored OOF predictions (read-only)."""
+        import gzip as _gzip
+
+        from enzyme_x.prediction.uncertainty.conformal import (
+            coverage_report,
+            cross_conformal_half_widths,
+        )
+
+        run = self.repo.get_run(run_id)
+        if run is None:
+            raise NotFoundError("TrainingRun", run_id)
+        audit: dict[str, Any] = {
+            "run_id": run.id,
+            "model_key": run.model_key,
+            "stored_conformal": (run.uncertainty_summary or {}).get("conformal"),
+        }
+        if not run.artifact_path:
+            return {**audit, "status": "unavailable", "reason": "run has no artifact/OOF payload"}
+        oof_path = (self.settings.data_dir / run.artifact_path).parent / "oof_predictions.json.gz"
+        if not oof_path.exists():
+            return {**audit, "status": "unavailable", "reason": "OOF payload missing for run"}
+        with _gzip.open(oof_path, "rt", encoding="utf-8") as handle:
+            payload = json.loads(handle.read())
+        y_true = np.array(payload["y_true"], dtype=float)
+        oof = np.array(
+            [np.nan if v is None else float(v) for v in payload["oof_predictions"]], dtype=float
+        )
+        fold_ids = np.arange(len(y_true)) % 5  # deterministic pseudo-folding fallback
+        stored = audit["stored_conformal"] or {}
+        half_width = stored.get("half_width")
+        report = coverage_report(
+            y_true,
+            oof,
+            half_width,
+            groups={
+                "cluster": payload.get("cluster_groups") or [],
+                "publication": payload.get("publication_groups") or [],
+            },
+        )
+        cross = cross_conformal_half_widths(y_true, oof, fold_ids, alpha=0.1)
+        return {
+            **audit,
+            "status": "ready",
+            "coverage_report": report,
+            "cross_conformal": {k: v for k, v in cross.items() if k != "half_widths"},
+            "method_audit": (
+                "stored interval uses OOF-residual calibration; coverage on the same "
+                "OOF predictions is descriptive, not an independent finite-sample "
+                "guarantee (see uncertainty/conformal.py Sprint 5 audit)"
+            ),
+        }
+
     def list_models(
         self, target_key: str | None = None, status: str | None = None
     ) -> list[dict[str, Any]]:

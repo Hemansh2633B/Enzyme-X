@@ -20,6 +20,17 @@ class FeatureConfiguration(BaseModel):
     name: str
     description: str = ""
     blocks: list[str] = Field(default_factory=list)
+    # Sprint 5 (§19) registry metadata — all additive/optional.
+    embedding_model: str | None = None  # required embedding checkpoint family, if any
+    required_blocks: list[str] = Field(default_factory=list)
+    optional_blocks: list[str] = Field(default_factory=list)
+    missing_value_policy: str = (
+        "median imputation inside each training fold (pipeline-level); "
+        "absent blocks are reported, never zero-filled at assembly time"
+    )
+    preprocessing_note: str = (
+        "standardisation/PCA/feature selection are fit inside training folds only"
+    )
 
 
 FEATURE_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
@@ -86,3 +97,176 @@ def list_feature_configurations() -> list[FeatureConfiguration]:
 # Structural feature keys (kept namespace-separated: pLDDT vs B-factor).
 STRUCTURE_FEATURES = ["structure_coverage", "mean_plddt", "bfactor_mean"]
 CONDITION_FEATURES = CONDITION_NUMERIC_FEATURES + CONDITION_CATEGORICAL_FEATURES
+
+
+# -- Sprint 5 (§19) feature-configuration registry ------------------------------
+# The A–H legacy configurations above remain valid ids. The entries below name
+# the exact fusion questions of §19 so runs/audits can cite them verbatim.
+# ``embedding_model`` records the checkpoint family the embedding block must
+# come from; a dataset built with a different checkpoint does NOT satisfy the
+# configuration (availability then reports the mismatch instead of mixing).
+
+FUSION_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
+    "cfg_descriptors_only": FeatureConfiguration(
+        id="cfg_descriptors_only",
+        name="Physicochemical descriptors only",
+        blocks=[BLOCK_DESCRIPTORS],
+    ),
+    "cfg_esm2_only": FeatureConfiguration(
+        id="cfg_esm2_only",
+        name="ESM-2 embeddings only",
+        blocks=[BLOCK_EMBEDDING],
+        embedding_model="esm2",
+    ),
+    "cfg_esmc_only": FeatureConfiguration(
+        id="cfg_esmc_only",
+        name="ESMC embeddings only",
+        blocks=[BLOCK_EMBEDDING],
+        embedding_model="esmc",
+    ),
+    "cfg_esm3_only": FeatureConfiguration(
+        id="cfg_esm3_only",
+        name="ESM3-open representations only",
+        blocks=[BLOCK_EMBEDDING],
+        embedding_model="esm3-open",
+    ),
+    "cfg_prott5_only": FeatureConfiguration(
+        id="cfg_prott5_only",
+        name="ProtT5 embeddings only",
+        blocks=[BLOCK_EMBEDDING],
+        embedding_model="prot_t5",
+    ),
+    "cfg_saprot_only": FeatureConfiguration(
+        id="cfg_saprot_only",
+        name="SaProt embeddings only",
+        blocks=[BLOCK_EMBEDDING],
+        embedding_model="saprot",
+    ),
+    "cfg_structure_only": FeatureConfiguration(
+        id="cfg_structure_only",
+        name="Structural features only",
+        blocks=[BLOCK_STRUCTURE],
+    ),
+    "cfg_conditions_only": FeatureConfiguration(
+        id="cfg_conditions_only",
+        name="Experimental context only",
+        blocks=[BLOCK_CONDITIONS],
+    ),
+    "cfg_sequence_descriptors": FeatureConfiguration(
+        id="cfg_sequence_descriptors",
+        name="Sequence (embedding) + physicochemical descriptors",
+        blocks=[BLOCK_EMBEDDING, BLOCK_DESCRIPTORS],
+        required_blocks=[BLOCK_EMBEDDING],
+        optional_blocks=[BLOCK_DESCRIPTORS],
+    ),
+    "cfg_sequence_structure": FeatureConfiguration(
+        id="cfg_sequence_structure",
+        name="Sequence (embedding) + structure",
+        blocks=[BLOCK_EMBEDDING, BLOCK_STRUCTURE],
+        required_blocks=[BLOCK_EMBEDDING, BLOCK_STRUCTURE],
+    ),
+    "cfg_sequence_conditions": FeatureConfiguration(
+        id="cfg_sequence_conditions",
+        name="Sequence (embedding) + experimental context",
+        blocks=[BLOCK_EMBEDDING, BLOCK_CONDITIONS],
+        required_blocks=[BLOCK_EMBEDDING],
+        optional_blocks=[BLOCK_CONDITIONS],
+    ),
+    "cfg_sequence_structure_conditions": FeatureConfiguration(
+        id="cfg_sequence_structure_conditions",
+        name="Sequence (embedding) + structure + experimental context",
+        blocks=[BLOCK_EMBEDDING, BLOCK_STRUCTURE, BLOCK_CONDITIONS],
+        required_blocks=[BLOCK_EMBEDDING],
+        optional_blocks=[BLOCK_STRUCTURE, BLOCK_CONDITIONS],
+    ),
+    "cfg_full_multimodal": FeatureConfiguration(
+        id="cfg_full_multimodal",
+        name="Combined multimodal representation (all blocks)",
+        blocks=[BLOCK_EMBEDDING, BLOCK_DESCRIPTORS, BLOCK_CONDITIONS, BLOCK_STRUCTURE],
+        required_blocks=[BLOCK_EMBEDDING],
+        optional_blocks=[BLOCK_DESCRIPTORS, BLOCK_CONDITIONS, BLOCK_STRUCTURE],
+    ),
+}
+
+FEATURE_CONFIGURATIONS.update(FUSION_CONFIGURATIONS)
+
+
+def _embedding_family(model_name: str | None) -> str | None:
+    if not model_name:
+        return None
+    lowered = model_name.lower()
+    for family in ("esmc", "esm3", "saprot", "prot_t5", "prott5"):
+        if lowered.startswith(family):
+            return "prot_t5" if family == "prott5" else family
+    if lowered.startswith("esm2") or lowered.startswith("esm-2"):
+        return "esm2"
+    return lowered.split("-")[0]
+
+
+def describe_configuration(
+    config_id: str,
+    rows: list[dict],
+    *,
+    embedding_model_name: str | None = None,
+) -> dict:
+    """Availability/dimension/coverage report for one configuration on rows.
+
+    "Available" requires every required block to be populated on at least
+    one row and (when the configuration names an embedding model family)
+    the dataset's embedding checkpoint to match that family.
+    """
+    config = FEATURE_CONFIGURATIONS.get(config_id)
+    if config is None:
+        raise KeyError(f"unknown feature configuration {config_id!r}")
+    n = len(rows)
+    block_stats: dict[str, dict] = {}
+    for block_key in ("conditions", "descriptors", "embedding", "structure"):
+        present = 0
+        for row in rows:
+            value = row.get(block_key)
+            if value:
+                present += 1
+        block_stats[block_key] = {
+            "rows_present": present,
+            "coverage_fraction": round(present / n, 4) if n else 0.0,
+        }
+    embedding_dim = None
+    for row in rows:
+        vec = row.get("embedding")
+        if vec is not None:
+            try:
+                embedding_dim = len(vec)
+                break
+            except TypeError:
+                continue
+    required = config.required_blocks or list(config.blocks)
+    reasons: list[str] = []
+    for block in required:
+        if block_stats.get(block, {}).get("rows_present", 0) == 0:
+            reasons.append(f"required block {block!r} absent from all rows")
+    family = _embedding_family(embedding_model_name)
+    if config.embedding_model and BLOCK_EMBEDDING in config.blocks:
+        if embedding_model_name is None:
+            reasons.append(
+                f"configuration requires {config.embedding_model!r} embeddings but the "
+                "dataset records no embedding model name"
+            )
+        elif family != config.embedding_model:
+            reasons.append(
+                f"configuration requires {config.embedding_model!r} embeddings; "
+                f"dataset provides {embedding_model_name!r} (spaces are never mixed)"
+            )
+    return {
+        "config_id": config.id,
+        "name": config.name,
+        "blocks": list(config.blocks),
+        "embedding_model_required": config.embedding_model,
+        "embedding_model_dataset": embedding_model_name,
+        "embedding_dim": embedding_dim,
+        "n_rows": n,
+        "block_coverage": block_stats,
+        "available": not reasons,
+        "unavailable_reasons": reasons,
+        "missing_value_policy": config.missing_value_policy,
+        "preprocessing_note": config.preprocessing_note,
+    }

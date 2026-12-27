@@ -7,6 +7,24 @@ Evidence classes used throughout: **EXPERIMENTAL** (measured/stored),
 (generated), **SYNTHETIC** (software-test data). Benchmarks below are
 SYNTHETIC unless stated otherwise.
 
+## Sprint 4+5 — HPC engine + advanced scientific ML ✅ implemented locally (GPU/Slurm/multi-node unverified)
+
+See `docs/hpc/SPRINT_4_5_FINAL_REPORT.md`. Delivered: hardware discovery
+v2, resource planner, scheduler abstraction (local + Slurm, fake-tested),
+task identity + sealed artifact manifests, checkpoint/resume executor,
+workflow DAG runner (demo + research chain), job store/telemetry,
+CPU-parallel budgets, measured benchmark suite (CPU scaling S=1.38×@2
+workers on this 2-CPU sandbox; GPU/multi-node arms honestly unavailable);
+ML catalogue additions (kernel ridge, Huber, Matern GP, stacking,
+OOF blending, multi-task heads), 13 fusion configurations, Optuna
+(optionally installed; group-CV objective, locked test excluded, nested
+evaluation), chronological splits, leakage audit, conformal audit +
+group-disjoint/cross-conformal + coverage reports, Mahalanobis/kNN
+applicability signals, experiment manifests + equivalence-checked
+comparison + guarded replay. Per-component statuses below are never
+combined. **Nothing is GPU-benchmarked, HPC-benchmarked or scientifically
+validated** — no GPU/cluster/corpus in the sandbox.
+
 ## Sprint 2+3 — Foundation models, structural intelligence, multimodal profiles ✅ implemented (verification fakes; real inference gated)
 
 See `docs/hpc/SPRINT_2_3_FINAL_REPORT.md`. Delivered: typed model registry

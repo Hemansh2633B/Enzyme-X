@@ -52,6 +52,47 @@ def build_domain_reference(
         if len(complete) >= 3:
             centroid = np.mean(complete, axis=0)
             distances = np.linalg.norm(complete - centroid, axis=1)
+            mahalanobis: dict[str, Any] | None = None
+            if len(complete) >= max(10, matrix.shape[1] + 2):
+                centered = complete - centroid
+                cov = (centered.T @ centered) / max(1, len(complete) - 1)
+                # Shrinkage toward diagonal keeps the inverse stable at
+                # small n / high dim (embeddings are usually >> n).
+                ridge = 0.1 * float(np.mean(np.diag(cov))) if cov.size else 0.0
+                cov_reg = cov + (ridge if ridge > 0 else 1e-6) * np.eye(cov.shape[0])
+                try:
+                    precision = np.linalg.pinv(cov_reg)
+                    train_maha = np.sqrt(
+                        np.maximum(np.einsum("ij,jk,ik->i", centered, precision, centered), 0.0)
+                    )
+                    mahalanobis = {
+                        "precision": precision.tolist(),
+                        "distance_percentiles": {
+                            "p95": float(np.percentile(train_maha, 95)),
+                            "p99": float(np.percentile(train_maha, 99)),
+                            "max": float(np.max(train_maha)),
+                        },
+                        "method": "shrinkage_mahalanobis_embedding_space",
+                    }
+                except np.linalg.LinAlgError:
+                    mahalanobis = None
+            # Bounded nearest-neighbour reference (subsampled deterministically).
+            ref_sample = complete[:: max(1, len(complete) // 200)][:200]
+            if len(ref_sample) >= 2:
+                sq = np.sum((ref_sample[:, None, :] - ref_sample[None, :, :]) ** 2, axis=2)
+                np.fill_diagonal(sq, np.inf)
+                nn_dists = np.sqrt(np.min(sq, axis=1))
+                knn_ref = {
+                    "reference_vectors": ref_sample.tolist(),
+                    "nn_distance_percentiles": {
+                        "p50": float(np.percentile(nn_dists, 50)),
+                        "p95": float(np.percentile(nn_dists, 95)),
+                        "max": float(np.max(nn_dists)),
+                    },
+                    "method": "nearest_neighbour_embedding_distance",
+                }
+            else:
+                knn_ref = None
             reference["embedding"] = {
                 "dim": int(matrix.shape[1]),
                 "centroid": centroid.tolist(),
@@ -63,6 +104,8 @@ def build_domain_reference(
                     "p99": float(np.percentile(distances, 99)),
                     "max": float(np.max(distances)),
                 },
+                "mahalanobis": mahalanobis,
+                "knn_reference": knn_ref,
             }
     if y is not None and len(y):
         reference["target_range"] = {
@@ -146,6 +189,31 @@ def assess_domain(
                     if worst == IN_DOMAIN:
                         worst = BORDERLINE
                     reasons.append("embedding_distance_above_training_p95")
+                # Sprint 5 signals (informational unless extreme):
+                maha_ref = emb_ref.get("mahalanobis")
+                if maha_ref:
+                    precision = np.asarray(maha_ref["precision"], dtype=float)
+                    diff = vec - centroid
+                    maha_dist = float(np.sqrt(max(0.0, diff @ precision @ diff)))
+                    embedding_info["mahalanobis_distance"] = maha_dist
+                    mpct = maha_ref.get("distance_percentiles") or {}
+                    embedding_info["mahalanobis_p99"] = mpct.get("p99")
+                    if mpct.get("max") is not None and maha_dist > float(mpct["max"]):
+                        if worst == IN_DOMAIN:
+                            worst = BORDERLINE
+                        reasons.append("mahalanobis_distance_above_training_max")
+                knn_ref = emb_ref.get("knn_reference")
+                if knn_ref:
+                    ref_vecs = np.asarray(knn_ref["reference_vectors"], dtype=float)
+                    if ref_vecs.ndim == 2 and ref_vecs.shape[1] == vec.shape[0]:
+                        nn_distance = float(np.min(np.linalg.norm(ref_vecs - vec, axis=1)))
+                        embedding_info["knn_distance"] = nn_distance
+                        npct = knn_ref.get("nn_distance_percentiles") or {}
+                        embedding_info["knn_p95"] = npct.get("p95")
+                        if npct.get("max") is not None and nn_distance > float(npct["max"]):
+                            if worst == IN_DOMAIN:
+                                worst = BORDERLINE
+                            reasons.append("knn_distance_above_training_max")
 
     if (
         expected

@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from enzyme_x.config import Settings
 from enzyme_x.core.exceptions import EnzymeXError
-from enzyme_x.database.models import Experiment, ImportedDataset
+from enzyme_x.database.models import Experiment, ImportedDataset, Publication
 from enzyme_x.database.prediction_models import DatasetObservation, PredictionDataset
 from enzyme_x.database.repositories import PredictionRepository, ProteinIntelligenceRepository
 from enzyme_x.prediction.data.conditions import (
@@ -415,6 +415,19 @@ class DatasetBuilder:
                     "experiment_id": experiment.id,
                 }
             )
+        # Publication years (additive; enables chronological evaluation).
+        _pub_ids = {r["publication_id"] for r in aggregated if r.get("publication_id")}
+        _pub_years: dict[str, int | None] = {}
+        if _pub_ids:
+            for pub_id, pub_year in (
+                self.session.query(Publication.id, Publication.publication_year)
+                .filter(Publication.id.in_(_pub_ids))
+                .all()
+            ):
+                _pub_years[str(pub_id)] = pub_year
+        for row in aggregated:
+            row["publication_year"] = _pub_years.get(str(row.get("publication_id")))
+
         aggregated.sort(
             key=lambda r: (
                 r["protein"].uniprot_accession or r["protein"].id,
@@ -705,12 +718,24 @@ def load_dataset_rows(
             rows = payload["rows"]
     if rows is None:
         observations = PredictionRepository(session).observations_for(dataset.id)
+        _pub_years_fb: dict[str, int | None] = {}
+        _pub_ids_fb = {str(o.publication_id) for o in observations if o.publication_id}
+        if _pub_ids_fb:
+            from enzyme_x.database.models import Publication as _Publication
+
+            for _pid, _pyear in (
+                session.query(_Publication.id, _Publication.publication_year)
+                .filter(_Publication.id.in_(_pub_ids_fb))
+                .all()
+            ):
+                _pub_years_fb[str(_pid)] = _pyear
         rows = [
             {
                 "row_index": obs.row_index,
                 "protein_id": obs.protein_id,
                 "protein_accession": obs.protein_accession,
                 "publication_id": obs.publication_id,
+                "publication_year": _pub_years_fb.get(str(obs.publication_id)),
                 "experiment_id": obs.experiment_id,
                 "sequence_sha256": obs.sequence_sha256,
                 "cluster_key": obs.cluster_key,
