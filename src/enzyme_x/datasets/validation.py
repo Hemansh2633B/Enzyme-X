@@ -73,6 +73,17 @@ def validate_experiment_record(record: ExperimentRecord) -> ValidationReport:
         report.add_error(f"experiment {label}: pH {record.ph} outside 0-14")
     if record.temperature_c is not None and not (-50 <= record.temperature_c <= 200):
         report.add_warning(f"experiment {label}: unusual temperature_c {record.temperature_c}")
+    if record.uncertainty_value is not None and record.uncertainty_value < 0:
+        report.add_error(
+            f"experiment {label}: negative uncertainty_value {record.uncertainty_value}"
+        )
+    if record.replicate_n is not None and record.replicate_n < 0:
+        report.add_error(f"experiment {label}: negative replicate_n {record.replicate_n}")
+    if record.value_is_digitized:
+        report.add_warning(
+            f"experiment {label}: value was digitized from a figure — "
+            "treat as lower-precision evidence"
+        )
     if record.material_category.value == "oligomer" and (
         record.substrate_abbreviation in {"PET", "PEF"}
     ):

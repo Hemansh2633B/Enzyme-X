@@ -581,6 +581,58 @@ def list_models(
     return {"models": service.models_info()}
 
 
+@router.get("/models/registry")
+def model_registry() -> dict:
+    """Unified model cards with local availability probes (read-only).
+
+    Availability is probed live (imports/executables); nothing is downloaded
+    and gated models report their blockers instead of failing silently.
+    """
+    from enzyme_x.model_zoo.registry import probe_all_models
+
+    return {"models": probe_all_models()}
+
+
+@router.get("/hpc/hardware")
+def hpc_hardware() -> dict:
+    """Discovered local hardware/scheduler/tool availability (read-only)."""
+    from enzyme_x.hpc.hardware import discover_hardware
+
+    hw = discover_hardware()
+
+    def _present(mapping: dict) -> dict[str, bool]:
+        return {k: bool(v) for k, v in (mapping or {}).items()}
+
+    return {
+        "platform": hw.get("platform"),
+        "python_version": hw.get("python_version"),
+        "cpu_count": hw.get("cpu_count"),
+        "ram_bytes": hw.get("ram_bytes"),
+        "disk_free_bytes": hw.get("disk_free_bytes"),
+        "gpus": hw.get("gpus") or [],
+        "schedulers_available": _present(hw.get("schedulers") or {}),
+        "containers_available": _present(hw.get("containers") or {}),
+        "tools_available": _present(hw.get("tools") or {}),
+        "workflow_engines_available": _present(hw.get("workflow_engines") or {}),
+    }
+
+
+@router.get("/hpc/plan")
+def hpc_resource_plan() -> dict:
+    """Workload->resource plan for the discovered hardware (read-only)."""
+    from enzyme_x.hpc.hardware import resource_plan
+
+    return resource_plan()
+
+
+@router.get("/datasets/audit")
+def datasets_audit(db: Session = Depends(get_db)) -> dict:
+    """Experimental-data quality audit: counts + condition missingness."""
+    from enzyme_x.datasets.audit import audit_database
+
+    return audit_database(db)
+
+
 @router.get("/model-executions")
 def list_model_executions(
     limit: int = Query(default=50, ge=1, le=500),

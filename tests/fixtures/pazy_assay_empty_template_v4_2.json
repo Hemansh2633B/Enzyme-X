@@ -1,0 +1,123 @@
+{
+  "schema_version": "4.2",
+  "protein_id": null,
+  "protein_name": null,
+  "synonyms": [
+    {
+      "name": null,
+      "synonym_type": null,
+      "source_doi": null,
+      "source_database": null
+    }
+  ],
+  "literature_doi": null,
+  "reference_role": null,
+  "supporting_types": [],
+  "assays": [
+    {
+      "substrate": null,
+      "is_representative": false,
+      "representative_group": null,
+      "material": {
+        "reported_name": null,
+        "material_category": null,
+        "polymer_architecture": null,
+        "degree_of_polymerization": null,
+        "degree_of_polymerization_reported": null,
+        "form": null,
+        "morphology": null,
+        "crystallinity_percent": null,
+        "mw_value": null,
+        "mw_unit": null,
+        "mn_value": null,
+        "mn_unit": null,
+        "dispersity_mw_mn": null,
+        "molecular_weight_reported": null,
+        "supplier": null,
+        "thickness_value": null,
+        "thickness_unit": null,
+        "particle_size_value": null,
+        "particle_size_unit": null,
+        "surface_area_value": null,
+        "surface_area_unit": null,
+        "dimensions": null,
+        "pretreatment": null,
+        "pretreatment_steps": [
+          {
+            "step_order": null,
+            "type": null,
+            "description": null,
+            "reagent": null,
+            "concentration_value": null,
+            "concentration_unit": null,
+            "temperature_c": null,
+            "duration_value": null,
+            "duration_min_value": null,
+            "duration_max_value": null,
+            "duration_unit": null,
+            "duration_reported": null
+          }
+        ]
+      },
+      "conditions": {
+        "temperature_c": null,
+        "temperature_reported": null,
+        "ph": null,
+        "duration_value": null,
+        "duration_unit": null,
+        "enzyme_concentration_value": null,
+        "enzyme_concentration_unit": null,
+        "enzyme_amount_value": null,
+        "enzyme_amount_unit": null,
+        "enzyme_preparation": null,
+        "enzyme_features": [],
+        "substrate_amount_value": null,
+        "substrate_amount_unit": null,
+        "substrate_concentration_value": null,
+        "substrate_concentration_unit": null,
+        "reaction_volume_value": null,
+        "reaction_volume_unit": null,
+        "agitation_mode": null,
+        "agitation_speed_rpm": null,
+        "buffer": null,
+        "additional_conditions": {}
+      },
+      "degradation_chemistry": [
+        {
+          "reaction_type": null,
+          "bond_type": null,
+          "evidence_level": null,
+          "reported_description": null,
+          "evidence_source": null,
+          "evidence_location": null
+        }
+      ],
+      "detection_methods": [
+        {
+          "method": null,
+          "role": null
+        }
+      ],
+      "measurements": [
+        {
+          "metric_type": null,
+          "analyte": null,
+          "value": null,
+          "unit": null,
+          "qualifier": null,
+          "categorical_result": null,
+          "reported_result": null,
+          "uncertainty_value": null,
+          "uncertainty_type": null,
+          "replicate_n": null,
+          "replicate_n_reported": null,
+          "value_is_digitized": null
+        }
+      ],
+      "evidence": {
+        "source": null,
+        "location": null
+      }
+    }
+  ]
+}

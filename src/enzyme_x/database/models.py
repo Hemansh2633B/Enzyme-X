@@ -262,6 +262,21 @@ class Experiment(Base, TimestampMixin):
     material_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     material_category: Mapped[str] = mapped_column(String(50), default="unknown", nullable=False)
     endpoint: Mapped[str] = mapped_column(String(255), nullable=False)
+    # PAZy v4.2 measurement structure (additive migration, Phase 1).
+    metric_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    analyte: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    qualifier: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    categorical_result: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    reported_result: Mapped[str | None] = mapped_column(Text, nullable=True)
+    uncertainty_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    uncertainty_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    replicate_n: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    replicate_n_reported: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    value_is_digitized: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    reference_role: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    supporting_types: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    is_representative: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    representative_group: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Original reported value/unit are preserved verbatim. Normalized fields
     # stay NULL unless an explicit documented conversion has been applied.
     value: Mapped[float | None] = mapped_column(Float, nullable=True)

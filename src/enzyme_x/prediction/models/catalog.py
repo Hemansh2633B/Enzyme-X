@@ -92,6 +92,37 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         optional=True,
         description="XGBoost gradient boosting (optional dependency).",
     ),
+    "bayesian_ridge": ModelSpec(
+        "bayesian_ridge",
+        "Bayesian Ridge",
+        "linear",
+        requires_scaling=True,
+        description=(
+            "Bayesian linear regression with evidence-based regularization; "
+            "useful small-data probabilistic baseline."
+        ),
+    ),
+    "mlp_regressor": ModelSpec(
+        "mlp_regressor",
+        "MLP neural regression",
+        "neural",
+        requires_scaling=True,
+        description=(
+            "Scikit-learn MLP regressor on frozen representations. Only "
+            "justified when the eligible observation count is adequate; "
+            "early stopping uses an internal validation split, never the test set."
+        ),
+    ),
+    "voting_ensemble": ModelSpec(
+        "voting_ensemble",
+        "Voting ensemble (Ridge + ExtraTrees + HistGB)",
+        "ensemble",
+        requires_scaling=True,
+        description=(
+            "Soft-voting ensemble across genuinely different model families; "
+            "member disagreement is an uncertainty signal, not a label."
+        ),
+    ),
     "gaussian_process": ModelSpec(
         "gaussian_process",
         "Gaussian Process",
@@ -209,6 +240,52 @@ def create_estimator(model_key: str, *, seed: int = 42) -> Any:
             tree_method="hist",
             random_state=seed,
             n_jobs=-1,
+        )
+    if model_key == "bayesian_ridge":
+        from sklearn.linear_model import BayesianRidge
+
+        return BayesianRidge()
+    if model_key == "mlp_regressor":
+        from sklearn.neural_network import MLPRegressor
+
+        return MLPRegressor(
+            hidden_layer_sizes=(128, 32),
+            alpha=1.0,
+            max_iter=500,
+            early_stopping=True,
+            validation_fraction=0.15,
+            n_iter_no_change=30,
+            random_state=seed,
+        )
+    if model_key == "voting_ensemble":
+        from sklearn.ensemble import (
+            ExtraTreesRegressor,
+            HistGradientBoostingRegressor,
+            VotingRegressor,
+        )
+        from sklearn.linear_model import Ridge
+
+        return VotingRegressor(
+            estimators=[
+                ("ridge", Ridge(alpha=1.0)),
+                (
+                    "extra_trees",
+                    ExtraTreesRegressor(
+                        n_estimators=200, min_samples_leaf=2, random_state=seed, n_jobs=-1
+                    ),
+                ),
+                (
+                    "hist_gb",
+                    HistGradientBoostingRegressor(
+                        max_iter=200,
+                        learning_rate=0.06,
+                        max_leaf_nodes=15,
+                        min_samples_leaf=5,
+                        early_stopping=False,
+                        random_state=seed,
+                    ),
+                ),
+            ]
         )
     if model_key == "gaussian_process":
         from sklearn.gaussian_process import GaussianProcessRegressor

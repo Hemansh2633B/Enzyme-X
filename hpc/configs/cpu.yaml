@@ -1,0 +1,10 @@
+# CPU-only profile: correctness-first fallback (no GPU assumptions).
+profile: cpu
+workers: 1
+embedding:
+  device: cpu
+  dtype: float32
+  max_residues_per_batch: 4096
+  max_batch_size: 16
+training:
+  n_jobs: 0  # 0 = all logical cores (sklearn convention)

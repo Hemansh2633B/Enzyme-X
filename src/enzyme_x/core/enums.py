@@ -190,6 +190,7 @@ class TransformationVersion(str, Enum):
     UNIPROT_PROTEIN = "uniprot-protein-v1"
     EUROPEPMC_PUBLICATION = "europepmc-publication-v1"
     PAZY_ASSAY = "pazy-assay-v1"
+    PAZY_ASSAY_V42 = "pazy-assay-v4.2-1"
     DETERMINISTIC_EVIDENCE = "deterministic-evidence-v1"
     LLM_EVIDENCE = "llm-evidence-v1"
 
@@ -405,6 +406,7 @@ class AcquisitionStrategy(str, Enum):
     GAP_DRIVEN = "gap_driven"
     COMMITTEE = "committee"
     COMBINED = "combined"
+    PARETO = "pareto"
 
 
 class RecommendationReviewAction(str, Enum):

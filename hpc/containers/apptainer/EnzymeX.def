@@ -1,0 +1,20 @@
+# Apptainer definition (build on a system with Apptainer; Docker is NOT
+# assumed available on HPC clusters). Pin digests/versions at build time.
+Bootstrap: docker
+From: python:3.11-slim
+
+%post
+    apt-get update && apt-get install -y --no-install-recommends \
+        build-essential git curl ca-certificates procps && \
+        rm -rf /var/lib/apt/lists/*
+    pip install --no-cache-dir uv
+    mkdir -p /opt/enzyme-x
+COPY . /opt/enzyme-x
+    cd /opt/enzyme-x && uv sync --frozen --extra prediction || pip install -e ".[prediction]"
+
+%environment
+    export PYTHONPATH=/opt/enzyme-x/src
+    export ENZYME_X_DATA_DIR=/opt/enzyme-x/data
+
+%runscript
+    exec python3 -m enzyme_x.hpc.worker "$@"

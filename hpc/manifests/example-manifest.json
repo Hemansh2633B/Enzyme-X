@@ -1,0 +1,152 @@
+{
+  "config": {
+    "model": "fixture-test",
+    "n_synthetic": 60,
+    "workers": 2
+  },
+  "dataset": {
+    "audit": {
+      "by_endpoint": {
+        "total_soluble_pet_products_concentration": 1
+      },
+      "by_material_category": {
+        "polymer": 1
+      },
+      "categorical_or_text_only": 0,
+      "condition_missingness": {
+        "crystallinity_percent": {
+          "missing": 0,
+          "missing_fraction": 0.0
+        },
+        "duration_value": {
+          "missing": 0,
+          "missing_fraction": 0.0
+        },
+        "enzyme_concentration_value": {
+          "missing": 0,
+          "missing_fraction": 0.0
+        },
+        "mw_value": {
+          "missing": 0,
+          "missing_fraction": 0.0
+        },
+        "ph": {
+          "missing": 0,
+          "missing_fraction": 0.0
+        },
+        "temperature_c": {
+          "missing": 0,
+          "missing_fraction": 0.0
+        }
+      },
+      "digitized_values": 0,
+      "distinct_proteins": 1,
+      "distinct_publications": 1,
+      "evidence_class": "experimental",
+      "measurements_with_uncertainty": 1,
+      "note": "Counts describe stored experimental records only. Missing conditions are reported as missing \u2014 never imputed here.",
+      "numeric_values": 1,
+      "polymer_target_eligible": {
+        "mhet_release": 0,
+        "pet_mass_loss": 0,
+        "tpa_release": 0
+      },
+      "total_experiments": 1
+    },
+    "pazy_fixture": "tests/fixtures/pazy_assay_example_v4_2.json"
+  },
+  "ended_at": "2026-12-27T18:35:29.633848+00:00",
+  "evidence_class": "computational",
+  "experiment_id": "end-to-end-example-001",
+  "failures": [],
+  "git_commit": "fff86e5fef07dc66e772cbea55a06412208c6731",
+  "hardware": {
+    "containers": {
+      "apptainer": null,
+      "docker": null,
+      "podman": null,
+      "singularity": null
+    },
+    "cpu_count": 2,
+    "cpu_logical_count": 2,
+    "disk_free_bytes": 19724931072,
+    "disk_total_bytes": 21834924032,
+    "gpus": [],
+    "platform": "Linux-6.1.158+-x86_64-with-glibc2.36",
+    "python_version": "3.11.2",
+    "ram_bytes": 4131278848,
+    "schedulers": {
+      "bsub": null,
+      "qsub": null,
+      "sbatch": null,
+      "squeue": null,
+      "srun": null
+    },
+    "tools": {
+      "boltz": null,
+      "dssp": null,
+      "foldseek": null,
+      "freesasa": null,
+      "gmx": null,
+      "hmmsearch": null,
+      "mkdssp": null,
+      "mmseqs": null,
+      "run_openfold": null
+    },
+    "workflow_engines": {
+      "nextflow": null,
+      "snakemake": null
+    }
+  },
+  "manifest_sha256": "e685de7e02ebd4b0d54e065dc940dab166b47260458d9d7836f131c0063d66a3",
+  "metrics": {
+    "parser_metadata": {
+      "assay_count": 1,
+      "generated_at": null,
+      "measurement_count": 1,
+      "parser_version": "pazy-assay-v4.2-1",
+      "parser_warning_count": 0,
+      "parser_warnings": [],
+      "record_count": 1,
+      "schema_version": "4.2",
+      "skipped_empty_measurements": 0,
+      "source_url": "https://www.pazy.eu/downloads/pazy_polymer_assays.json.gz",
+      "unknown_fields": {}
+    },
+    "synthetic_holdout_mae": 0.06155394833121335
+  },
+  "models": [
+    {
+      "evidence_class": "synthetic",
+      "key": "fixture-test"
+    }
+  ],
+  "operation": "end_to_end_example",
+  "outputs": {
+    "embeddings": "/tmp/e2e-out2/embeddings",
+    "selected_candidates": [
+      "synthetic-050",
+      "synthetic-032",
+      "synthetic-055",
+      "synthetic-043",
+      "synthetic-030"
+    ]
+  },
+  "platform": "Linux-6.1.158+-x86_64-with-glibc2.36",
+  "python_executable": "/usr/bin/python3",
+  "runtime_seconds": null,
+  "seed": 42,
+  "software_versions": {
+    "enzyme-x": "1.0.0rc1",
+    "numpy": "2.4.6",
+    "python": "3.11.2",
+    "scikit-learn": "1.9.1",
+    "scipy": "1.17.1",
+    "torch": "not-installed",
+    "transformers": "not-installed"
+  },
+  "started_at": "2026-12-27T18:35:29.633834+00:00",
+  "warnings": [
+    "SYNTHETIC demo data only \u2014 no scientific claim."
+  ]
+}
