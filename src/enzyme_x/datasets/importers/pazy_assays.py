@@ -377,6 +377,27 @@ def _material_category(material: dict[str, Any], warnings: list[str]) -> Materia
     return MaterialCategory.UNKNOWN
 
 
+def uniprot_accession_from_synonyms(synonyms: Any) -> str | None:
+    """First UniProt accession among synonyms, when explicitly attributed.
+
+    Only entries whose ``source_database`` mentions UniProt count —
+    a bare name that merely *looks* like an accession is never promoted
+    (accessions must be resolvable identifiers, not guesses).
+    """
+    if not isinstance(synonyms, list):
+        return None
+    for item in synonyms:
+        if not isinstance(item, dict):
+            continue
+        db = str(item.get("source_database") or "").lower()
+        if "uniprot" not in db:
+            continue
+        candidate = _str_or_none(item.get("name") or item.get("value"))
+        if candidate:
+            return candidate.strip().upper()
+    return None
+
+
 def _synonym_names(synonyms: Any) -> list[str]:
     names: list[str] = []
     if isinstance(synonyms, list):
@@ -630,6 +651,7 @@ def parse_pazy_assay_payload(
                 )
                 experiments.append(
                     ExperimentRecord(
+                        protein_uniprot_accession=uniprot_accession_from_synonyms(synonyms_raw),
                         protein_source_id=str(protein_id) if protein_id is not None else None,
                         protein_name=_str_or_none(_first(record, "protein_name", "name")),
                         publication_doi=literature_doi,

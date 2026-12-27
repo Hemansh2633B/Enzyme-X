@@ -92,9 +92,17 @@ Record the audit JSON whatever happens; it becomes your baseline.
 ```bash
 python scripts/kaggle_t4_run.py --stage 3
 # manual equivalent:
+# enzyme-x sync pazy --substrate PET        # sequences+accessions (merges into assay stubs)
+# enzyme-x sync uniprot --limit 2000        # fill any remaining accessioned stubs
 # enzyme-x embeddings generate --all --device cuda
 # enzyme-x embeddings status
 ```
+
+> The PAZy **assay** import intentionally creates sequence-less protein
+> stubs (assays reference proteins by PAZy id). Sequences come from the
+> PAZy REST sync (same ids → merge, never duplicate). If
+> `embeddings generate --all` says "provide protein ids or --all",
+> sequences are still missing — run the sync lines first.
 
 First run downloads `facebook/esm2_t33_650M_UR50D` (~2.6 GB, Apache-2.0
 weights via transformers) to `$HF_HOME`. Embeddings are

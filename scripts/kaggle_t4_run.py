@@ -142,9 +142,18 @@ def stage2_data() -> None:
 def stage3_embeddings(limit: int) -> None:
     exe = _enzyme_x()
     _run([exe, "models", "probe", "esm2-650m"], check=False)
+    # PAZy assay import creates sequence-less protein stubs by design.
+    # Enrich sequences/accessions via PAZy REST (merges by PAZy id),
+    # then UniProt for any remaining accessioned stubs.
+    _run([exe, "sync", "pazy", "--substrate", "PET"], check=False)
+    _run([exe, "sync", "uniprot", "--limit", "2000"], check=False)
     # Bounded first run: embed up to --limit proteins with sequences.
     _run([exe, "embeddings", "generate", "--all", "--device", "cuda"], check=False)
     _run([exe, "embeddings", "status"], check=False)
+    print(
+        "CHECKPOINT: if generate says 'provide protein ids or --all', sequences are "
+        "still missing — re-run the sync lines above and check `proteins list`."
+    )
     print(
         "CHECKPOINT: execution line reports success/failed counts; embeddings are cached "
         "content-addressed, so re-runs only compute missing items. "

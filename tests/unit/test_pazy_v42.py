@@ -219,3 +219,30 @@ def test_dataset_audit_counts_polymer_eligibility() -> None:
     assert summary["polymer_target_eligible"]["tpa_release"] == 1
     # Missingness is reported, never imputed.
     assert summary["condition_missingness"]["crystallinity_percent"]["missing"] == 3
+
+
+def test_uniprot_accession_extracted_from_synonyms_only_when_attributed() -> None:
+    from enzyme_x.datasets.importers.pazy_assays import (
+        parse_pazy_assay_payload,
+        uniprot_accession_from_synonyms,
+    )
+
+    # Explicit UniProt attribution -> accession harvested.
+    assert (
+        uniprot_accession_from_synonyms([{"name": "P12345", "source_database": "UniProtKB"}])
+        == "P12345"
+    )
+    # Publication alias that merely looks like an accession -> NOT promoted.
+    assert uniprot_accession_from_synonyms([{"name": "P12345", "source_database": None}]) is None
+    assert uniprot_accession_from_synonyms([]) is None
+    assert uniprot_accession_from_synonyms("P12345") is None
+
+    # End-to-end through the parser: records carry the accession through.
+    payload = _load("pazy_assays.json")
+    first = payload["records"][0]
+    first["synonyms"] = [
+        {"name": "Q99999", "synonym_type": "accession", "source_database": "uniprot"}
+    ]
+    experiments, _meta = parse_pazy_assay_payload(payload)
+    assert experiments
+    assert all(e.protein_uniprot_accession == "Q99999" for e in experiments)
