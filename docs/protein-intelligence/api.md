@@ -54,3 +54,21 @@ curl -X POST localhost:8000/api/v1/embeddings/generate \
 curl localhost:8000/api/v1/model-executions
 curl localhost:8000/api/v1/proteins/A0A0K8P6T7/intelligence
 ```
+
+## Sprint 2/3 endpoints
+
+- `GET /api/v1/models/{model_key}` — typed model card with probe result;
+  unknown keys return 404. Probes never download and never expose secrets.
+- `GET /api/v1/tools/status` — availability map for Foldseek/DSSP/FreeSASA/
+  HMMER/InterProScan/MMseqs2 (paths are host paths, reported by name only
+  via registry probes).
+- `GET /api/v1/proteins/{id}/multimodal` — grouped multimodal profile
+  (see MULTIMODAL_PROTEIN_PROFILES.md); absent modalities are reported,
+  not imputed.
+- `POST /api/v1/proteins/{id}/structures/features`
+  `{source, external_id, model_version, include_dssp, include_freesasa}`
+  — extracts versioned structural features; predicted (pLDDT) and
+  experimental (B-factor) confidence namespaces stay separate.
+
+Structure *prediction* intentionally has no HTTP endpoint: it is a
+GPU/long-running operation exposed via CLI/HPC workers.

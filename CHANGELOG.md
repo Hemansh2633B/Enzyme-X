@@ -4,6 +4,44 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Sprint 2+3 foundation models, structural intelligence, multimodal profiles
+
+### Added
+- **Typed model registry** (`model_zoo`): separated code/weights licences,
+  task/access/auth fields, download-free probes; `enzyme-x models
+  list|show|probe|install-info`; `GET /api/v1/models/{key}`.
+- **ESMC 300M/600M/6B** adapter (Biohub HF path + legacy SDK fallback,
+  windowing, layer/pooling policy, padded batching) and **ESM3-open**
+  adapter (MIT; generative outputs are `generated_hypothesis`).
+- **Batched embedding engine**: length-bucketed batches, per-item failure
+  isolation, content-addressed cache identity (seq+model/revision+layer+
+  pooling+windowing+precision), dedupe of identical sequences in one batch.
+- **Structure engines**: ESMFold2/ESMFold2-Fast (in-process, MIT),
+  AlphaFold 3 external runner (operator checkout only; parameters never
+  fetched), OpenFold3 seeds + confidence harvesting.
+- **Chai-1** interaction hypotheses (`--engine chai1`); BioNeMo NIM
+  provider (deployment-configured).
+- **Structural intelligence**: Foldseek/DSSP/FreeSASA/HMMER/InterProScan
+  runners, versioned per-structure feature sets (pLDDT vs B-factor
+  namespaces, missing regions never imputed), structural/sequence search.
+- **Multimodal profiles** with separate evidence classes and auditable
+  fusion manifests; `intelligence multimodal` CLI + API.
+- **Phase J ablation harness** (`scripts/multimodal_ablation.py`): identical
+  cluster splits across feature blocks; honest insufficient-data reports.
+- Docs: registry/licensing/availability/installation, ESMC/ESM3/structure/
+  interaction/structural-feature/multimodal guides, benchmark protocols,
+  GPU/resource guides, Sprint 2+3 final report.
+
+### Changed
+- `create_adapter` routes zoo adapters; OpenFold3/Boltz stay DB-bound runners.
+- Prediction datasets now expose block-aware `assemble_matrix` consumers.
+- CLI `--revision` override correctly keys model revision.
+
+### Evidence discipline
+- No real-inference claims: gated engines are unit/integration-tested with
+  fakes; nothing is Real-inference-tested or Scientifically-benchmarked
+  until provisioned hardware/data exist (see MODEL_AVAILABILITY.md).
+
 ## [1.0.0-rc1] — Phases 5+6 (intelligence layer) and Phase 7 (production hardening)
 
 ### Added

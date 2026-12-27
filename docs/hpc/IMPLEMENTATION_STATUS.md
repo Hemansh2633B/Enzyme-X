@@ -7,6 +7,22 @@ Evidence classes used throughout: **EXPERIMENTAL** (measured/stored),
 (generated), **SYNTHETIC** (software-test data). Benchmarks below are
 SYNTHETIC unless stated otherwise.
 
+## Sprint 2+3 — Foundation models, structural intelligence, multimodal profiles ✅ implemented (verification fakes; real inference gated)
+
+See `docs/hpc/SPRINT_2_3_FINAL_REPORT.md`. Delivered: typed model registry
+(code/weights licences separated, download-free probes, `models` CLI);
+Biohub ESMC (300M/600M/6B) + ESM3-open (MIT) adapters; batched embedding
+engine with content-addressed cache identity; ESMFold2/-Fast adapters;
+AlphaFold 3 external runner (operator checkout; parameters never fetched);
+Chai-1 interaction hypotheses; BioNeMo NIM provider; OpenFold3 seeds +
+confidence; structural tools (Foldseek/DSSP/FreeSASA/HMMER/InterProScan)
+with versioned feature sets (pLDDT vs B-factor namespaces); multimodal
+profiles with auditable fusion; Phase J ablation harness. Tests: 42 new
+foundation unit + 14 service/CLI/API; full unit 350 passed, integration 54
+passed. **Honest status: nothing Real-inference-tested or
+Scientifically-benchmarked** (no GPU/torch/weights/HF access in sandbox;
+empty experimental corpus) — see `docs/models/MODEL_AVAILABILITY.md`.
+
 ## Sprint 1 — Scientific data foundation ✅ complete (2026-12-27)
 
 See `docs/hpc/SPRINT_1_REPORT.md`. Delivered: per-target data-quality
@@ -58,7 +74,8 @@ legacy fixture backward-compatible. Tests: `tests/unit/test_pazy_v42.py` (9).
   `enzyme-x datasets audit` on a networked host to establish the baseline;
   pre-Phase-1 datasets must be rebuilt, not patched.
 
-## Phase 3 — Protein model registry ✅ complete (gated where unverifiable)
+## Phase 3 — Protein model registry ✅ complete (superseded by Sprint 2/3 typed registry above)
+
 
 - New `src/enzyme_x/model_zoo/` (`registry.py`, `esmc.py`): unified cards for
   ESM-2 family, ProtT5, SaProt, ESMC-300M/600M/6B (implemented-gated),

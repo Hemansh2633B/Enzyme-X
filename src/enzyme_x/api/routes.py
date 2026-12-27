@@ -31,7 +31,7 @@ from enzyme_x.api.schemas import (
     SubstrateOut,
 )
 from enzyme_x.core.enums import ReviewStatus
-from enzyme_x.core.exceptions import NotFoundError
+from enzyme_x.core.exceptions import EnzymeXError, NotFoundError
 from enzyme_x.database.models import Experiment, Protein
 from enzyme_x.database.repositories import (
     DatasetRepository,
@@ -48,7 +48,7 @@ from enzyme_x.services.proteins import ProteinService
 router = APIRouter()
 
 
-def _not_found(exc: NotFoundError) -> HTTPException:
+def _not_found(exc: EnzymeXError) -> HTTPException:
     return HTTPException(status_code=404, detail=str(exc))
 
 
@@ -369,6 +369,14 @@ class StructureSearchRequest(BaseModel):
     limit: int = 5
 
 
+class StructureFeaturesRequest(BaseModel):
+    source: str
+    external_id: str
+    model_version: str | None = None
+    with_dssp: bool = False
+    with_freesasa: bool = False
+
+
 class StructureActionRequest(BaseModel):
     source: str
     external_id: str
@@ -498,6 +506,53 @@ def get_protein_intelligence(
         raise _not_found(exc) from exc
 
 
+@router.get("/proteins/{protein_id}/multimodal")
+def get_protein_multimodal(
+    protein_id: str,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> _Any:
+    """Grouped multimodal profile: modalities preserved, never merged.
+
+    Embeddings keyed by model, structural features tied to their
+    structure/classification, interaction hypotheses labelled
+    computational. Missing modalities are reported as absent.
+    """
+    service = _intelligence_service(db, settings)
+    try:
+        return service.get_multimodal_profile(protein_id)
+    except NotFoundError as exc:
+        raise _not_found(exc) from exc
+
+
+@router.post("/proteins/{protein_id}/structures/features")
+def extract_protein_structure_features(
+    protein_id: str,
+    payload: StructureFeaturesRequest,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> _Any:
+    """Extract versioned structural features for one stored structure.
+
+    Fast local computation (coordinate parsing/alignment); optional
+    DSSP/FreeSASA layers run only when requested and available.
+    Long-running structure *prediction* intentionally stays on the
+    CLI/HPC-worker path (never blocking HTTP).
+    """
+    service = _intelligence_service(db, settings)
+    try:
+        return service.extract_structural_features(
+            protein_id,
+            source=payload.source,
+            external_id=payload.external_id,
+            model_version=payload.model_version,
+            run_dssp=payload.with_dssp,
+            run_freesasa=payload.with_freesasa,
+        )
+    except NotFoundError as exc:
+        raise _not_found(exc) from exc
+
+
 @router.post("/proteins/{protein_id}/analyze")
 def analyze_protein(
     protein_id: str,
@@ -591,6 +646,28 @@ def model_registry() -> dict:
     from enzyme_x.model_zoo.registry import probe_all_models
 
     return {"models": probe_all_models()}
+
+
+@router.get("/models/{model_key}")
+def model_detail(model_key: str) -> dict:
+    """Single model card with its live availability probe (read-only)."""
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.model_zoo.registry import probe_model
+
+    try:
+        return probe_model(model_key)
+    except EnzymeXError as exc:
+        raise _not_found(exc) from exc
+
+
+@router.get("/tools/status")
+def tools_status(
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    """External structural-bioinformatics tool availability (read-only)."""
+    from enzyme_x.protein_intelligence.structures.tools import tool_availability
+
+    return {"tools": tool_availability(settings)}
 
 
 @router.get("/hpc/hardware")

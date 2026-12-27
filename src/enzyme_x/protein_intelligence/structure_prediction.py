@@ -152,8 +152,14 @@ def predict_structure_openfold3(
     *,
     executable: str | None = None,
     timeout_seconds: float | None = None,
+    seeds: tuple[int, ...] = (1,),
 ) -> dict[str, Any]:
-    """Predict one protein's structure with OpenFold3 and register it."""
+    """Predict one protein's structure with OpenFold3 and register it.
+
+    ``seeds`` become the AF3-format ``modelSeeds`` (deterministic given a
+    fixed checkpoint/environment); every seed value is recorded in the
+    execution configuration so reruns are reproducible and comparable.
+    """
     protein = get_protein(session, identifier)
     sequence = (protein.sequence or "").strip()
     if not sequence:
@@ -169,7 +175,7 @@ def predict_structure_openfold3(
     work_dir.mkdir(parents=True, exist_ok=True)
     query = {
         "name": f"enzyme_x_{label}",
-        "modelSeeds": [1],
+        "modelSeeds": [int(seed) for seed in seeds] or [1],
         "sequences": [{"proteinChain": {"sequence": sequence, "count": 1}}],
     }
     query_path = work_dir / "query.json"
@@ -185,6 +191,7 @@ def predict_structure_openfold3(
             "accession": protein.uniprot_accession,
             "sequence_length": len(sequence),
             "timeout_seconds": timeout,
+            "seeds": [int(seed) for seed in seeds],
         },
     )
     session.commit()
@@ -266,8 +273,13 @@ def predict_structure_openfold3(
             "executable": str(exe),
             "query_file": str(query_path),
             "output_file": preferred.name,
+            "seeds": [int(seed) for seed in seeds],
         },
     )
+    confidence = _harvest_confidence_jsons(out_dir)
+    if confidence:
+        row.confidence_metadata = confidence
+        session.flush()
     _finish_execution(
         session,
         execution,
@@ -293,9 +305,304 @@ def predict_structure_openfold3(
     }
 
 
+def _harvest_confidence_jsons(out_dir: Path) -> dict[str, Any]:
+    """Merge scalar confidence values from any JSON sidecars in ``out_dir``.
+
+    AlphaFold-family runners emit varying filenames; this harvester only
+    keeps JSON scalars (never lists of per-residue arrays) so the
+    ``confidence_metadata`` column stays a compact summary.
+    """
+    merged: dict[str, Any] = {}
+    for candidate in sorted(out_dir.rglob("*.json")):
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for key, value in data.items():
+            if isinstance(value, (int, float)) and key not in merged:
+                merged[key] = value
+    return merged
+
+
+def _protein_sequence(session: Session, identifier: str) -> tuple[Any, str]:
+    protein = get_protein(session, identifier)
+    sequence = (protein.sequence or "").strip()
+    if not sequence:
+        raise DataValidationError(f"protein {identifier} has no sequence to predict")
+    return protein, sequence
+
+
+def predict_structure_esmfold2(
+    session: Session,
+    settings: Settings,
+    identifier: str,
+    *,
+    variant: str = "esmfold2-fast",
+    seeds: tuple[int, ...] = (1,),
+    num_loops: int = 20,
+    num_sampling_steps: int = 100,
+    num_diffusion_samples: int = 1,
+    device: str | None = None,
+    model_id: str | None = None,
+) -> dict[str, Any]:
+    """Predict with ESMFold2 (in-process Biohub adapter) and register it.
+
+    The heavy lifting lives in
+    :class:`enzyme_x.model_zoo.structure.esmfold2.ESMFold2Adapter`;
+    this runner owns DB registration/provenance exactly like OpenFold3.
+    Missing ``esm`` package/weights fail loudly before any row exists
+    beyond the execution record.
+    """
+    from enzyme_x.model_zoo.storage.cache import (
+        sequence_sha256,
+        structure_cache_key,
+    )
+    from enzyme_x.model_zoo.structure.base import StructurePredictionRequest
+    from enzyme_x.model_zoo.structure.esmfold2 import ESMFold2Adapter
+
+    protein, sequence = _protein_sequence(session, identifier)
+    resolved_device = device or (
+        settings.protein_device if settings.protein_device != "auto" else "cuda"
+    )
+    adapter = ESMFold2Adapter(variant, device=resolved_device, model_id=model_id)
+    info = adapter.load()  # raises ModelNotInstalledError with guidance if gated out
+    cache_key = structure_cache_key(
+        sequence_digest=sequence_sha256(sequence),
+        model_id=str(info["model_id"]),
+        model_revision=info.get("model_revision"),
+        settings={
+            "num_loops": num_loops,
+            "num_sampling_steps": num_sampling_steps,
+            "num_diffusion_samples": num_diffusion_samples,
+            "device": resolved_device,
+        },
+        seeds=tuple(int(seed) for seed in seeds),
+    )
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+    label = protein.uniprot_accession or protein.id
+    external_id = f"{label}-{adapter.model_key}-{stamp}"
+    execution = _new_execution(
+        session,
+        model_name=adapter.model_key,
+        configuration={
+            "engine": adapter.model_key,
+            "model_id": str(info["model_id"]),
+            "model_revision": info.get("model_revision"),
+            "protein_id": protein.id,
+            "accession": protein.uniprot_accession,
+            "sequence_length": len(sequence),
+            "seeds": [int(seed) for seed in seeds],
+            "num_loops": num_loops,
+            "num_sampling_steps": num_sampling_steps,
+            "num_diffusion_samples": num_diffusion_samples,
+            "device": resolved_device,
+            "structure_cache_key": cache_key,
+        },
+    )
+    session.commit()
+    request = StructurePredictionRequest(
+        sequences=[{"id": "A", "kind": "protein", "sequence": sequence}],
+        seeds=tuple(int(seed) for seed in seeds),
+        num_diffusion_samples=num_diffusion_samples,
+        num_loops=num_loops,
+        num_sampling_steps=num_sampling_steps,
+    )
+    try:
+        result = adapter.predict(request)
+    except (ModelInferenceError, DataValidationError) as exc:
+        _finish_execution(
+            session,
+            execution,
+            ok=False,
+            log_entry={"event": "inference_failed", "error": str(exc)},
+            error=str(exc),
+        )
+        raise
+    source = adapter.model_key.replace("-", "_")
+    row = register_predicted_structure(
+        session,
+        settings,
+        protein,
+        source=source,
+        external_id=external_id,
+        model_version=str(info["model_id"]),
+        data=result.coordinates.encode("utf-8"),
+        fmt=result.format,
+        metadata={
+            "variant": adapter.model_key,
+            "model_revision": info.get("model_revision"),
+            "seeds": [int(seed) for seed in seeds],
+            "structure_cache_key": cache_key,
+            "provenance": result.provenance,
+        },
+    )
+    if result.confidence:
+        row.confidence_metadata = result.confidence
+        session.flush()
+    _finish_execution(
+        session,
+        execution,
+        ok=True,
+        log_entry={
+            "event": "completed",
+            "structure_id": row.id,
+            "external_id": external_id,
+            "coordinate_path": row.coordinate_path,
+            "coordinate_checksum": row.coordinate_checksum,
+            "confidence": result.confidence,
+        },
+    )
+    session.refresh(row)
+    return {
+        "structure_id": row.id,
+        "external_id": external_id,
+        "source": source,
+        "classification": "predicted",
+        "coordinate_path": row.coordinate_path,
+        "coordinate_checksum": row.coordinate_checksum,
+        "execution_id": execution.id,
+        "status": "completed",
+        "model_version": str(info["model_id"]),
+        "confidence": result.confidence,
+        "structure_cache_key": cache_key,
+    }
+
+
+def predict_structure_alphafold3(
+    session: Session,
+    settings: Settings,
+    identifier: str,
+    *,
+    seeds: tuple[int, ...] = (1,),
+    checkout_path: str | Path | None = None,
+    model_dir: str | Path | None = None,
+    db_dir: str | Path | None = None,
+    timeout_seconds: float | None = None,
+    extra_argv: list[str] | None = None,
+) -> dict[str, Any]:
+    """Predict with the official AlphaFold 3 checkout and register it.
+
+    Weights/databases are operator-supplied (request-gated terms, never
+    bundled). Missing checkout/parameters raise ``ModelNotInstalledError``
+    with provisioning guidance before any execution row is created.
+    """
+    from enzyme_x.model_zoo.storage.cache import sequence_sha256, structure_cache_key
+    from enzyme_x.model_zoo.structure.alphafold3 import AlphaFold3Adapter
+    from enzyme_x.model_zoo.structure.base import StructurePredictionRequest
+
+    protein, sequence = _protein_sequence(session, identifier)
+    adapter = AlphaFold3Adapter(
+        checkout_path=checkout_path or settings.alphafold3_path,
+        model_dir=model_dir or settings.alphafold3_model_dir,
+        db_dir=db_dir or settings.alphafold3_db_dir,
+        timeout_seconds=timeout_seconds or settings.structure_tool_timeout_seconds,
+    )
+    info = adapter.load()  # validates checkout + parameter dir presence
+    cache_key = structure_cache_key(
+        sequence_digest=sequence_sha256(sequence),
+        model_id="alphafold3",
+        model_revision=None,
+        settings={"engine": "alphafold3-official"},
+        seeds=tuple(int(seed) for seed in seeds),
+    )
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+    label = protein.uniprot_accession or protein.id
+    external_id = f"{label}-alphafold3-{stamp}"
+    work_dir = settings.structures_dir / "_runs" / f"alphafold3-{protein.id[:8]}-{stamp}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    execution = _new_execution(
+        session,
+        model_name="alphafold3",
+        configuration={
+            "engine": "alphafold3",
+            "runner": str(info.get("runner")),
+            "protein_id": protein.id,
+            "accession": protein.uniprot_accession,
+            "sequence_length": len(sequence),
+            "seeds": [int(seed) for seed in seeds],
+            "timeout_seconds": timeout_seconds or settings.structure_tool_timeout_seconds,
+            "structure_cache_key": cache_key,
+            "weights_terms": "AlphaFold 3 Model Parameters Terms of Use (operator-supplied)",
+        },
+    )
+    session.commit()
+    request = StructurePredictionRequest(
+        sequences=[{"id": "A", "kind": "protein", "sequence": sequence}],
+        seeds=tuple(int(seed) for seed in seeds),
+    )
+    try:
+        result = adapter.predict(
+            request,
+            work_dir=work_dir,
+            name=f"enzyme_x_{label}",
+            extra_argv=extra_argv,
+        )
+    except ModelInferenceError as exc:
+        _finish_execution(
+            session,
+            execution,
+            ok=False,
+            log_entry={"event": "inference_failed", "error": str(exc)},
+            error=str(exc),
+        )
+        raise
+    row = register_predicted_structure(
+        session,
+        settings,
+        protein,
+        source="alphafold3",
+        external_id=external_id,
+        model_version="alphafold3",
+        data=result.coordinates.encode("utf-8"),
+        fmt=result.format,
+        metadata={
+            "runner": str(info.get("runner")),
+            "seeds": [int(seed) for seed in seeds],
+            "structure_cache_key": cache_key,
+            "weights_terms": "AlphaFold 3 Model Parameters Terms of Use (operator-supplied)",
+            "provenance": result.provenance,
+        },
+    )
+    confidence = {k: v for k, v in result.confidence.items() if k != "raw_summary"}
+    if confidence:
+        row.confidence_metadata = confidence
+        session.flush()
+    _finish_execution(
+        session,
+        execution,
+        ok=True,
+        log_entry={
+            "event": "completed",
+            "structure_id": row.id,
+            "external_id": external_id,
+            "coordinate_path": row.coordinate_path,
+            "coordinate_checksum": row.coordinate_checksum,
+            "confidence": confidence,
+        },
+    )
+    session.refresh(row)
+    return {
+        "structure_id": row.id,
+        "external_id": external_id,
+        "source": "alphafold3",
+        "classification": "predicted",
+        "coordinate_path": row.coordinate_path,
+        "coordinate_checksum": row.coordinate_checksum,
+        "execution_id": execution.id,
+        "status": "completed",
+        "model_version": "alphafold3",
+        "confidence": confidence,
+        "structure_cache_key": cache_key,
+    }
+
+
 __all__ = [
     "get_protein",
     "locate_openfold3",
+    "predict_structure_alphafold3",
+    "predict_structure_esmfold2",
     "predict_structure_openfold3",
     "register_predicted_structure",
 ]

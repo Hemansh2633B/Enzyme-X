@@ -1162,7 +1162,7 @@ def embeddings_generate(
     if model_id:
         updates["model_id"] = model_id
     if revision:
-        updates["model_revision"] = revision
+        updates["revision"] = revision
     if device:
         updates["device"] = device
     if dtype:
@@ -1347,21 +1347,62 @@ def structures_analyze(
 @_guard_intelligence
 def structures_predict(
     identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
-    engine: str = typer.Option("openfold3", "--engine", help="Prediction engine: openfold3"),
+    engine: str = typer.Option(
+        "openfold3",
+        "--engine",
+        help="Prediction engine: openfold3 | esmfold2 | esmfold2-fast | alphafold3",
+    ),
+    seeds: str | None = typer.Option(
+        None, "--seeds", help="Comma-separated model seeds (e.g. 1,2); default 1"
+    ),
+    device: str | None = typer.Option(None, "--device", help="cuda | cpu (esmfold2)"),
+    model_id: str | None = typer.Option(None, "--model-id", help="Checkpoint override (esmfold2)"),
+    num_loops: int = typer.Option(20, "--num-loops", help="ESMFold2 trunk loops"),
+    num_sampling_steps: int = typer.Option(100, "--num-sampling-steps"),
 ) -> None:
-    """Predict a structure with OpenFold3; registers it as predicted (never experimental)."""
+    """Predict a structure; registers it as predicted (never experimental).
+
+    Engines are gated honestly: missing packages/weights/checkouts fail
+    with install guidance instead of fabricated coordinates. Long jobs
+    should run via HPC workers in production (see docs/hpc).
+    """
     from enzyme_x.core.exceptions import EnzymeXError
     from enzyme_x.protein_intelligence.structure_prediction import (
+        predict_structure_alphafold3,
+        predict_structure_esmfold2,
         predict_structure_openfold3,
     )
 
-    if engine != "openfold3":
-        raise typer.BadParameter(f"unknown structure engine {engine!r}; available: openfold3")
+    parsed_seeds = _parse_seeds(seeds)
     settings = _settings()
     _, factory = _session_factory()
     with factory() as session:
         try:
-            result = predict_structure_openfold3(session, settings, identifier)
+            if engine == "openfold3":
+                result = predict_structure_openfold3(
+                    session, settings, identifier, seeds=parsed_seeds
+                )
+            elif engine in {"esmfold2", "esmfold2-fast"}:
+                result = predict_structure_esmfold2(
+                    session,
+                    settings,
+                    identifier,
+                    variant=engine,
+                    seeds=parsed_seeds,
+                    num_loops=num_loops,
+                    num_sampling_steps=num_sampling_steps,
+                    device=device,
+                    model_id=model_id,
+                )
+            elif engine == "alphafold3":
+                result = predict_structure_alphafold3(
+                    session, settings, identifier, seeds=parsed_seeds
+                )
+            else:
+                raise typer.BadParameter(
+                    f"unknown structure engine {engine!r}; available: "
+                    "openfold3, esmfold2, esmfold2-fast, alphafold3"
+                )
         except EnzymeXError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
@@ -1370,6 +1411,18 @@ def structures_predict(
         f"{result['classification']}) -> {result['coordinate_path']} "
         f"sha256={result['coordinate_checksum']}"
     )
+    if result.get("confidence"):
+        typer.echo(f"confidence: {result['confidence']}")
+
+
+def _parse_seeds(raw: str | None) -> tuple[int, ...]:
+    if not raw:
+        return (1,)
+    try:
+        values = tuple(int(part.strip()) for part in raw.split(",") if part.strip())
+    except ValueError as exc:
+        raise typer.BadParameter(f"invalid --seeds value {raw!r}") from exc
+    return values or (1,)
 
 
 @interactions_app.command("predict")
@@ -1381,10 +1434,13 @@ def interactions_predict(
         None, "--partner-protein", help="Partner protein id/accession (protein-protein run)."
     ),
     use_msa_server: bool | None = typer.Option(
-        None, "--use-msa-server/--no-msa-server", help="Build MSAs via Boltz server (network)."
+        None,
+        "--use-msa-server/--no-msa-server",
+        help="Build MSAs via the engine's server (network).",
     ),
+    engine: str = typer.Option("boltz2", "--engine", help="Interaction engine: boltz2 | chai1"),
 ) -> None:
-    """Predict an interaction hypothesis with Boltz-2 (computational, not measured binding)."""
+    """Predict an interaction hypothesis (computational, not measured binding)."""
     from enzyme_x.core.exceptions import EnzymeXError
     from enzyme_x.protein_intelligence.interactions import predict_interaction
 
@@ -1401,11 +1457,15 @@ def interactions_predict(
                 ligand_smiles=smiles,
                 partner_identifier=partner_protein,
                 use_msa_server=use_msa_server,
+                engine=engine,
             )
         except EnzymeXError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
-    typer.echo(f"execution {result['execution_id']}: status={result['status']}")
+    typer.echo(
+        f"execution {result['execution_id']}: status={result['status']} "
+        f"engine={result.get('engine', engine)}"
+    )
     if result.get("structure_id"):
         typer.echo(f"predicted complex structure: {result['structure_id']}")
     affinity = result.get("affinity")
@@ -1419,6 +1479,249 @@ def interactions_predict(
     if confidence:
         typer.echo(f"confidence: {confidence}")
     typer.echo("note: computational hypothesis, not experimental evidence")
+
+
+# -- Sprint 2/3 model zoo ---------------------------------------------------------
+
+models_app = typer.Typer(
+    help="Foundation/structure/interaction model registry (honest availability probes)."
+)
+app.add_typer(models_app, name="models")
+
+
+@models_app.command("list")
+def models_list(
+    family: str | None = typer.Option(None, "--family", help="Filter by family."),
+    ready_only: bool = typer.Option(False, "--ready-only", help="Only locally usable models."),
+) -> None:
+    """List registered models with live (download-free) availability probes."""
+    from enzyme_x.model_zoo.registry import list_model_cards, probe_model
+
+    table = Table(title="Registered models (probes never download weights)")
+    table.add_column("Key")
+    table.add_column("Family")
+    table.add_column("Status")
+    table.add_column("Ready here")
+    table.add_column("Weights licence")
+    for card in list_model_cards(family=family):
+        probe = probe_model(card.key)
+        if ready_only and not probe["ready"]:
+            continue
+        table.add_row(
+            card.key,
+            card.family,
+            card.status,
+            "yes" if probe["ready"] else "no",
+            (card.licence_weights or "—")[:48],
+        )
+    console.print(table)
+
+
+@models_app.command("show")
+def models_show(
+    key: str = typer.Argument(..., help="Model key (see `models list`)."),
+) -> None:
+    """Show the full card + probe for one model as JSON."""
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.model_zoo.registry import probe_model
+
+    try:
+        console.print_json(data=probe_model(key))
+    except EnzymeXError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+@models_app.command("probe")
+def models_probe(
+    key: str | None = typer.Argument(None, help="Model key; omit to probe all."),
+) -> None:
+    """Probe local availability (imports/executables/config) without downloads."""
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.model_zoo.registry import probe_all_models, probe_model
+
+    try:
+        if key:
+            console.print_json(data=probe_model(key))
+            return
+        probes = probe_all_models()
+    except EnzymeXError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    table = Table(title=f"Model probes ({len(probes)} registered)")
+    table.add_column("Key")
+    table.add_column("Deps")
+    table.add_column("Configured")
+    table.add_column("Ready")
+    for probe in probes:
+        table.add_row(
+            probe["key"],
+            "ok" if probe["deps_satisfied"] else "missing",
+            "yes" if probe["configured"] else "no",
+            "yes" if probe["ready"] else "no",
+        )
+    console.print(table)
+
+
+@models_app.command("install-info")
+def models_install_info(
+    key: str = typer.Argument(..., help="Model key (see `models list`)."),
+) -> None:
+    """Print install/resource/licence guidance. Never downloads anything."""
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.model_zoo.registry import get_model_card
+
+    card = get_model_card(key)
+    if card is None:
+        raise EnzymeXError(f"unknown model {key!r}")
+    table = Table(title=f"Install info: {card.key} (no downloads performed)")
+    table.add_column("Field")
+    table.add_column("Value")
+    for label, value in (
+        ("name", card.name),
+        ("family", card.family),
+        ("status", card.status),
+        ("checkpoint", card.checkpoint_id or "—"),
+        ("code licence", card.licence_code or "—"),
+        ("weights licence", card.licence_weights or "—"),
+        ("licence status", card.licence_status),
+        ("pip extra", card.pip_extra or "— (external tool/binary)"),
+        ("install hint", card.install_hint or "—"),
+        ("resource estimate", card.resource_estimate or "—"),
+        ("access", card.access_mode or "—"),
+        ("requires auth", f"{card.requires_auth} (env var: {card.auth_env_var or '—'})"),
+        ("source", card.source_url or "—"),
+        ("adapter", card.adapter_hint or "—"),
+        ("notes", card.notes),
+    ):
+        table.add_row(label, str(value))
+    console.print(table)
+
+
+@structures_app.command("features")
+@_guard_intelligence
+def structures_features(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    source: str = typer.Option(
+        ..., "--source", help="Structure source (e.g. rcsb_pdb, esmfold2_fast)"
+    ),
+    external_id: str = typer.Option(..., "--external-id"),
+    model_version: str | None = typer.Option(None, "--model-version"),
+    with_dssp: bool = typer.Option(False, "--dssp", help="Also run DSSP if available"),
+    with_freesasa: bool = typer.Option(False, "--freesasa", help="Also run FreeSASA if available"),
+) -> None:
+    """Extract versioned structural features for one stored structure."""
+    from enzyme_x.core.exceptions import EnzymeXError
+
+    _, factory = _session_factory()
+    with factory() as session:
+        try:
+            result = _intelligence(session).extract_structural_features(
+                identifier,
+                source=source,
+                external_id=external_id,
+                model_version=model_version,
+                run_dssp=with_dssp,
+                run_freesasa=with_freesasa,
+            )
+        except EnzymeXError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+    table = Table(
+        title=(
+            f"Structural features ({result['source']}:{result['external_id']}, "
+            f"{result['classification']}, confidence={result['confidence_kind']})"
+        )
+    )
+    table.add_column("Descriptor")
+    table.add_column("Value")
+    for name, value in sorted((result["descriptor_values"] or {}).items()):
+        if value is None:
+            rendered = "—"
+        elif isinstance(value, float):
+            rendered = f"{value:.4g}"
+        else:
+            rendered = str(value)
+        table.add_row(name, rendered)
+    console.print(table)
+    typer.echo(
+        f"feature set {result['feature_set_id']} schema={result['feature_schema_version']} "
+        f"descriptors={result['descriptor_count']} artifact={result['artifact_path']}"
+    )
+    for warning in result.get("warnings") or []:
+        typer.echo(f"warning: {warning}", err=True)
+
+
+@structures_app.command("foldseek")
+@_guard_intelligence
+def structures_foldseek(
+    identifier: str = typer.Argument(..., help="Query protein internal id or accession."),
+    source: str = typer.Option(..., "--source", help="Query structure source"),
+    external_id: str = typer.Option(..., "--external-id", help="Query structure external id"),
+    model_version: str | None = typer.Option(None, "--model-version"),
+    target: str = typer.Option(..., "--target", help="Target PDB file or directory of PDBs"),
+    limit: int = typer.Option(25, "--limit"),
+) -> None:
+    """Structural similarity search (Foldseek) of a stored structure."""
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.protein_intelligence.structures.search import structural_search
+
+    settings = _settings()
+    _, factory = _session_factory()
+    with factory() as session:
+        try:
+            resolved = _intelligence(session).resolve_structure_file(
+                identifier,
+                source=source,
+                external_id=external_id,
+                model_version=model_version,
+            )
+            search = structural_search(
+                query_path=resolved["path"],
+                target_path=target,
+                settings=settings,
+                limit=limit,
+            )
+        except EnzymeXError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+    table = Table(title=f"Foldseek hits for {external_id} (structural similarity only)")
+    table.add_column("Target")
+    table.add_column("fident")
+    table.add_column("alnlen")
+    table.add_column("prob")
+    table.add_column("evalue")
+    table.add_column("bits")
+    for hit in search["hits"]:
+        table.add_row(
+            str(hit["target"]),
+            f"{hit['fident']:.2f}",
+            str(hit["alnlen"]),
+            f"{hit['prob']:.2f}",
+            f"{hit['evalue']:.2g}",
+            f"{hit['bits']:.1f}",
+        )
+    console.print(table)
+    typer.echo(search["note"])
+
+
+@intelligence_app.command("multimodal")
+@_guard_intelligence
+def intelligence_multimodal(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    output: str | None = typer.Option(None, "--output"),
+) -> None:
+    """Print (or write) the grouped multimodal profile as JSON."""
+    _, factory = _session_factory()
+    with factory() as session:
+        profile = _intelligence(session).get_multimodal_profile(identifier)
+    if output:
+        from enzyme_x.protein_intelligence.consolidation.profile import export_profile_json
+
+        info = export_profile_json(profile, output)
+        typer.echo(f"wrote {info['path']} (sha256 {info['checksum_sha256']})")
+    else:
+        console.print_json(data=profile)
 
 
 @structures_app.command("status")

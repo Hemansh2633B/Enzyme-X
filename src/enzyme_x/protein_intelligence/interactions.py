@@ -130,8 +130,30 @@ def predict_interaction(
     executable: str | None = None,
     use_msa_server: bool | None = None,
     timeout_seconds: float | None = None,
+    engine: str = "boltz2",
 ) -> dict[str, Any]:
-    """Run one Boltz-2 interaction hypothesis and register the results."""
+    """Run one interaction hypothesis (Boltz-2 default; Chai-1 optional).
+
+    ``engine="boltz2"`` preserves the original behaviour exactly.
+    ``engine="chai1"`` delegates to :func:`predict_interaction_chai`.
+    Both engines' outputs are computational hypotheses — soluble-oligomer
+    binding/complex geometry only, never polymer-degradation evidence.
+    """
+    if engine.lower() == "chai1":
+        return predict_interaction_chai(
+            session,
+            settings,
+            identifier,
+            ligand_smiles=ligand_smiles,
+            partner_identifier=partner_identifier,
+            executable=executable,
+            use_msa_server=use_msa_server,
+            timeout_seconds=timeout_seconds,
+        )
+    if engine.lower() != "boltz2":
+        raise DataValidationError(
+            f"unknown interaction engine {engine!r}; available: boltz2, chai1"
+        )
     if (ligand_smiles is None) == (partner_identifier is None):
         raise DataValidationError("provide exactly one of ligand_smiles or partner_identifier")
     protein = get_protein(session, identifier)
@@ -281,6 +303,7 @@ def predict_interaction(
     return {
         "execution_id": execution.id,
         "status": "completed",
+        "engine": "boltz2",
         "structure_id": structure_id,
         "external_id": external_id if structure_id else None,
         "confidence": parsed["confidence"],
@@ -289,9 +312,139 @@ def predict_interaction(
     }
 
 
+def predict_interaction_chai(
+    session: Session,
+    settings: Settings,
+    identifier: str,
+    *,
+    ligand_smiles: str | None = None,
+    partner_identifier: str | None = None,
+    executable: str | None = None,
+    use_msa_server: bool | None = None,
+    timeout_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Run one Chai-1 complex hypothesis and register the results.
+
+    Mirrors the Boltz-2 runner's contract (execution provenance row +
+    predicted-structure registration labelled ``chai1``) while driving
+    the gated ``chai-lab fold`` CLI through the model-zoo adapter.
+    Aggregate scores are recorded verbatim; no affinity claim is made
+    (Chai-1 does not emit a Boltz-style affinity head).
+    """
+    from enzyme_x.model_zoo.interaction.chai1 import Chai1Adapter
+    from enzyme_x.model_zoo.structure.base import StructurePredictionRequest
+
+    if (ligand_smiles is None) == (partner_identifier is None):
+        raise DataValidationError("provide exactly one of ligand_smiles or partner_identifier")
+    protein = get_protein(session, identifier)
+    target_sequence = (protein.sequence or "").strip()
+    if not target_sequence:
+        raise DataValidationError(f"protein {identifier} has no sequence to model")
+    partner_sequence: str | None = None
+    partner_accession: str | None = None
+    if partner_identifier is not None:
+        partner = get_protein(session, partner_identifier)
+        partner_sequence = (partner.sequence or "").strip()
+        partner_accession = partner.uniprot_accession
+        if not partner_sequence:
+            raise DataValidationError(
+                f"partner protein {partner_identifier} has no sequence to model"
+            )
+    timeout = timeout_seconds or settings.structure_tool_timeout_seconds
+    msa_server = settings.boltz_use_msa_server if use_msa_server is None else use_msa_server
+    adapter = Chai1Adapter(
+        executable=executable or settings.chai_lab_path,
+        timeout_seconds=timeout,
+        use_msa_server=msa_server,
+    )
+    info = adapter.load()  # honest ModelNotInstalledError when gated out
+
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+    label = protein.uniprot_accession or protein.id
+    external_id = f"{label}-chai1-{stamp}"
+    work_dir = settings.structures_dir / "_runs" / f"chai1-{protein.id[:8]}-{stamp}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    execution = _new_execution(
+        session,
+        model_name="chai1",
+        configuration={
+            "engine": "chai1",
+            "executable": info.get("executable"),
+            "protein_id": protein.id,
+            "accession": protein.uniprot_accession,
+            "sequence_length": len(target_sequence),
+            "ligand_smiles": ligand_smiles,
+            "partner_accession": partner_accession,
+            "use_msa_server": msa_server,
+            "timeout_seconds": timeout,
+        },
+    )
+    session.commit()
+    entities: list[dict[str, Any]] = [{"id": "A", "kind": "protein", "sequence": target_sequence}]
+    if ligand_smiles is not None:
+        entities.append({"id": "L", "kind": "ligand", "smiles": ligand_smiles})
+    else:
+        entities.append({"id": "B", "kind": "protein", "sequence": partner_sequence})
+    request = StructurePredictionRequest(sequences=entities)
+    try:
+        result = adapter.predict(request, work_dir=work_dir, output_name="input")
+    except ModelInferenceError as exc:
+        _finish_execution(
+            session,
+            execution,
+            ok=False,
+            log_entry={"event": "inference_failed", "error": str(exc)},
+            error=str(exc),
+        )
+        raise
+    fmt = "mmcif" if result.format == "mmcif" else "pdb"
+    row = register_predicted_structure(
+        session,
+        settings,
+        protein,
+        source="chai1",
+        external_id=external_id,
+        model_version="chai1",
+        data=result.coordinates.encode("utf-8"),
+        fmt=fmt,
+        metadata={
+            "executable": info.get("executable"),
+            "ligand_smiles": ligand_smiles,
+            "partner_accession": partner_accession,
+            "scores": result.confidence.get("scores"),
+            "candidate_files": result.provenance.get("candidate_files"),
+        },
+    )
+    if result.confidence:
+        row.confidence_metadata = result.confidence
+        session.flush()
+    _finish_execution(
+        session,
+        execution,
+        ok=True,
+        log_entry={
+            "event": "completed",
+            "structure_id": row.id,
+            "confidence": result.confidence,
+            "note": "computational hypothesis; not a measured binding event",
+        },
+    )
+    return {
+        "execution_id": execution.id,
+        "status": "completed",
+        "engine": "chai1",
+        "structure_id": row.id,
+        "external_id": external_id,
+        "confidence": result.confidence,
+        "affinity": None,
+        "interpretation": "computational prediction (Chai-1); not experimental evidence",
+    }
+
+
 __all__ = [
     "build_boltz_input",
     "locate_boltz",
     "parse_boltz_outputs",
     "predict_interaction",
+    "predict_interaction_chai",
 ]
