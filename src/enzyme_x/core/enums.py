@@ -251,6 +251,7 @@ class ResearchSessionState(str, Enum):
     EVALUATING_MODELS = "evaluating_models"
     COMPARING_RESULTS = "comparing_results"
     SYNTHESIZING = "synthesizing"
+    PAUSED = "paused"
     COMPLETED = "completed"
     COMPLETED_WITH_LIMITATIONS = "completed_with_limitations"
     FAILED = "failed"
@@ -407,6 +408,9 @@ class AcquisitionStrategy(str, Enum):
     COMMITTEE = "committee"
     COMBINED = "combined"
     PARETO = "pareto"
+    EXPECTED_IMPROVEMENT = "expected_improvement"
+    COST_AWARE = "cost_aware"
+    RANDOM = "random"
 
 
 class RecommendationReviewAction(str, Enum):

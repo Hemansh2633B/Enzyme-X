@@ -270,3 +270,31 @@ class DatasetVersionChange(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
     )
+
+
+class AcquisitionEvaluation(Base):
+    """Persisted retrospective-simulation result (Sprint 6 §27).
+
+    One row per (benchmark run, strategy, seed). ``curve`` holds the
+    per-round learning-curve metrics measured on the independent
+    evaluation partition; ``metrics`` holds aggregated curve stats.
+    Hidden labels are never stored here — only their (revealed during
+    simulation) aggregate effects, which is the simulation output.
+    """
+
+    __tablename__ = "acquisition_evaluations"
+    __table_args__ = (Index("ix_acq_eval_target_strategy", "target_key", "strategy"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    benchmark_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    strategy: Mapped[str] = mapped_column(String(50), nullable=False)
+    seed: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="completed", nullable=False)
+    config: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    curve: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    evidence_class: Mapped[str] = mapped_column(String(50), default="simulation", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )

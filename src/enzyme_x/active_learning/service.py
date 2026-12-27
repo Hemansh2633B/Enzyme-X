@@ -42,6 +42,9 @@ def recommend(
     enzyme_family: str | None = None,
     use_predictions: bool = True,
     actor: str = "active_learning",
+    max_per_cluster: int | None = None,
+    cost_budget: float | None = None,
+    seed: int = 42,
 ) -> AcquisitionRun:
     pool = build_candidate_pool(
         session,
@@ -61,7 +64,13 @@ def recommend(
         use_predictions=use_predictions,
     )
     selected = rank_candidates(
-        scored, strategy=strategy, batch_size=batch_size, diversity_penalty=diversity_penalty
+        scored,
+        strategy=strategy,
+        batch_size=batch_size,
+        diversity_penalty=diversity_penalty,
+        max_per_cluster=max_per_cluster,
+        cost_budget=cost_budget,
+        seed=seed,
     )
     selected_ids = {c["protein_id"] for c in selected}
     config = {
@@ -74,6 +83,9 @@ def recommend(
         "substrate_abbreviation": substrate_abbreviation,
         "enzyme_family": enzyme_family,
         "use_predictions": use_predictions,
+        "max_per_cluster": max_per_cluster,
+        "cost_budget": cost_budget,
+        "seed": seed,
     }
     pool_checksum = _checksum([c["protein_id"] for c in scored])
     run = AcquisitionRun(
@@ -87,6 +99,11 @@ def recommend(
             "actor": actor,
             "with_prediction": sum(1 for c in scored if c.get("_prediction") is not None),
             "out_of_domain": sum(1 for c in scored if c.get("_out_of_domain")),
+            "selected_cost_units": round(
+                sum(float((c.get("components") or {}).get("cost_units") or 0.0) for c in selected),
+                3,
+            ),
+            "selected_clusters": len({c.get("cluster_id") for c in selected}),
             "note": (
                 "Acquisition scores prioritise informative measurements; "
                 "they are not activity predictions."
@@ -140,6 +157,7 @@ def recommend(
                     "embedding_models": candidate.get("embedding_models"),
                     "structure_count": candidate.get("structure_count"),
                     "gap_refs": candidate.get("gap_refs"),
+                    "candidate_context": candidate.get("candidate_context"),
                     "cluster_id": candidate.get("cluster_id"),
                 },
             )

@@ -33,6 +33,16 @@ def create_engine_and_sessionmaker(
     echo: bool = False,
 ) -> tuple[Engine, sessionmaker[Session]]:
     """Create a SQLAlchemy engine and session factory for ``settings``."""
+    # Register every model module on Base.metadata so create_all()
+    # builds the complete schema regardless of caller import order
+    # (production deployments use Alembic; this hardens dev/test paths).
+    from enzyme_x.database import (
+        intelligence_models,  # noqa: F401
+        prediction_models,  # noqa: F401
+        protein_models,  # noqa: F401
+        research_models,  # noqa: F401
+    )
+
     effective = settings or get_settings()
     url = database_url or effective.resolved_database_url
 

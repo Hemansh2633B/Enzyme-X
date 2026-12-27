@@ -58,6 +58,8 @@ export function ComponentBars({ components }: { components: Record<string, numbe
     novelty: "Sequence novelty",
     scarcity: "Data scarcity",
     gap_relevance: "Knowledge-gap relevance",
+    expected_improvement: "Expected improvement",
+    gap_relevance_v2: "Gap relevance (v2)",
   };
   return (
     <div aria-label="Transparent acquisition components">

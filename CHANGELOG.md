@@ -42,6 +42,54 @@ follow [Semantic Versioning](https://semver.org/).
   fakes; nothing is Real-inference-tested or Scientifically-benchmarked
   until provisioned hardware/data exist (see MODEL_AVAILABILITY.md).
 
+## [Unreleased] — Sprint 6 autonomous research + advanced active learning
+
+### Added
+- **Advanced acquisition**: expected-improvement (per-endpoint, vs best
+  *experimental* value), cost-aware scoring with relative cost units,
+  family-collapsed committee disagreement, enriched knowledge-gap
+  signals (v2), candidate protein×target×material context in the pool
+  (factual only, no invented conditions), batch constraints
+  (per-cluster caps + cost budget) across all strategies.
+- **Retrospective simulator v2**: component-disjoint (sequence cluster
+  ∪ publication) initial/query/**independent evaluation** partition;
+  label-free `CandidateView` isolation boundary + `HiddenLabelStore`;
+  9 strategies, multi-seed learning curves (MAE/RMSE/Spearman, AUC,
+  improvement/observation, label efficiency, coverage, cost) with
+  random baseline always reported; persisted `acquisition_evaluations`.
+  Isolation proven by test (scrambled hidden labels ⇒ identical first
+  batch). Legacy v1 simulator retained for compatibility.
+- **Research cycle**: explicit §12 stage schemas over existing EGIR
+  components (planning → retrieval → extraction → verification →
+  gaps → protein intelligence → prediction+uncertainty → AL selection
+  → prioritisation → human-review gate → approved update), §13-enriched
+  question specs, §24 cost-tier prioritisation.
+- **Iteration manager**: create/start/pause/resume/cancel/finalise/export
+  over EGIR sessions; `research_budgets` enforcement (refuses over-budget
+  runs *before* execution); plateau detection + proposals-only controlled
+  self-improvement.
+- **HPC integration**: cycle workloads → scheduler tasks with prior
+  budget checks; immutable artifacts; no concurrent DB writes.
+- **Reporting/comparison**: sealed Markdown+JSON research reports;
+  confound-flagged iteration comparisons persisted in
+  `research_comparisons`.
+- **DB (additive migration `d6e7f8a9b0c1`)**: `acquisition_evaluations`,
+  `research_budgets`, `research_comparisons`; session factory registers
+  all model modules (create_all completeness hardening).
+- **CLI/API/dashboard**: `active-learning benchmark|compare|explain`,
+  `research loop create|run|pause|resume|status|compare|report`,
+  `research gaps|iterations`; `/active-learning/strategies|benchmarks`,
+  `/research/iterations|tasks|gaps|comparisons`; Research Centre +
+  Learning-Curve Explorer dashboard panels.
+- Docs: `docs/active-learning/` (6), `docs/autonomous-research/` (8),
+  `docs/science/` (4 new), `SPRINT_6_FINAL_REPORT.md`.
+
+### Evidence discipline
+- Real corpus still empty: retrospective benchmark is `inconclusive` on
+  real data and demonstrated on synthetic fixtures only (all strategies
+  ≈ random within seed noise there — reported as such). No prediction
+  is ever promoted to a label; human review gates unchanged.
+
 ## [Unreleased] — Sprint 4+5 HPC engine + advanced scientific ML
 
 ### Added

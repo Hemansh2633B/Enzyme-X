@@ -341,6 +341,81 @@ def detect_gaps(session: Session) -> list[dict[str, Any]]:
                         supporting_records=[{"model_id": champion.id}],
                     )
                 )
+    # --- Sprint 6 gap additions (§18): calibration + material coverage ---
+    # Uncertainty calibration: a champion without any recorded uncertainty
+    # summary cannot support calibrated intervals; flag per target.
+    for target in list_targets(enabled_only=True):
+        champion = prediction_repo.champion_for(target.id)
+        if champion is not None:
+            uncertainty = (champion.manifest or {}).get("uncertainty_summary") or (
+                champion.manifest or {}
+            ).get("uncertainty")
+            if not uncertainty:
+                gaps.append(
+                    _gap(
+                        key=f"uncertainty_uncalibrated:{target.id}",
+                        category="machine_learning",
+                        title=f"No calibrated uncertainty for {target.id}",
+                        description=(
+                            "Champion exists but records no uncertainty summary; "
+                            "conformal/coverage evidence is missing, so interval "
+                            "claims for this endpoint are unsupported. Run the "
+                            "uncertainty audit before prioritising by uncertainty."
+                        ),
+                        score=0.55,
+                        related_target=target.id,
+                        supporting_records=[{"model_id": champion.id}],
+                    )
+                )
+    # Material characterisation: numeric experiments lacking both material
+    # category and conditions cannot support condition-aware modelling.
+
+    under_characterized = [
+        e.id
+        for e in experiments
+        if e.value is not None
+        and not e.material_category
+        and e.temperature_c is None
+        and e.ph is None
+    ]
+    if under_characterized:
+        gaps.append(
+            _gap(
+                key="material_undercharacterized_experiments",
+                category="experimental_data",
+                title="Experiments lack material/condition characterisation",
+                description=(
+                    f"{len(under_characterized)} numeric experiments record neither a "
+                    "material category nor assay conditions; condition-aware "
+                    "modelling and candidate-context prioritisation are limited "
+                    "for these observations."
+                ),
+                score=0.5,
+                supporting_records=[{"experiment_ids_sample": under_characterized[:20]}],
+            )
+        )
+    # Structure availability aggregate: proteins measured for a target but
+    # without any structure block structural-feature modelling.
+    measured_ids = {e.protein_id for e in experiments if e.value is not None}
+    structureless = [
+        pid for pid in sorted(measured_ids) if not intelligence_repo.structures_for(pid)
+    ]
+    if measured_ids and len(structureless) / max(len(measured_ids), 1) > 0.5:
+        gaps.append(
+            _gap(
+                key="structure_coverage_low",
+                category="protein",
+                title="Low structure coverage among measured proteins",
+                description=(
+                    f"{len(structureless)}/{len(measured_ids)} experimentally measured "
+                    "proteins have no stored structure; structural features are "
+                    "unavailable for most of the modelling population. Retrieval "
+                    "before prediction (§24 ordering) may close this cheaply."
+                ),
+                score=0.45,
+                related_protein_ids=structureless[:50],
+            )
+        )
     gaps.sort(key=lambda g: g["priority_score"], reverse=True)
     return gaps
 

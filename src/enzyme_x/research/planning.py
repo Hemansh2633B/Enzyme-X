@@ -130,9 +130,46 @@ def question_for_gap(session: Session, gap: Any) -> dict[str, Any]:
             "New verified measurements that increase eligible "
             "proteins/clusters/publications, or a documented saturation finding."
         )
+    # Sprint 6 §13 enrichment: every question carries scope, evidence
+    # requirements, validation criteria and a resource budget hint.
+    # These extra keys are filtered before persistence (plan_questions)
+    # and consumed by the research-cycle planner / reports.
+    _analyses = {
+        "experimental_data": ["literature_retrieval", "claim_extraction", "claim_verification"],
+        "protein": ["literature_retrieval", "identity_resolution", "protein_intelligence"],
+        "literature": ["literature_retrieval", "source_linking", "claim_verification"],
+        "machine_learning": [
+            "candidate_pool",
+            "active_learning_ranking",
+            "prediction_with_uncertainty",
+        ],
+    }.get(category, ["literature_retrieval"])
     return {
         "question": question,
         "objective": spec["title"],
+        "scope": {
+            "proteins": list(spec.get("related_protein_ids") or []),
+            "target": spec.get("related_target"),
+            "category": category,
+        },
+        "available_evidence": {
+            "rationale": spec.get("rationale") or "",
+            "supporting_records": spec.get("supporting_records"),
+            "evidence_types": list(_CATEGORY_EVIDENCE.get(category, [])),
+        },
+        "missing_information": spec.get("description") or "",
+        "required_analyses": _analyses,
+        "evidence_requirements": (
+            "Verifiable source references (DOI/PMID + location) for every factual "
+            "claim; verification state recorded; contradictions retained."
+        ),
+        "validation_criteria": success,
+        "resource_budget": {
+            "max_searches": 2,
+            "max_publications": 10,
+            "compute_tier": "retrieval_first",
+            "note": "Cheap evidence retrieval precedes any expensive computation (§24).",
+        },
         "protein_ids": list(spec.get("related_protein_ids") or []),
         "target_endpoint": spec.get("related_target"),
         "evidence_types": list(_CATEGORY_EVIDENCE.get(category, [])),
@@ -163,8 +200,10 @@ def plan_questions(
         if getattr(g, "status", None)
         not in {KnowledgeGapStatus.RESOLVED.value, KnowledgeGapStatus.ARCHIVED.value}
     ]
+    _columns = set(ResearchQuestion.__table__.columns.keys())
     for gap in usable[:max_questions]:
-        spec = question_for_gap(session, gap)
+        spec_all = question_for_gap(session, gap)
+        spec = {k: v for k, v in spec_all.items() if k in _columns}
         row = ResearchQuestion(
             session_id=session_id,
             iteration_id=iteration_id,

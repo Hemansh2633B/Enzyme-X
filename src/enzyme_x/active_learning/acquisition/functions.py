@@ -91,6 +91,111 @@ def committee_disagreement(
     return out
 
 
+_MODEL_FAMILY = {
+    "ridge": "linear",
+    "elastic_net": "linear",
+    "huber": "linear",
+    "bayesian_ridge": "linear",
+    "kernel_ridge": "kernel",
+    "svr": "kernel",
+    "gaussian_process": "kernel",
+    "gaussian_process_matern": "kernel",
+    "random_forest": "tree",
+    "extra_trees": "tree",
+    "hist_gradient_boosting": "tree",
+    "catboost": "tree",
+    "xgboost": "tree",
+    "mlp_regressor": "neural",
+    "voting_ensemble": "ensemble",
+    "stacking_ensemble": "ensemble",
+    "blending_ensemble": "ensemble",
+}
+
+
+def model_family(model_key: str | None) -> str:
+    """Documented family tag for committee independence accounting."""
+    return _MODEL_FAMILY.get(str(model_key or ""), str(model_key or "unknown"))
+
+
+def best_observed_for_target(session: Session, target_key: str) -> float | None:
+    """Best *experimental* value for the endpoint, unit-converted.
+
+    Only measurements convertible to the target's canonical unit count;
+    this is the EI reference (never a prediction).
+    """
+    from enzyme_x.database.models import Experiment
+    from enzyme_x.prediction.data.units import convert as unit_convert
+    from enzyme_x.prediction.targets.registry import get_target, map_endpoint
+
+    target = get_target(target_key)
+    if target is None:
+        return None
+    best: float | None = None
+    for exp in session.query(Experiment).all():
+        if exp.value is None:
+            continue
+        mapped, _unit = map_endpoint(exp.endpoint, material_category=exp.material_category)
+        if mapped is None or mapped.id != target_key:
+            continue
+        conv = unit_convert(
+            float(exp.value),
+            exp.unit,
+            expected_dimension=target.dimension,
+            expected_canonical_unit=target.canonical_unit,
+        )
+        if conv.ok and conv.normalized_value is not None:
+            best = (
+                float(conv.normalized_value)
+                if best is None
+                else max(best, float(conv.normalized_value))
+            )
+    return best
+
+
+def committee_disagreement_v2(
+    session: Session,
+    settings: Any,
+    candidates: list[dict[str, Any]],
+    *,
+    target_key: str,
+    max_models: int = 8,
+    max_candidates: int = 100,
+) -> dict[str, dict[str, Any]]:
+    """Family-collapsed committee disagreement (§5C).
+
+    Configurations of one family vote once (their mean). Returns per
+    protein {disagreement, families, family_means} so independence (or
+    its absence) is auditable in the persisted components.
+    """
+    from enzyme_x.active_learning.acquisition.strategies import committee_spread
+
+    repo = PredictionRepository(session)
+    models = repo.list_models(target_key=target_key, status="candidate", limit=max_models)
+    champion = repo.champion_for(target_key)
+    rows = ([champion] if champion else []) + list(models)
+    rows = [m for m in rows if m is not None][: max_models + 1]
+    if len(rows) < 2:
+        return {}
+    from enzyme_x.prediction.service import PredictionService
+
+    service = PredictionService(session, settings=settings)
+    out: dict[str, dict[str, Any]] = {}
+    for candidate in candidates[:max_candidates]:
+        by_family: dict[str, list[float]] = {}
+        for model in rows:
+            try:
+                result = service.predict(protein_id=candidate["protein_id"], model_id=model.id)
+                by_family.setdefault(model_family(getattr(model, "model_key", None)), []).append(
+                    float(result["prediction"])
+                )
+            except Exception:  # noqa: BLE001 - best-effort committee member
+                continue
+        spread = committee_spread(by_family)
+        if spread["disagreement"] is not None:
+            out[candidate["protein_id"]] = spread
+    return out
+
+
 def _normalise(values: dict[str, float | None]) -> dict[str, float]:
     present = {k: v for k, v in values.items() if v is not None}
     if not present:
@@ -119,10 +224,19 @@ def score_candidates(
         if use_predictions and target_key
         else {}
     )
-    disagreement = (
-        committee_disagreement(session, settings, candidates, target_key=target_key)
-        if use_predictions and target_key
-        else {}
+    committee_v2: dict[str, dict[str, Any]] = {}
+    disagreement: dict[str, float] = {}
+    if use_predictions and target_key:
+        committee_v2 = committee_disagreement_v2(
+            session, settings, candidates, target_key=target_key
+        )
+        disagreement = {
+            pid: float(v["disagreement"])
+            for pid, v in committee_v2.items()
+            if v.get("disagreement") is not None
+        }
+    best_observed = (
+        best_observed_for_target(session, target_key) if (use_predictions and target_key) else None
     )
     raw_unc: dict[str, float | None] = {}
     raw_dis: dict[str, float | None] = {}
@@ -172,11 +286,41 @@ def score_candidates(
         ]
         raw_gap[pid] = max(gap_scores) if gap_scores else 0.0
 
+    # Sprint 6 additions: per-candidate cost, EI (per-endpoint), gap v2.
+    from enzyme_x.active_learning.acquisition.strategies import (
+        candidate_cost,
+        expected_improvement,
+        gap_components_v2,
+    )
+
+    raw_ei: dict[str, float | None] = {}
+    cost_by_pid: dict[str, dict[str, Any]] = {}
+    gap2_by_pid: dict[str, dict[str, Any]] = {}
+    for candidate in candidates:
+        pid = candidate["protein_id"]
+        cost_by_pid[pid] = candidate_cost(candidate)
+        gap2_by_pid[pid] = gap_components_v2(candidate)
+        pred = candidate.get("_prediction")
+        unc_raw = raw_unc.get(pid)
+        if pred is not None and unc_raw is not None and best_observed is not None:
+            # All registered Enzyme-X endpoints are degradation yields:
+            # higher is more — EI maximises within the single endpoint.
+            raw_ei[pid] = expected_improvement(
+                float(pred),
+                float(unc_raw) / 2.0,  # interval half-width as sigma proxy when no posterior exists
+                best_observed=float(best_observed),
+                maximize=True,
+            )
+        else:
+            raw_ei[pid] = None
+
     norm_unc = _normalise(raw_unc)
     norm_dis = _normalise(raw_dis)
     norm_nov = _normalise(raw_nov)
     norm_scar = _normalise(raw_scar)
     norm_gap = _normalise(raw_gap)
+    norm_ei = _normalise(raw_ei)
+    norm_gap2 = _normalise({pid: gap2_by_pid[pid]["gap_relevance_v2"] for pid in gap2_by_pid})
     total_weight = sum(weights.values()) or 1.0
     for candidate in candidates:
         pid = candidate["protein_id"]
@@ -185,10 +329,22 @@ def score_candidates(
             "uncertainty": norm_unc[pid],
             "disagreement_raw": raw_dis[pid],
             "disagreement": norm_dis[pid],
+            "committee_families": (committee_v2.get(pid) or {}).get("families"),
             "novelty_raw": raw_nov[pid],
             "novelty": norm_nov[pid],
             "scarcity": norm_scar[pid],
             "gap_relevance": norm_gap[pid],
+            "gap_relevance_v2": norm_gap2[pid],
+            "gap_signals": gap2_by_pid[pid]["gap_signals"],
+            "expected_improvement_raw": raw_ei[pid],
+            "expected_improvement": norm_ei[pid],
+            "ei_reference": (
+                {"best_observed_experimental": best_observed, "maximize": True}
+                if best_observed is not None
+                else None
+            ),
+            "cost": cost_by_pid[pid],
+            "cost_units": cost_by_pid[pid]["total_cost_units"],
             "weights": dict(weights),
             "out_of_domain": bool(candidate.get("_out_of_domain")),
         }
@@ -214,16 +370,58 @@ def score_candidates(
     return candidates
 
 
+class _BatchConstraints:
+    """§7 batch constraints: per-cluster caps + total cost budget.
+
+    Applies uniformly across strategies so no strategy can silently
+    return a near-duplicate batch or blow a compute budget.
+    """
+
+    def __init__(self, max_per_cluster: int | None, cost_budget: float | None) -> None:
+        self.max_per_cluster = max_per_cluster
+        self.cost_budget = cost_budget
+        self.cluster_counts: dict[Any, int] = {}
+        self.spent = 0.0
+
+    def cost_of(self, candidate: dict[str, Any]) -> float:
+        comps = candidate.get("components") or {}
+        return float(comps.get("cost_units") or 0.0)
+
+    def allows(self, candidate: dict[str, Any]) -> bool:
+        if self.max_per_cluster is not None:
+            cluster = candidate.get("cluster_id")
+            if cluster is not None and self.cluster_counts.get(cluster, 0) >= self.max_per_cluster:
+                return False
+        return not (
+            self.cost_budget is not None and self.spent + self.cost_of(candidate) > self.cost_budget
+        )
+
+    def take(self, candidate: dict[str, Any]) -> None:
+        cluster = candidate.get("cluster_id")
+        if cluster is not None:
+            self.cluster_counts[cluster] = self.cluster_counts.get(cluster, 0) + 1
+        self.spent += self.cost_of(candidate)
+
+
 def rank_candidates(
     candidates: list[dict[str, Any]],
     *,
     strategy: str,
     batch_size: int,
     diversity_penalty: float = 0.15,
+    max_per_cluster: int | None = None,
+    cost_budget: float | None = None,
+    seed: int = 42,
 ) -> list[dict[str, Any]]:
-    """Select a reproducible batch under the named strategy (greedy, deterministic)."""
+    """Select a reproducible batch under the named strategy (greedy, deterministic).
+
+    Identical inputs (including seed) reproduce identical selections —
+    asserted in tests. Constraints are enforced during selection, and
+    the batch may legitimately be smaller than batch_size when caps bind.
+    """
     if batch_size < 1:
         return []
+    constraints = _BatchConstraints(max_per_cluster, cost_budget)
     ordered = list(candidates)
     strat = (
         AcquisitionStrategy(strategy)
@@ -233,6 +431,20 @@ def rank_candidates(
 
     def primary(candidate: dict[str, Any]) -> float:
         comps = candidate.get("components") or {}
+        if strat == AcquisitionStrategy.EXPECTED_IMPROVEMENT:
+            return -(comps.get("expected_improvement") or 0.0)
+        if strat == AcquisitionStrategy.COST_AWARE:
+            from enzyme_x.active_learning.acquisition.strategies import cost_aware_score
+
+            return -cost_aware_score(
+                float(candidate.get("combined_score") or 0.0),
+                float(comps.get("cost_units") or 0.0),
+            )
+        if strat == AcquisitionStrategy.RANDOM:
+            import hashlib as _hashlib
+
+            digest = _hashlib.sha256(f"{seed}:{candidate['protein_id']}".encode()).hexdigest()
+            return int(digest[:12], 16)
         if strat == AcquisitionStrategy.UNCERTAINTY:
             return -(comps.get("uncertainty") or 0.0)
         if strat == AcquisitionStrategy.COMMITTEE:
@@ -271,9 +483,25 @@ def rank_candidates(
         out = []
         for pid in selected_ids:
             cand = by_id[pid]
+            if not constraints.allows(cand):
+                continue
+            constraints.take(cand)
             cand["pareto_rank"] = ranks.get(pid)
             out.append(cand)
-        return out
+        # If constraints rejected some Pareto picks, top up front-by-front.
+        if len(out) < batch_size:
+            chosen = {c["protein_id"] for c in out}
+            for layer_rank, pid in enumerate(selected_ids):
+                _ = layer_rank
+                cand = by_id[pid]
+                if pid in chosen or not constraints.allows(cand):
+                    continue
+                constraints.take(cand)
+                cand["pareto_rank"] = ranks.get(pid)
+                out.append(cand)
+                if len(out) >= batch_size:
+                    break
+        return out[:batch_size]
 
     if strat in {
         AcquisitionStrategy.DIVERSITY,
@@ -290,6 +518,8 @@ def rank_candidates(
             best: dict[str, Any] | None = None
             best_value: float | None = None
             for candidate in remaining:
+                if not constraints.allows(candidate):
+                    continue
                 value = _base_value(candidate, strat)
                 if selected and strat != AcquisitionStrategy.CLUSTER:
                     kmers = candidate.get("kmers") or frozenset()
@@ -315,13 +545,23 @@ def rank_candidates(
                 ):
                     best = candidate
                     best_value = value
-            assert best is not None
+            if best is None:
+                break  # constraints exhausted the feasible pool
+            constraints.take(best)
             selected.append(best)
             remaining.remove(best)
         return selected
 
     ordered.sort(key=lambda c: (primary(c), c["protein_id"]))
-    return ordered[:batch_size]
+    picked: list[dict[str, Any]] = []
+    for cand in ordered:
+        if len(picked) >= batch_size:
+            break
+        if not constraints.allows(cand):
+            continue
+        constraints.take(cand)
+        picked.append(cand)
+    return picked
 
 
 def _base_value(candidate: dict[str, Any], strat: AcquisitionStrategy) -> float:
