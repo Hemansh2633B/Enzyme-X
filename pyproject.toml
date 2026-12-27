@@ -71,6 +71,11 @@ modeling = [
     "catboost>=1.2,<2.0",
     "xgboost>=2.0,<4.0",
 ]
+optuna = [
+    # Hyperparameter optimisation (Sprint 5C). Optional: the sklearn
+    # randomized-search fallback works without it.
+    "optuna>=3.6,<5.0",
+]
 research = [
     # Literature retrieval + research orchestration run on core deps
     # (httpx/pydantic); this profile exists so research deployments can

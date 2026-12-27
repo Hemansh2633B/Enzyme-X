@@ -34,6 +34,9 @@ export default function ModelsHpcView() {
   const plan = useApi<AnyRec>("/api/v1/hpc/plan");
   const executions = useApi<AnyRec>("/api/v1/model-executions?limit=50&offset=0");
   const audit = useApi<AnyRec>("/api/v1/datasets/audit");
+  const hpcJobs = useApi<AnyRec>("/api/v1/hpc/jobs?limit=50");
+  const experiments = useApi<AnyRec>("/api/v1/prediction/experiments?limit=25");
+  const resources = useApi<AnyRec>("/api/v1/hpc/resources?workload=embedding");
 
   const models: AnyRec[] = Array.isArray(registry.data?.models) ? registry.data.models : [];
   const execRows: AnyRec[] = Array.isArray(executions.data?.executions) ? executions.data.executions : [];
@@ -110,6 +113,63 @@ export default function ModelsHpcView() {
           )}
         </section>
 
+        <section className="panel">
+          <h2>HPC jobs (scheduler records)</h2>
+          <p className="mut">Recorded local/Slurm job manifests from the HPC job store. Empty means no jobs were submitted through the engine on this host — nothing is simulated.</p>
+          {hpcJobs.error ? <ErrorBox message={hpcJobs.error} /> : !hpcJobs.data ? <Loading /> : (
+            <div>
+              <Kv rows={[
+                ["Jobs recorded", fmt(hpcJobs.data.count, 0)],
+                ["By status", Object.entries(hpcJobs.data.by_status ?? {}).map(([k, v]) => `${k}: ${v}`).join(" · ") || "—"],
+                ["Embedding plan (this host)", resources.data ? `${resources.data.execution_mode ?? "—"} · workers ${resources.data.recommended_workers ?? "—"}` : "…"],
+                ["Failed jobs", fmt(hpcJobs.data.execution_report?.failed_jobs, 0)],
+              ]} />
+              {Array.isArray(hpcJobs.data.jobs) && hpcJobs.data.jobs.length > 0 && (
+                <table className="data">
+                  <thead><tr><th>Job</th><th>Type</th><th>Status</th><th>Scheduler</th></tr></thead>
+                  <tbody>
+                    {hpcJobs.data.jobs.slice(0, 10).map((j: AnyRec) => (
+                      <tr key={String(j.job_id)}>
+                        <td className="mono">{String(j.job_id)}</td>
+                        <td>{String(j.task_type ?? "—")}</td>
+                        <td><StatusBadge status={String(j.status ?? "")} /></td>
+                        <td>{String(j.scheduler ?? "—")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="panel">
+          <h2>Prediction experiments (computational)</h2>
+          <p className="mut">Training runs from the experiment registry. Metrics are out-of-fold computational evaluations — never experimental measurements. Comparisons are only valid within identical dataset/split/feature protocols (enforced via the compare API).</p>
+          {experiments.error ? <ErrorBox message={experiments.error} /> : !experiments.data ? <Loading /> : (
+            Array.isArray(experiments.data) && experiments.data.length > 0 ? (
+              <table className="data">
+                <thead><tr><th>Model</th><th>Target</th><th>Split</th><th>Status</th><th>OOF MAE</th></tr></thead>
+                <tbody>
+                  {experiments.data.slice(0, 15).map((r: AnyRec) => (
+                    <tr key={String(r.id)}>
+                      <td className="mono">{String(r.model_key ?? "—")}</td>
+                      <td>{String(r.target_key ?? "—")}</td>
+                      <td>{String(r.split_strategy ?? "—")}</td>
+                      <td><StatusBadge status={String(r.status ?? "")} /></td>
+                      <td>{r.oof_metrics?.mae != null ? fmt(Number(r.oof_metrics.mae), 4) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="mut">No training runs recorded yet. Train via <span className="mono">enzyme-x prediction train</span> or the API.</p>
+            )
+          )}
+        </section>
+      </div>
+
+      <div className="grid cols-2" style={{ marginTop: 16 }}>
         <section className="panel">
           <h2>Dataset audit (experimental records)</h2>
           {audit.error ? <ErrorBox message={audit.error} /> : !audit.data ? <Loading /> : (

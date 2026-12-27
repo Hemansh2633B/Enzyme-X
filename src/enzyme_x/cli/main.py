@@ -1846,11 +1846,247 @@ def intelligence_export(
 prediction_app = typer.Typer(help="Regression modelling & prediction (Phase 3).")
 app.add_typer(prediction_app, name="prediction")
 
+hpc_app = typer.Typer(
+    help="HPC engine: hardware, resources, jobs, workflows, benchmarks (Sprint 4)."
+)
+app.add_typer(hpc_app, name="hpc")
+hpc_jobs_app = typer.Typer(help="Inspect/remove recorded HPC jobs.")
+hpc_app.add_typer(hpc_jobs_app, name="jobs")
+hpc_workflow_app = typer.Typer(help="Workflow (DAG) execution and status.")
+hpc_app.add_typer(hpc_workflow_app, name="workflow")
+
+
+# -- HPC engine (Sprint 4) ---------------------------------------------------
+
+
+def _hpc_base_dirs() -> tuple[Path, Path, Path]:
+    settings = _settings()
+    base = settings.data_dir / "hpc"
+    return base / "jobs", base / "tasks", base / "runs"
+
+
+@hpc_app.command("hardware")
+def hpc_hardware(json_output: bool = typer.Option(False, "--json", help="Emit JSON.")) -> None:
+    """Report detected CPU/memory/GPU/scheduler/container resources."""
+    from enzyme_x.hpc.hardware import discover_hardware
+
+    report = discover_hardware()
+    if json_output:
+        typer.echo(json.dumps(report, indent=2, sort_keys=True, default=str))
+        return
+    console.print("[bold]Enzyme-X HPC hardware discovery[/bold]")
+    cpu = report.get("cpu") or {}
+    console.print(
+        f"CPU: {cpu.get('model') or 'unknown'} | logical={cpu.get('logical_cores')} "
+        f"physical={cpu.get('physical_cores')} (source: {cpu.get('physical_cores_source')}) "
+        f"affinity={cpu.get('affinity_count')}"
+    )
+    memory = report.get("memory") or {}
+    console.print(
+        f"RAM total={memory.get('total_bytes')} available={memory.get('available_bytes')}"
+    )
+    gpus = report.get("gpus") or []
+    console.print(f"GPUs visible: {len(gpus)}")
+    for gpu in gpus:
+        console.print(f"  - {gpu.get('name')} ({gpu.get('memory_mib')} MiB)")
+    slurm = report.get("slurm") or {}
+    console.print(
+        f"Slurm: version={slurm.get('slurm_version') or 'not found'} "
+        f"in_job={slurm.get('in_slurm_job')}"
+    )
+    console.print(f"Recommended profile: {report.get('recommended_profile')}")
+    for unsupported in report.get("unsupported_requirements") or []:
+        console.print(f"[yellow]Unsupported: {unsupported}[/yellow]")
+
+
+@hpc_app.command("doctor")
+def hpc_doctor() -> None:
+    """Environment readiness checks with explicit remediation hints."""
+    from enzyme_x.hpc.hardware import discover_hardware
+
+    report = discover_hardware()
+    table = Table(title="Enzyme-X HPC doctor")
+    table.add_column("Check")
+    table.add_column("Status")
+    table.add_column("Detail")
+
+    def row(name: str, ok: bool, detail: str) -> None:
+        table.add_row(name, "OK" if ok else "MISSING", detail)
+
+    schedulers = report.get("schedulers") or {}
+    row(
+        "Slurm (sbatch)",
+        bool(schedulers.get("sbatch")),
+        str(schedulers.get("sbatch") or "not on PATH"),
+    )
+    row(
+        "GPU (nvidia-smi)",
+        bool(report.get("gpus")),
+        f"{len(report.get('gpus') or [])} device(s) visible",
+    )
+    containers = report.get("containers") or {}
+    row(
+        "Container runtime",
+        any(containers.values()),
+        ", ".join(k for k, v in containers.items() if v) or "none (Apptainer recommended on HPC)",
+    )
+    tools = report.get("tools") or {}
+    present = ", ".join(k for k, v in tools.items() if v) or "none"
+    row("Bioinformatics tools", any(tools.values()), present)
+    try:
+        import optuna  # noqa: F401
+
+        row("Optuna", True, optuna.__version__)
+    except Exception:  # noqa: BLE001
+        row("Optuna", False, "install the 'optuna' extra for hyperparameter optimisation")
+    try:
+        import sklearn  # noqa: F401
+
+        row("scikit-learn", True, sklearn.__version__)
+    except Exception:  # noqa: BLE001
+        row("scikit-learn", False, "install the 'prediction' extra")
+    console.print(table)
+    console.print(f"Recommended profile: {report.get('recommended_profile')}")
+
+
+@hpc_app.command("resources")
+def hpc_resources(
+    workload: str = typer.Option("embedding", "--workload", help="Workload type."),
+    n_items: int = typer.Option(0, "--items", help="Number of items (proteins/tasks)."),
+) -> None:
+    """Resource-aware execution plan for a workload on this host."""
+    from enzyme_x.hpc.resource_planner import WORKLOAD_TYPES, plan_workload
+
+    if workload not in WORKLOAD_TYPES:
+        _fail(f"unknown workload {workload!r}; choose from {list(WORKLOAD_TYPES)}")
+    plan = plan_workload(workload, n_items=n_items)
+    typer.echo(json.dumps(plan, indent=2, sort_keys=True, default=str))
+
+
+@hpc_jobs_app.command("list")
+def hpc_jobs_list(limit: int = typer.Option(20, "--limit")) -> None:
+    """List recorded HPC jobs (newest first)."""
+    from enzyme_x.hpc.jobs import JobStore
+
+    jobs_dir, _, _ = _hpc_base_dirs()
+    jobs = JobStore(jobs_dir).list(limit=limit)
+    if not jobs:
+        typer.echo("No HPC jobs recorded yet. Submit one via `enzyme-x hpc workflow run demo`.")
+        return
+    table = Table(title="HPC jobs")
+    table.add_column("Job")
+    table.add_column("Type")
+    table.add_column("Status")
+    table.add_column("Scheduler")
+    for job in jobs:
+        table.add_row(job.job_id, job.task_type, job.status, job.scheduler)
+    console.print(table)
+
+
+@hpc_jobs_app.command("inspect")
+def hpc_jobs_inspect(job_id: str) -> None:
+    """Show one job record and its task summary."""
+    from enzyme_x.hpc.jobs import JobStore
+
+    jobs_dir, _, _ = _hpc_base_dirs()
+    record = JobStore(jobs_dir).load(job_id)
+    if record is None:
+        _fail(f"unknown job {job_id!r}")
+    typer.echo(
+        json.dumps(record.to_dict() if record else {}, indent=2, sort_keys=True, default=str)
+    )
+
+
+@hpc_jobs_app.command("cancel")
+def hpc_jobs_cancel(job_id: str) -> None:
+    """Cancel a queued local job or a Slurm job."""
+    from enzyme_x.hpc.jobs import JobStore
+    from enzyme_x.hpc.scheduler import LocalScheduler
+
+    jobs_dir, tasks_dir, _ = _hpc_base_dirs()
+    store = JobStore(jobs_dir)
+    record = store.load(job_id)
+    if record is None:
+        _fail(f"unknown job {job_id!r}")
+    scheduler = LocalScheduler(jobs_dir, tasks_dir)
+    scheduler.store = store
+    try:
+        updated = scheduler.cancel(job_id)
+    except Exception as exc:  # noqa: BLE001
+        _fail(str(exc))
+        return
+    typer.echo(f"Job {updated.job_id} status={updated.status}")
+
+
+@hpc_app.command("benchmark")
+def hpc_benchmark(
+    quick: bool = typer.Option(False, "--quick", help="Reduced workload sizes."),
+    out: str | None = typer.Option(None, "--out", help="Report path (default hpc/reports/)."),
+) -> None:
+    """Run the measured local benchmark suite and persist the report."""
+    from enzyme_x.hpc.benchmarks import run_benchmark_suite
+
+    suite = run_benchmark_suite(quick=quick)
+    settings = _settings()
+    out_path = Path(out) if out else settings.data_dir / "hpc" / "reports" / "benchmark_suite.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(suite, indent=2, sort_keys=True, default=str), encoding="utf-8")
+    for name, bench in (suite.get("benchmarks") or {}).items():
+        typer.echo(f"{name}: {bench.get('status') or bench.get('workload')}")
+    typer.echo(f"Report written to {out_path}")
+
+
+@hpc_workflow_app.command("run")
+def hpc_workflow_run(
+    spec: str = typer.Argument("demo", help="'demo' or a path to a workflow JSON spec."),
+) -> None:
+    """Execute a workflow DAG locally (resumable; cached stages reused)."""
+    from enzyme_x.hpc.scheduler import LocalScheduler
+    from enzyme_x.hpc.workflow import WorkflowRunner, build_demo_workflow, build_research_workflow
+
+    jobs_dir, tasks_dir, runs_dir = _hpc_base_dirs()
+    if spec == "demo":
+        workflow = build_demo_workflow()
+    elif spec == "research":
+        workflow = build_research_workflow()
+    elif Path(spec).is_file():
+        from enzyme_x.hpc.workflow import WorkflowSpec
+
+        workflow = WorkflowSpec.from_dict(json.loads(Path(spec).read_text(encoding="utf-8")))
+    else:
+        _fail(f"unknown workflow spec {spec!r}; use 'demo', 'research', or a JSON path")
+        return
+    runner = WorkflowRunner(LocalScheduler(jobs_dir, tasks_dir), run_dir=runs_dir)
+    manifest = runner.run(workflow)
+    for name, stage in sorted((manifest.get("stages") or {}).items()):
+        typer.echo(f"{name}: {stage.get('status')} (reused={stage.get('reused')})")
+    typer.echo(f"Workflow {manifest.get('workflow_id')}: {manifest.get('status')}")
+    if manifest.get("status") != "completed":
+        raise typer.Exit(code=1)
+
+
+@hpc_workflow_app.command("status")
+def hpc_workflow_status(workflow_id: str) -> None:
+    """Show the manifest of a previous workflow run."""
+    from enzyme_x.hpc.scheduler import LocalScheduler
+    from enzyme_x.hpc.workflow import WorkflowRunner
+
+    jobs_dir, tasks_dir, runs_dir = _hpc_base_dirs()
+    runner = WorkflowRunner(LocalScheduler(jobs_dir, tasks_dir), run_dir=runs_dir)
+    manifest = runner.status(workflow_id)
+    if manifest is None:
+        _fail(f"no recorded run for workflow {workflow_id!r}")
+    typer.echo(json.dumps(manifest, indent=2, sort_keys=True, default=str))
+
+
 prediction_data_app = typer.Typer(help="Experimental dataset engine (Phase 3).")
 prediction_app.add_typer(prediction_data_app, name="data")
 
 prediction_models_app = typer.Typer(help="Model registry & champion models (Phase 3).")
 prediction_app.add_typer(prediction_models_app, name="models")
+
+experiments_app = typer.Typer(help="Experiment registry: manifests, comparison, replay (Sprint 5).")
+app.add_typer(experiments_app, name="experiments")
 
 
 def _guard_prediction(func):  # type: ignore[no-untyped-def]
@@ -2105,6 +2341,146 @@ def prediction_runs(
             run["status"] + (f" ({run['error']})" if run.get("error") else ""),
         )
     console.print(table)
+
+
+@prediction_app.command("optimize")
+@_guard_prediction
+def prediction_optimize(
+    target: str = typer.Option("tpa_release", "--target"),
+    model: str = typer.Option("ridge", "--model"),
+    n_trials: int = typer.Option(12, "--trials"),
+    seed: int | None = typer.Option(None, "--seed"),
+    strategy: str = typer.Option("sequence_cluster", "--strategy"),
+    locked_test_fraction: float = typer.Option(0.2, "--locked-fraction"),
+) -> None:
+    """Optuna hyperparameter search on training rows only (locked test excluded)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).optimize(
+            target,
+            model,
+            n_trials=n_trials,
+            seed=seed,
+            strategy=strategy,
+            locked_test_fraction=locked_test_fraction,
+        )
+    typer.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
+
+
+@prediction_app.command("compare")
+@_guard_prediction
+def prediction_compare(run_a: str, run_b: str) -> None:
+    """Equivalence-checked comparison of two training runs."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).compare_runs(run_a, run_b)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
+
+
+@prediction_app.command("leakage-audit")
+@_guard_prediction
+def prediction_leakage_audit(
+    target: str = typer.Option("tpa_release", "--target"),
+    strategy: str = typer.Option("sequence_cluster", "--strategy"),
+) -> None:
+    """Automated leakage audit for a built target dataset."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).leakage_audit(target, strategy=strategy)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
+
+
+@prediction_app.command("uncertainty-audit")
+@_guard_prediction
+def prediction_uncertainty_audit(run_id: str) -> None:
+    """Coverage/method audit from a run's stored OOF predictions."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).uncertainty_audit(run_id)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
+
+
+@prediction_app.command("benchmark")
+@_guard_prediction
+def prediction_benchmark(
+    target: str = typer.Option("tpa_release", "--target"),
+    strategy: str = typer.Option("sequence_cluster", "--strategy"),
+    n_splits: int = typer.Option(3, "--splits"),
+) -> None:
+    """Same-protocol model comparison table for a target dataset."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).benchmark_models(target, strategy=strategy, n_splits=n_splits)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
+
+
+@prediction_app.command("ablation")
+@_guard_prediction
+def prediction_ablation(
+    target: str = typer.Option("tpa_release", "--target"),
+) -> None:
+    """Feature-block ablation summary (delegates to the Sprint 2/3 harness)."""
+    import importlib.util
+
+    settings = _settings()
+    script = Path(__file__).resolve().parents[3] / "scripts" / "multimodal_ablation.py"
+    if not script.is_file():
+        _fail(f"ablation harness not found at {script}")
+    spec = importlib.util.spec_from_file_location("multimodal_ablation_cli", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        result = module.evaluate_target(session, settings, target)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
+
+
+@experiments_app.command("list")
+@_guard_prediction
+def experiments_list(
+    target: str | None = typer.Option(None, "--target"),
+    limit: int = typer.Option(50, "--limit"),
+) -> None:
+    """List training-run experiments with identities."""
+    _, factory = _session_factory()
+    with factory() as session:
+        runs = _prediction(session).list_runs(target, limit=limit)
+    typer.echo(json.dumps(runs, indent=2, sort_keys=True, default=str))
+
+
+@experiments_app.command("compare")
+@_guard_prediction
+def experiments_compare(run_a: str, run_b: str) -> None:
+    """Equivalence-checked comparison (champion promotion is protocol-bound)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).compare_runs(run_a, run_b)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
+
+
+@experiments_app.command("show")
+@_guard_prediction
+def experiments_show(run_id: str) -> None:
+    """Sealed unified experiment manifest for one run."""
+    _, factory = _session_factory()
+    with factory() as session:
+        manifest = _prediction(session).experiment_manifest(run_id)
+    typer.echo(json.dumps(manifest, indent=2, sort_keys=True, default=str))
+
+
+@experiments_app.command("replay")
+@_guard_prediction
+def experiments_replay(run_id: str) -> None:
+    """Re-execute a recorded run's exact configuration on its dataset version.
+
+    Replay refuses when the dataset version/checksum has moved: silent
+    retraining on different data would forge reproducibility evidence.
+    """
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _prediction(session).replay_run(run_id)
+    typer.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
 
 
 @prediction_models_app.command("list")

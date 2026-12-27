@@ -1,5 +1,7 @@
 # Resource Planning
 
+> Sprint 4 note: the workload-level planner is now `enzyme_x.hpc.resource_planner.plan_workload` (`enzyme-x hpc resources --workload …`), which returns worker counts, GPU assignment, CPU/memory budgets, batch plans, labelled estimated-vs-measured runtimes and explicit limitations. The Phase 7 `resource_plan()` summary below is retained for compatibility.
+
 Hardware is **discovered at runtime** (`enzyme_x.hpc.hardware.discover_hardware`):
 CPU count, RAM, disk, GPUs (via `nvidia-smi` when present), scheduler and
 container binaries, and scientific tools (mmseqs2/foldseek/dssp/...).

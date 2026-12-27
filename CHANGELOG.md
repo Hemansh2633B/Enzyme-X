@@ -42,6 +42,56 @@ follow [Semantic Versioning](https://semver.org/).
   fakes; nothing is Real-inference-tested or Scientifically-benchmarked
   until provisioned hardware/data exist (see MODEL_AVAILABILITY.md).
 
+## [Unreleased] — Sprint 4+5 HPC engine + advanced scientific ML
+
+### Added
+- **HPC engine** (`enzyme_x/hpc/`): extended hardware discovery (CPU
+  model/affinity/load, memory+cgroup limits, GPU free memory/utilisation/
+  compute capability, CUDA runtime, Slurm environment + version,
+  recommended profile); resource-aware workload planner with labelled
+  estimated-vs-measured runtimes and GPU assignment; scheduler
+  abstraction with local executor and Slurm backend (sbatch generation,
+  status/cancel, job arrays, fake-tested); deterministic task identity
+  + sealed artifact manifests with checksum validation; checkpointing
+  executor (transient retry vs permanent fail-fast, resume-by-validation);
+  dependency-aware workflow DAG runner (`hpc workflow run demo|research`)
+  with failure blocking and sealed workflow manifests; job store +
+  execution-report telemetry; controlled CPU parallelism budgets
+  (thread caps, joblib bounds); measured benchmark suite
+  (`hpc benchmark`) reporting speedup/efficiency honestly.
+- **CLI/API**: `hpc hardware|doctor|resources|jobs|benchmark|workflow`
+  group; `/hpc/resources`, `/hpc/jobs…`, `/hpc/benchmarks` endpoints;
+  dashboard HPC jobs + experiments panels fed by live records only.
+- **Advanced ML catalogue**: kernel ridge, Huber, Matern-2.5 GP,
+  stacking ensemble, OOF-NNLS blending ensemble (fold-internal weights),
+  multi-task heads container (per-endpoint units preserved, missing
+  labels never imputed).
+- **Fusion registry**: 13 `cfg_*` feature configurations with
+  availability reporting that refuses to mix embedding spaces.
+- **Optuna** (`optuna` extra): seeded TPE studies scored by group-aware
+  CV on training rows only, locked test excluded first, trial recording
+  + pruning; nested group evaluation with small-data honesty.
+- **Validation**: chronological (expanding-window) splits + latest-year
+  holdout; automated leakage audit (sequence/publication/cluster/
+  replicate straddles, target-column heuristic).
+- **Uncertainty**: audit of the legacy OOF-residual conformal method
+  (recorded in its output), group-disjoint split-conformal,
+  cross-conformal leave-fold-out widths, per-group coverage reports.
+- **Applicability domain**: shrinkage-Mahalanobis + kNN embedding
+  distance signals over training-only references.
+- **Experiment tracking**: sealed unified run manifests,
+  equivalence-checked comparison (champion promotion protocol-bound),
+  checksum-guarded replay; `experiments` CLI group +
+  `/prediction/experiments|comparisons|optimization|uncertainty` APIs.
+- Docs: full `docs/hpc/` Sprint 4 set + `docs/ml/` Sprint 5 set +
+  `SPRINT_4_5_FINAL_REPORT.md`.
+
+### Evidence discipline
+- Slurm/multi-node/GPU execution remain unverified without hardware;
+  benchmarks report unavailable arms explicitly. No scientific ML
+  results claimed (experimental corpus still empty; synthetic plumbing
+  only, flagged everywhere).
+
 ## [1.0.0-rc1] — Phases 5+6 (intelligence layer) and Phase 7 (production hardening)
 
 ### Added

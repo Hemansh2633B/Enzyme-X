@@ -108,3 +108,22 @@ GET  /api/v1/tools/status                    # binary/tool availability map
 GET  /api/v1/proteins/{id}/multimodal        # grouped multimodal profile
 POST /api/v1/proteins/{id}/structures/features   # structural feature extraction
 ```
+
+## Sprint 4+5 commands
+
+```bash
+enzyme-x hpc hardware [--json]
+enzyme-x hpc doctor
+enzyme-x hpc resources --workload embedding --items 1000
+enzyme-x hpc jobs list|inspect <id>|cancel <id>
+enzyme-x hpc benchmark [--quick]
+enzyme-x hpc workflow run demo|research|<spec.json>
+enzyme-x hpc workflow status <workflow_id>
+enzyme-x prediction optimize --target tpa_release --model ridge --trials 24
+enzyme-x prediction compare <run_a> <run_b>
+enzyme-x prediction leakage-audit --target tpa_release [--strategy chronological]
+enzyme-x prediction uncertainty-audit <run_id>
+enzyme-x prediction benchmark --target tpa_release
+enzyme-x prediction ablation --target tpa_release
+enzyme-x experiments list|show <run_id>|compare <a> <b>|replay <run_id>
+```

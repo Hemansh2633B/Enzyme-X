@@ -1,5 +1,20 @@
 # Scaling Results
 
+## Sprint 4 measured suite (2026-12-27)
+
+`enzyme-x hpc benchmark` (see PERFORMANCE_BENCHMARKS.md for protocol and
+definitions S(p)=T(1)/T(p), E(p)=S(p)/p):
+
+| Arm | Result |
+|---|---|
+| CPU scaling (synthetic chunks) | 1 worker 0.058 s → 2 workers 0.042 s (**S=1.38×, E=0.69**); 4 requested correctly capped to affinity 2 |
+| Fixture embedding shard | ≈349 items/s, ≈50,700 residues/s (plumbing overhead only) |
+| GPU | unavailable (no GPU in sandbox) — reported, not estimated |
+| Multi-node | unavailable (no Slurm environment) — reported, not estimated |
+
+Phase 7 measurements below remain the historical record.
+
+
 ## Measured (this sandbox, 2026-12-27)
 
 Environment: 2 logical CPUs, ~4 GiB RAM, no GPU, no Slurm. Model:
