@@ -7,6 +7,23 @@ Evidence classes used throughout: **EXPERIMENTAL** (measured/stored),
 (generated), **SYNTHETIC** (software-test data). Benchmarks below are
 SYNTHETIC unless stated otherwise.
 
+## Sprint 6 — Autonomous research + advanced active learning ✅ implemented locally (real-data benchmark inconclusive)
+
+See `docs/hpc/SPRINT_6_FINAL_REPORT.md`. Delivered: EI/cost-aware/
+family-collapsed-committee/gap-v2 acquisition + batch constraints;
+retrospective simulator v2 (component-disjoint independent evaluation,
+label-free CandidateView isolation proven by test, 9 strategies ×
+multi-seed learning curves, persisted evaluations); research cycle
+stages over the EGIR orchestrator; iteration manager lifecycle
+(create/pause/resume/budget-enforced start/export); plateau detection
++ proposals-only self-improvement; HPC workload submission with prior
+budget checks; sealed research reports + confound-flagged iteration
+comparisons; additive migration `d6e7f8a9b0c1` (3 tables); CLI
+(`active-learning benchmark|compare|explain`, `research loop …`),
+APIs, dashboard centres. **No real-data AL benchmark exists** (corpus
+empty); synthetic fixture: all strategies ≈ random within noise —
+reported, not spun. Per-component statuses below are never combined.
+
 ## Sprint 4+5 — HPC engine + advanced scientific ML ✅ implemented locally (GPU/Slurm/multi-node unverified)
 
 See `docs/hpc/SPRINT_4_5_FINAL_REPORT.md`. Delivered: hardware discovery

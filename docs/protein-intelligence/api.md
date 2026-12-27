@@ -86,3 +86,13 @@ GPU/long-running operation exposed via CLI/HPC workers.
 - `POST /api/v1/prediction/optimization` — bounded Optuna study on training rows only.
 - `GET /api/v1/prediction/uncertainty/methods` — method catalogue + validity audit.
 - `GET /api/v1/prediction/uncertainty/runs/{run_id}` — coverage audit from stored OOF.
+
+## Sprint 6 endpoints
+
+- `GET /api/v1/active-learning/strategies` — strategy catalogue + guardrails.
+- `GET /api/v1/active-learning/benchmarks` — persisted retrospective evaluations.
+- `POST /api/v1/active-learning/benchmarks` — run + persist multi-seed benchmark (bounded).
+- `GET /api/v1/research/iterations` / `GET /api/v1/research/iterations/{id}` — iteration list/export.
+- `GET /api/v1/research/tasks` — research tasks by session/status.
+- `GET /api/v1/research/gaps` — knowledge gaps by session/status.
+- `GET|POST /api/v1/research/comparisons` — confound-flagged iteration comparisons.

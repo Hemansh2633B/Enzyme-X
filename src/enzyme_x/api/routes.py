@@ -2360,3 +2360,213 @@ def datasets_version_diff(
         return diff_dataset_versions(db, against, dataset_id)
     except Exception as exc:  # noqa: BLE001
         raise _graph_error(exc) from exc
+
+
+# -- Sprint 6: active-learning strategies/benchmarks + research iterations ----
+
+
+class BenchmarkRequest(BaseModel):
+    target_key: str = "tpa_release"
+    strategies: list[str] | None = None
+    seeds: list[int] | None = None
+    rounds: int = 4
+    batch_size: int = 3
+
+
+class CompareIterationsRequest(BaseModel):
+    iteration_a_id: str
+    iteration_b_id: str
+
+
+@router.get("/active-learning/strategies")
+def al_list_strategies() -> dict:
+    """Acquisition strategy catalogue with scientific guardrails (§5)."""
+    return {
+        "strategies": [
+            {"key": "random", "role": "baseline (always reported)"},
+            {"key": "uncertainty", "role": "validated predictive uncertainty; OOD discounted"},
+            {"key": "diversity", "role": "sequence-distance greedy (MMR-style)"},
+            {"key": "committee", "role": "cross-family disagreement (family-collapsed)"},
+            {"key": "knowledge_gap", "role": "evidence scarcity/conflict/missingness signals"},
+            {
+                "key": "expected_improvement",
+                "role": "per-endpoint EI vs best *experimental* value; endpoints never pooled",
+            },
+            {"key": "cost_aware", "role": "informativeness per computational cost unit"},
+            {"key": "combined", "role": "legacy Enzyme-X weighted components + diversity"},
+            {"key": "pareto", "role": "non-dominated fronts; trade-offs inspectable"},
+            {"key": "gap_driven", "role": "production knowledge-gap relevance"},
+            {"key": "cluster", "role": "scarce-cluster representatives first"},
+        ],
+        "note": (
+            "Acquisition prioritises informative measurements. "
+            "High uncertainty is never predicted activity."
+        ),
+    }
+
+
+@router.get("/active-learning/benchmarks")
+def al_list_benchmarks(
+    target_key: str | None = Query(None),
+    strategy: str | None = Query(None),
+    db: Session = Depends(get_db),
+    limit: int = Query(50, ge=1, le=200),
+) -> dict:
+    from enzyme_x.active_learning.benchmark import list_evaluations
+
+    try:
+        return {
+            "items": list_evaluations(db, target_key=target_key, strategy=strategy, limit=limit)
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/active-learning/benchmarks")
+def al_run_benchmark(
+    payload: BenchmarkRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Run + persist the retrospective multi-seed benchmark (bounded)."""
+    from enzyme_x.active_learning.benchmark import run_and_persist_benchmark
+    from enzyme_x.active_learning.simulator import STRATEGIES
+
+    strategies = tuple(payload.strategies) if payload.strategies else STRATEGIES
+    seeds = tuple(payload.seeds) if payload.seeds else (42, 43, 44)
+    try:
+        return run_and_persist_benchmark(
+            db,
+            target_key=payload.target_key,
+            strategies=strategies,
+            seeds=seeds,
+            rounds=payload.rounds,
+            batch_size=payload.batch_size,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/research/iterations")
+def research_list_iterations(
+    session_id: str | None = Query(None),
+    db: Session = Depends(get_db),
+) -> dict:
+    from enzyme_x.database.research_models import ResearchIteration
+
+    try:
+        query = db.query(ResearchIteration).order_by(ResearchIteration.created_at.desc())
+        if session_id:
+            query = query.filter(ResearchIteration.session_id == session_id)
+        items = [
+            {
+                "id": it.id,
+                "session_id": it.session_id,
+                "number": it.number,
+                "state": it.state,
+                "result": it.result,
+            }
+            for it in query.limit(200).all()
+        ]
+        return {"items": items}
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/research/iterations/{iteration_id}")
+def research_get_iteration(iteration_id: str, db: Session = Depends(get_db)) -> dict:
+    from enzyme_x.research.iterations import IterationManager
+
+    try:
+        return IterationManager(db).export_iteration(iteration_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/research/tasks")
+def research_list_tasks(
+    session_id: str | None = Query(None),
+    status: str | None = Query(None),
+    db: Session = Depends(get_db),
+    limit: int = Query(200, ge=1, le=500),
+) -> dict:
+    from enzyme_x.database.research_models import ResearchTask
+
+    try:
+        query = db.query(ResearchTask).order_by(ResearchTask.created_at.desc())
+        if session_id:
+            query = query.filter(ResearchTask.session_id == session_id)
+        if status:
+            query = query.filter(ResearchTask.status == status)
+        return {
+            "items": [
+                {
+                    "id": t.id,
+                    "session_id": t.session_id,
+                    "iteration_id": t.iteration_id,
+                    "agent_role": t.agent_role,
+                    "task_type": t.task_type,
+                    "status": t.status,
+                    "error": t.error,
+                }
+                for t in query.limit(limit).all()
+            ]
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/research/gaps")
+def research_list_gaps(
+    session_id: str | None = Query(None),
+    status: str | None = Query(None),
+    db: Session = Depends(get_db),
+    limit: int = Query(200, ge=1, le=500),
+) -> dict:
+    from enzyme_x.database.repositories import ResearchRepository
+
+    try:
+        gaps = ResearchRepository(db).gaps_for(session_id=session_id, status=status, limit=limit)
+        return {
+            "items": [
+                {
+                    "id": g.id,
+                    "gap_key": g.gap_key,
+                    "category": g.category,
+                    "title": g.title,
+                    "priority": g.priority,
+                    "priority_score": g.priority_score,
+                    "status": g.status,
+                    "related_target": g.related_target,
+                }
+                for g in gaps
+            ]
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.get("/research/comparisons")
+def research_list_comparisons(
+    session_id: str | None = Query(None),
+    db: Session = Depends(get_db),
+    limit: int = Query(50, ge=1, le=200),
+) -> dict:
+    from enzyme_x.research.comparison import list_comparisons
+
+    try:
+        return {"items": list_comparisons(db, session_id=session_id, limit=limit)}
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc
+
+
+@router.post("/research/comparisons")
+def research_create_comparison(
+    payload: CompareIterationsRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    from enzyme_x.research.comparison import compare_iterations
+
+    try:
+        return compare_iterations(db, payload.iteration_a_id, payload.iteration_b_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _graph_error(exc) from exc

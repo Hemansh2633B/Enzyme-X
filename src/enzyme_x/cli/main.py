@@ -3250,3 +3250,270 @@ def datasets_diff_cmd(
     _, factory = _session_factory()
     with factory() as session:
         console.print_json(data=diff_dataset_versions(session, old_dataset, new_dataset))
+
+
+# -- Sprint 6: active-learning benchmark/compare/explain + research loop ------
+@active_learning_app.command("benchmark")
+@_guard_intelligence
+def al_benchmark_cmd(
+    target: str = typer.Option("tpa_release", "--target"),
+    seeds: str = typer.Option("42,43,44", "--seeds"),
+    rounds: int = typer.Option(4, "--rounds", min=1),
+    batch_size: int = typer.Option(3, "--batch-size", min=1),
+    strategies: str = typer.Option("", "--strategies"),
+) -> None:
+    """Run the retrospective multi-seed benchmark (hidden-label isolated)."""
+    from enzyme_x.active_learning.benchmark import run_and_persist_benchmark
+
+    seed_tuple = tuple(int(s) for s in seeds.split(",") if s.strip())
+    strat_tuple = tuple(s.strip() for s in strategies.split(",") if s.strip()) or (
+        "random",
+        "uncertainty",
+        "diversity",
+        "committee",
+        "knowledge_gap",
+        "expected_improvement",
+        "cost_aware",
+        "combined",
+        "pareto",
+    )
+    _, factory = _session_factory()
+    with factory() as session:
+        result = run_and_persist_benchmark(
+            session,
+            target_key=target,
+            strategies=strat_tuple,
+            seeds=seed_tuple,
+            rounds=rounds,
+            batch_size=batch_size,
+        )
+    if result.get("status") == "inconclusive":
+        console.print(f"Inconclusive: {result.get('reason')}")
+        console.print_json(data=result)
+        return
+    console.print_json(data=result.get("comparison_vs_random", {}))
+    console.print(
+        f"Benchmark {result.get('benchmark_id')} persisted "
+        f"({result.get('persisted_evaluations')} evaluations)."
+    )
+
+
+@active_learning_app.command("compare")
+@_guard_intelligence
+def al_compare_cmd(run_a: str = typer.Argument(...), run_b: str = typer.Argument(...)) -> None:
+    """Compare two acquisition runs: selection overlap + config differences."""
+    from enzyme_x.active_learning.service import run_summary
+
+    _, factory = _session_factory()
+    with factory() as session:
+        a = run_summary(session, run_a)
+        b = run_summary(session, run_b)
+    sel_a = {c["protein_id"] for c in a["candidates"] if c["selected"]}
+    sel_b = {c["protein_id"] for c in b["candidates"] if c["selected"]}
+    union = sel_a | sel_b
+    console.print_json(
+        data={
+            "run_a": run_a,
+            "run_b": run_b,
+            "strategy_a": a["strategy"],
+            "strategy_b": b["strategy"],
+            "selected_only_a": sorted(sel_a - sel_b),
+            "selected_only_b": sorted(sel_b - sel_a),
+            "selected_both_count": len(sel_a & sel_b),
+            "jaccard": (len(sel_a & sel_b) / len(union)) if union else None,
+            "config_a": a["config"],
+            "config_b": b["config"],
+            "note": "Selection overlap only; neither run's scores are activity predictions.",
+        }
+    )
+
+
+@active_learning_app.command("explain")
+@_guard_intelligence
+def al_explain_cmd(
+    run_id: str = typer.Argument(...),
+    protein_id: str | None = typer.Argument(None),
+) -> None:
+    """Explain one candidate's ranking components (or the top selected)."""
+    from enzyme_x.active_learning.service import run_summary
+
+    _, factory = _session_factory()
+    with factory() as session:
+        summary = run_summary(session, run_id)
+    candidates = summary["candidates"]
+    if protein_id:
+        match = [c for c in candidates if c["protein_id"] == protein_id]
+    else:
+        match = [c for c in candidates if c["selected"]][:1]
+    if not match:
+        console.print(f"No candidate {protein_id!r} in run {run_id}.")
+        return
+    cand = match[0]
+    comps = cand.get("components") or {}
+    console.print_json(
+        data={
+            "run_id": run_id,
+            "protein_id": cand["protein_id"],
+            "rank": cand["rank"],
+            "selected": cand["selected"],
+            "prediction": cand["prediction"],
+            "uncertainty": cand["uncertainty"],
+            "domain_status": cand["domain_status"],
+            "components": comps,
+            "rationale": cand["rationale"],
+            "reading": (
+                "Components prioritise informativeness for measurement; "
+                "high uncertainty is not predicted activity."
+            ),
+        }
+    )
+
+
+research_loop_app = typer.Typer(help="Persistent research iterations (Sprint 6).")
+research_app.add_typer(research_loop_app, name="loop")
+
+
+@research_loop_app.command("create")
+@_guard_research
+def research_loop_create(
+    objective: str = typer.Argument(...),
+    max_tasks: int | None = typer.Option(None, "--max-tasks"),
+    max_llm_calls: int | None = typer.Option(None, "--max-llm-calls"),
+) -> None:
+    """Create a research session (iteration container) with an optional budget."""
+    from enzyme_x.research.iterations import IterationManager
+
+    _, factory = _session_factory()
+    budget = (
+        {"max_tasks": max_tasks, "max_llm_calls": max_llm_calls}
+        if (max_tasks is not None or max_llm_calls is not None)
+        else None
+    )
+    with factory() as session:
+        manager = IterationManager(session, settings=_settings())
+        console.print_json(data=manager.create(objective=objective, budget=budget))
+
+
+@research_loop_app.command("run")
+@_guard_research
+def research_loop_run(session_id: str = typer.Argument(...)) -> None:
+    """Run one iteration of a session (budget-checked, resumable)."""
+    from enzyme_x.research.iterations import IterationManager
+
+    _, factory = _session_factory()
+    with factory() as session:
+        manager = IterationManager(session, settings=_settings())
+        iteration = manager.start_iteration(session_id)
+        console.print_json(
+            data={
+                "iteration_id": iteration.id,
+                "number": iteration.number,
+                "state": iteration.state,
+                "result": iteration.result,
+            }
+        )
+
+
+@research_loop_app.command("pause")
+@_guard_research
+def research_loop_pause(session_id: str = typer.Argument(...)) -> None:
+    """Pause a session (completed iterations are preserved)."""
+    from enzyme_x.research.iterations import IterationManager
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=IterationManager(session).pause(session_id))
+
+
+@research_loop_app.command("resume")
+@_guard_research
+def research_loop_resume(session_id: str = typer.Argument(...)) -> None:
+    """Resume a paused session."""
+    from enzyme_x.research.iterations import IterationManager
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=IterationManager(session).resume(session_id))
+
+
+@research_loop_app.command("status")
+@_guard_research
+def research_loop_status(session_id: str = typer.Argument(...)) -> None:
+    """Session status incl. iterations, budget consumption and plateau analysis."""
+    from enzyme_x.research.iterations import IterationManager
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=IterationManager(session).status(session_id))
+
+
+@research_loop_app.command("compare")
+@_guard_research
+def research_loop_compare(
+    iteration_a: str = typer.Argument(...), iteration_b: str = typer.Argument(...)
+) -> None:
+    """Compare two iterations (confound-flagged)."""
+    from enzyme_x.research.comparison import compare_iterations
+
+    _, factory = _session_factory()
+    with factory() as session:
+        console.print_json(data=compare_iterations(session, iteration_a, iteration_b))
+
+
+@research_loop_app.command("report")
+@_guard_research
+def research_loop_report(
+    session_id: str = typer.Argument(...),
+    output_dir: str = typer.Option("", "--output-dir"),
+) -> None:
+    """Generate the reproducible research report (Markdown + JSON)."""
+    from enzyme_x.research.report import build_report, write_reports
+
+    _, factory = _session_factory()
+    with factory() as session:
+        report = build_report(session, session_id=session_id)
+    if output_dir:
+        paths = write_reports(report, output_dir)
+        console.print_json(data={"paths": paths, "content_sha256": report["content_sha256"]})
+    else:
+        console.print_json(data=report["executive_summary"])
+
+
+@research_app.command("gaps")
+@_guard_research
+def research_gaps_cmd(
+    session_id: str | None = typer.Option(None, "--session"),
+    status: str | None = typer.Option(None, "--status"),
+) -> None:
+    """List knowledge gaps (deterministic rules; newest priorities first)."""
+    from enzyme_x.database.repositories import ResearchRepository
+
+    _, factory = _session_factory()
+    with factory() as session:
+        gaps = ResearchRepository(session).gaps_for(session_id=session_id, status=status, limit=100)
+    table = Table(title="Knowledge gaps")
+    for col in ("Gap key", "Category", "Priority", "Status", "Title"):
+        table.add_column(col)
+    for gap in gaps:
+        table.add_row(
+            gap.gap_key, gap.category, str(gap.priority_score), gap.status, gap.title[:80]
+        )
+    console.print(table)
+
+
+@research_app.command("iterations")
+@_guard_research
+def research_iterations_cmd(session_id: str = typer.Argument(...)) -> None:
+    """List iterations of a research session."""
+    from enzyme_x.research.iterations import IterationManager
+
+    _, factory = _session_factory()
+    with factory() as session:
+        status = IterationManager(session).status(session_id)
+    table = Table(title=f"Iterations of {session_id}")
+    for col in ("#", "State", "Result", "Iteration ID"):
+        table.add_column(col)
+    for it in status["iterations"]:
+        table.add_row(str(it["number"]), str(it["state"]), str(it["result"]), it["id"])
+    console.print(table)
+    console.print_json(data={"plateau": status["plateau"]})

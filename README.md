@@ -180,6 +180,18 @@ enzyme-x experiments compare <run_a> <run_b>
 enzyme-x experiments replay <run_id>
 ```
 
+### Autonomous research & active learning (Sprint 6)
+
+```bash
+enzyme-x active-learning benchmark --target tpa_release   # retrospective, hidden-label isolated
+enzyme-x active-learning explain <run_id> [protein_id]
+enzyme-x research loop create "<objective>" --max-tasks 20
+enzyme-x research loop run|pause|resume|status <session_id>
+enzyme-x research loop compare <iter_a> <iter_b>
+enzyme-x research loop report <session_id> --output-dir reports/
+enzyme-x research gaps
+```
+
 ## API
 
 ```bash
@@ -259,6 +271,9 @@ and corpus-scale SQL aggregations for dashboard statistics.
   process, dependency policy, governance).
 - HPC research program (Sprint 1 data foundation + Phases 0–10):
   `docs/hpc/` (audit, architecture, SPRINT_1_REPORT, guides, scaling),
+- Sprint 6 autonomous research + advanced active learning:
+  `docs/autonomous-research/`, `docs/active-learning/`,
+  `docs/hpc/SPRINT_6_FINAL_REPORT.md`.
 - Sprint 4 HPC engine + Sprint 5 scientific ML:
   `docs/hpc/HPC_ENGINE_ARCHITECTURE.md`, `docs/hpc/SPRINT_4_5_FINAL_REPORT.md`,
   `docs/ml/` (catalogue, fusion, optimisation, validation, uncertainty,

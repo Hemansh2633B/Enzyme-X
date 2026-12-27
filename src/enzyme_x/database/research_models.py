@@ -527,3 +527,67 @@ class ResearchEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
     )
+
+
+class ResearchBudget(Base):
+    """Explicit resource budget for a research session/iteration (§23).
+
+    Enforcement is by IterationManager.check_budget before execution:
+    exceeding any bound refuses the run with a recorded reason. Actual
+    consumption is tracked in ``consumed`` (tasks, LLM calls, literature
+    requests, wall time) alongside the operator-set limits.
+    """
+
+    __tablename__ = "research_budgets"
+    __table_args__ = (Index("ix_research_budget_session", "session_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    session_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("research_sessions.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    label: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    cpu_budget: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gpu_budget: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_wall_time_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    storage_budget_mb: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_tasks: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_llm_calls: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_literature_requests: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_retries: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    consumed: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+
+class ResearchComparison(Base):
+    """Persisted comparison between research iterations (§26).
+
+    Stores both the headline deltas and the protocol-confound flags
+    (dataset version / evaluation-condition differences) so genuine
+    improvement is never confused with changed measurement conditions.
+    """
+
+    __tablename__ = "research_comparisons"
+    __table_args__ = (Index("ix_research_comparison_session", "session_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    session_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("research_sessions.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    iteration_a_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("research_iterations.id", ondelete="CASCADE"), nullable=False
+    )
+    iteration_b_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("research_iterations.id", ondelete="CASCADE"), nullable=False
+    )
+    comparison: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )

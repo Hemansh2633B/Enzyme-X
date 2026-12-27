@@ -127,3 +127,17 @@ enzyme-x prediction benchmark --target tpa_release
 enzyme-x prediction ablation --target tpa_release
 enzyme-x experiments list|show <run_id>|compare <a> <b>|replay <run_id>
 ```
+
+## Sprint 6 commands
+
+```bash
+enzyme-x active-learning benchmark --target tpa_release --seeds 42,43,44
+enzyme-x active-learning compare <run_a> <run_b>
+enzyme-x active-learning explain <run_id> [protein_id]
+enzyme-x research loop create "<objective>" --max-tasks 20
+enzyme-x research loop run|pause|resume|status <session_id>
+enzyme-x research loop compare <iter_a> <iter_b>
+enzyme-x research loop report <session_id> --output-dir reports/
+enzyme-x research gaps [--session ID] [--status S]
+enzyme-x research iterations <session_id>
+```

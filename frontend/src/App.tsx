@@ -594,11 +594,96 @@ function ResearchView() {
           ) : null}
         </section>
       </div>
+
+      <div className="grid cols-2" style={{ marginTop: 16 }}>
+        <section className="panel">
+          <h2>Autonomous Research Centre — knowledge gaps</h2>
+          <ResearchGapsTable />
+        </section>
+        <section className="panel">
+          <h2>Research iteration comparisons</h2>
+          <p className="mut">Confound-flagged: deltas caused by dataset-version changes are labelled, never read as improvement.</p>
+          <ResearchComparisonsTable />
+        </section>
+      </div>
+      <section className="panel" style={{ marginTop: 16 }}>
+        <h2>Approval centre</h2>
+        <p className="mut">
+          Evidence promotion, dataset-version changes and model champions require human review.
+          Unverified LLM outputs are never validated research findings; contradictions are retained.
+          Review claims from the CLI/API (<span className="mono">enzyme-x research claims review</span>),
+          and inspect this session&apos;s hypotheses in the timeline above.
+        </p>
+      </section>
     </div>
   );
 }
 
+function ResearchGapsTable() {
+  const gaps = useFetch<any>("/api/v1/research/gaps?limit=10");
+  const rows = asItems<AnyRec>(gaps.data);
+  if (gaps.loading) return <Loading />;
+  if (gaps.error) return <p className="mut">Gaps endpoint unavailable: {gaps.error}</p>;
+  if (!rows.length) return <p className="mut">No knowledge gaps recorded.</p>;
+  return (
+    <table className="data">
+      <thead><tr><th>Gap</th><th>Category</th><th>Priority</th><th>Status</th></tr></thead>
+      <tbody>
+        {rows.map((g) => (
+          <tr key={g.id}>
+            <td>{g.title ?? g.gap_key}</td><td>{g.category}</td><td>{fmt(g.priority_score, 2)}</td>
+            <td><StatusBadge status={g.status ?? "—"} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function ResearchComparisonsTable() {
+  const comparisons = useFetch<any>("/api/v1/research/comparisons?limit=10");
+  const rows = asItems<AnyRec>(comparisons.data);
+  if (comparisons.loading) return <Loading />;
+  if (comparisons.error) return <p className="mut">Comparisons endpoint unavailable: {comparisons.error}</p>;
+  if (!rows.length) return <p className="mut">No iteration comparisons recorded yet.</p>;
+  return (
+    <table className="data">
+      <thead><tr><th>Comparison</th><th>Confounded</th><th>Created</th></tr></thead>
+      <tbody>
+        {rows.map((c) => (
+          <tr key={c.id}>
+            <td className="mono">{String(c.id).slice(0, 8)}…</td>
+            <td>{c.confounded ? "yes — see flags" : "no"}</td>
+            <td>{c.created_at ?? ""}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /* ---------------------------- Active learning --------------------------- */
+
+function BenchmarksTable() {
+  const benchmarks = useFetch<any>("/api/v1/active-learning/benchmarks?limit=50");
+  const rows = asItems<AnyRec>(benchmarks.data);
+  if (benchmarks.loading) return <Loading />;
+  if (benchmarks.error) return <p className="mut">Benchmark endpoint unavailable: {benchmarks.error}</p>;
+  if (!rows.length) return <p className="mut">No retrospective benchmarks persisted yet — small datasets report <em>inconclusive</em> rather than fabricated curves.</p>;
+  return (
+    <table className="data">
+      <thead><tr><th>Strategy</th><th>Seed</th><th>Target</th><th>Final MAE (eval set)</th><th>Curve points</th></tr></thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.id}>
+            <td>{r.strategy}</td><td>{fmt(r.seed)}</td><td className="mono">{r.target_key}</td>
+            <td>{fmt(r.final_mae, 4)}</td><td>{fmt(r.curve_points)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 function ActiveLearningView() {
   const [target, setTarget] = useState("tpa_release");
@@ -677,6 +762,9 @@ function ActiveLearningView() {
               <option value="diversity">diversity (MMR)</option>
               <option value="cluster">cluster-based</option>
               <option value="gap_driven">gap-driven</option>
+              <option value="expected_improvement">expected improvement (per-endpoint)</option>
+              <option value="cost_aware">cost-aware</option>
+              <option value="pareto">Pareto multi-objective</option>
             </select>
           </label>
           <label>Batch size
@@ -713,6 +801,9 @@ function ActiveLearningView() {
                 <span className="mut">combined score {fmt(c.combined_score, 3)}</span>
               </div>
               <div className="mut">{c.rationale ?? ""}</div>
+              {(c.components as AnyRec)?.cost_units != null ? (
+                <div className="mut">Next-step cost: {fmt((c.components as AnyRec).cost_units)} units · committee families: {((c.components as AnyRec).committee_families as string[] | undefined)?.join(", ") ?? "—"}</div>
+              ) : null}
               {c.family ? <div className="mut">Family: {c.family}</div> : null}
               <div style={{ maxWidth: 520, marginTop: 6 }}>
                 <ComponentBars components={(c.components ?? {}) as Record<string, number>} />
@@ -761,6 +852,15 @@ function ActiveLearningView() {
             </table>
           )}
           {!runRows.length && !runs.loading ? <p className="mut">No acquisition runs yet.</p> : null}
+        </section>
+        <section className="panel">
+          <h2>Learning-curve explorer (retrospective benchmarks)</h2>
+          <p className="mut">
+            Persisted multi-seed simulations on historical measurements with an independent,
+            group-disjoint evaluation set. Hidden labels never reach acquisition.
+            Run: <span className="mono">enzyme-x active-learning benchmark</span>
+          </p>
+          <BenchmarksTable />
         </section>
         <section className="panel">
           <h2>Offline simulations</h2>

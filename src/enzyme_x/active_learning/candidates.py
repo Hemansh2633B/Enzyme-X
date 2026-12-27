@@ -171,6 +171,38 @@ def build_candidate_pool(
         if structures:
             reasons.append("structure_available")
 
+        # §6 candidate context: protein x requested target x polymer
+        # class x material info that *already exists* in stored evidence.
+        # Missing assay conditions are reported as unknown (None), never
+        # invented, and no laboratory protocol is implied anywhere.
+        def _substrate_label(obj: Any) -> str | None:
+            substrate = getattr(obj, "substrate", None)
+            if substrate is None:
+                return None
+            return substrate.abbreviation or substrate.name
+
+        assoc_substrate_names = sorted(
+            {
+                label
+                for assoc in (protein.associations or [])
+                if (label := _substrate_label(assoc)) is not None
+            }
+        )
+        exp_substrate_names = sorted(
+            {label for e in exps if (label := _substrate_label(e)) is not None}
+        )
+        material_context = {
+            "polymer_classes": sorted(set(assoc_substrate_names) | set(exp_substrate_names)),
+            "material_categories_observed": sorted(
+                {e.material_category for e in exps if e.material_category}
+            ),
+            "conditions_observed": {
+                "temperature_c": sorted(
+                    {e.temperature_c for e in exps if e.temperature_c is not None}
+                ),
+                "ph": sorted({e.ph for e in exps if e.ph is not None}),
+            },
+        }
         pool.append(
             {
                 "protein_id": protein.id,
@@ -198,6 +230,23 @@ def build_candidate_pool(
                     == (protein.protein_family or "(unclassified)")
                 ),
                 "reasons": reasons,
+                "candidate_context": {
+                    "target_key": target_key,
+                    **material_context,
+                    "evidence_summary": {
+                        "experiments": len(exps),
+                        "numeric_measurements": sum(1 for e in exps if e.value is not None),
+                        "structures": len(structures),
+                        "embeddings": sorted({e.model_name for e in embeddings}),
+                        "target_already_measured": (
+                            protein.id in target_measured if target_key else False
+                        ),
+                        "note": (
+                            "Computational prioritisation context only; not an "
+                            "experimentally validated assay condition."
+                        ),
+                    },
+                },
                 "gap_refs": gap_refs.get(protein.id, []),
                 "kmers": kmer_set(protein.sequence),
             }
