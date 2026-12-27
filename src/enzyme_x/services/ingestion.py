@@ -478,9 +478,31 @@ class IngestionService:
                 changed_fields.append("verified")
             # Accession: fill when missing; conflict when different (the
             # unique constraint also protects this, so check first).
+            # Duplicate-accession sources exist in the wild (e.g. two PAZy
+            # entries sharing one UniProt accession with different
+            # sequences): if another row already owns the accession, keep
+            # this row's accession unset and record a conflict instead of
+            # violating the UNIQUE constraint and losing the whole record
+            # (including its sequence).
             if record.uniprot_accession and not existing.uniprot_accession:
-                existing.uniprot_accession = record.uniprot_accession
-                changed_fields.append("uniprot_accession")
+                owner = self.proteins.by_uniprot_accession(record.uniprot_accession)
+                if owner is not None and owner.id != existing.id:
+                    self._record_conflict(
+                        entity_type="protein",
+                        entity_id=existing.id,
+                        source=record.source,
+                        field="uniprot_accession",
+                        existing=f"{owner.source}:{owner.source_id}",
+                        incoming=record.uniprot_accession,
+                        details={
+                            "accession_owner_protein_id": owner.id,
+                            "accession_owner_source_id": owner.source_id,
+                            "accession": record.uniprot_accession,
+                        },
+                    )
+                else:
+                    existing.uniprot_accession = record.uniprot_accession
+                    changed_fields.append("uniprot_accession")
             elif (
                 record.uniprot_accession
                 and existing.uniprot_accession
