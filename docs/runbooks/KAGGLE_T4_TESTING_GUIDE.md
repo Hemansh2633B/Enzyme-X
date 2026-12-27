@@ -65,10 +65,16 @@ accelerator setting; fix before spending session time.
 ## Step 3 — Data: PAZy import + audit
 
 ```bash
-python scripts/kaggle_t4_run.py --stage 2
-# equivalent manual: enzyme-x prediction data import-pazy
+enzyme-x init                                # create/migrate DB schema FIRST (fresh DBs have no tables)
+python scripts/kaggle_t4_run.py --stage 2    # stage 2 runs init itself, then:
+# manual equivalent: enzyme-x prediction data import-pazy
 #                    enzyme-x prediction audit
 ```
+
+> **`no such table: experiments` / `imported_datasets`** = you skipped
+> `enzyme-x init` on a fresh database. Run it, then re-run Stage 2
+> (the PAZy download itself usually already succeeded; import is
+> checksum-deduped, so retrying is safe).
 
 Expected: import counts (retrieved/created/updated/skipped) + dataset
 SHA-256, then per-target audit (proteins/observations/publications,
@@ -164,6 +170,7 @@ and continue (DB + caches resume where you stopped).
 | PAZy download fails | Internet OFF, or use the manual-upload fallback (Step 3) |
 | HF download stalls | Check Internet ON; HF datasets gated? ESM2-650M is public; set `HF_TOKEN` secret only if prompted |
 | OOM on embeddings | Embed in smaller batches by accession list; ensure `--device cuda`; T4 16 GB fits 650M fp16 comfortably — OOM usually means fp32 + huge batch, retry defaults |
+| `no such table: …` | Run `enzyme-x init` (migrates DB), then retry the stage |
 | `NOT ELIGIBLE` on train | Read audit reasons (Step 3); do not edit gates — record and continue to benchmarks/report stages |
 | Session dies / restarts | Storage is under `/kaggle/working`; re-run the same stage — caches/DB resume |
 

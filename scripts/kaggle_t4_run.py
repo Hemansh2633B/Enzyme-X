@@ -118,14 +118,18 @@ def stage1_hardware() -> None:
 
 def stage2_data() -> None:
     exe = _enzyme_x()
+    # Fresh DBs have no tables: migrate BEFORE importing (idempotent).
+    _run([exe, "init"], check=False)
     proc = _run([exe, "prediction", "data", "import-pazy"], check=False)
     if proc.returncode != 0:
         print(
-            "PAZy download/import failed (network?). Alternatives:\n"
-            "  1) Enable Kaggle Internet (Settings → Internet ON).\n"
-            "  2) Download pazy_polymer_assays.json.gz on your machine, upload as a\n"
-            "     Kaggle Dataset, then:\n"
-            "     enzyme-x datasets import-pazy-assays /kaggle/input/<ds>/file.json.gz"
+            "PAZy import failed. Diagnose from the traceback above:\n"
+            "  - 'no such table' -> DB not migrated: run `enzyme-x init`, then retry.\n"
+            "  - network/TLS error -> enable Kaggle Internet (Settings -> Internet ON),\n"
+            "    or download pazy_polymer_assays.json.gz locally, upload as a Kaggle\n"
+            "    Dataset, then:\n"
+            "    enzyme-x datasets import-pazy-assays /kaggle/input/<ds>/file.json.gz\n"
+            "  - validation error -> original file is preserved; read its reasons."
         )
     _run([exe, "prediction", "audit"], check=False)
     _run([exe, "datasets", "audit"], check=False)
