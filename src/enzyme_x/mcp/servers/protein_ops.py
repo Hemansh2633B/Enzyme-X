@@ -48,14 +48,18 @@ from enzyme_x.mcp.servers.outputs import (
     ToolStatusOutput,
 )
 from enzyme_x.mcp.services_protein_ops import (
+    AssayContextArgs,
     ClusterArgs,
     DescriptorArgs,
     DesignPlanArgs,
     DossierArgs,
+    EmbeddingArgs,
     EmptyArgs,
     HomologueArgs,
+    InteractionArgs,
     PredictionArgs,
     ResolveArgs,
+    StructuralFeatureArgs,
     StructuralSearchArgs,
     StructureFetchArgs,
     StructureListArgs,
@@ -188,6 +192,41 @@ def _read_tools() -> tuple[Callable[[], McpToolSpec], ...]:
             limitations=("reports presence and version only; nothing is executed",),
         ),
         lambda: McpToolSpec(
+            name="protein_ops.assay_context",
+            description=(
+                "Stored PAZy-style substrate and assay context: substrate material, material "
+                "category, conditions, method, products and evidence status per measurement."
+            ),
+            server="protein_ops",
+            input_model=AssayContextArgs,
+            output_model=OperationOutput,
+            service="enzyme_x.mcp.services_protein_ops.protein_ops_assay_context",
+            data_classification=DataClassification.INTERNAL,
+            provenance=ProvenanceLevel.CHECKSUM,
+            allowed_roles=frozenset(AGENT_ROLES),
+            limitations=(
+                "reproduces stored measurements; nothing is re-measured",
+                "oligomer-only observations are never summarised as polymer degradation",
+            ),
+        ),
+        lambda: McpToolSpec(
+            name="protein_ops.embedding_models",
+            description=(
+                "Registered embedding models (ESM-2 variants, ProtT5, SaProt, ESMC) with "
+                "their backend and runtime readiness."
+            ),
+            server="protein_ops",
+            input_model=EmptyArgs,
+            output_model=OperationOutput,
+            service="enzyme_x.mcp.services_protein_ops.protein_ops_embedding_models",
+            intensity=ResourceIntensity.LIGHT,
+            timeout_seconds=_MEDIUM,
+            data_classification=DataClassification.PUBLIC,
+            provenance=ProvenanceLevel.REFERENCE,
+            allowed_roles=frozenset(AGENT_ROLES),
+            limitations=("listing a model does not download its weights",),
+        ),
+        lambda: McpToolSpec(
             name="protein_ops.dossier",
             description=(
                 "Explainable protein dossier: identity, sequence consistency, experimental "
@@ -233,6 +272,80 @@ def _compute_tools() -> tuple[Callable[[], McpToolSpec], ...]:
             limitations=(
                 "only fetches entries already registered for this deployment",
                 "the URL is built from the record, never from the caller",
+            ),
+        ),
+        lambda: McpToolSpec(
+            name="protein_ops.generate_embeddings",
+            description=(
+                "Generate (or reuse) one embedding for a stored protein, with the model "
+                "revision, layer, pooling and artefact checksum."
+            ),
+            server="protein_ops",
+            input_model=EmbeddingArgs,
+            output_model=OperationOutput,
+            service="enzyme_x.mcp.services_protein_ops.protein_ops_generate_embeddings",
+            permission=PermissionClass.COMPUTE,
+            harness_risk=ToolRisk.EXPENSIVE_COMPUTE,
+            intensity=ResourceIntensity.HEAVY,
+            timeout_seconds=_LONG,
+            data_classification=DataClassification.INTERNAL,
+            provenance=ProvenanceLevel.CHECKSUM,
+            allowed_roles=frozenset(AGENT_ROLES),
+            requires=("torch", "transformers"),
+            limitations=(
+                "an embedding is a model representation, not a functional annotation",
+                "revisions are not comparable; the revision travels with the artefact",
+            ),
+        ),
+        lambda: McpToolSpec(
+            name="protein_ops.structural_features",
+            description=(
+                "Versioned structural descriptors for one stored structure, optionally with "
+                "DSSP and FreeSASA layers."
+            ),
+            server="protein_ops",
+            input_model=StructuralFeatureArgs,
+            output_model=OperationOutput,
+            service="enzyme_x.mcp.services_protein_ops.protein_ops_structural_features",
+            permission=PermissionClass.COMPUTE,
+            harness_risk=ToolRisk.EXPENSIVE_COMPUTE,
+            intensity=ResourceIntensity.MODERATE,
+            timeout_seconds=_LONG,
+            data_classification=DataClassification.INTERNAL,
+            provenance=ProvenanceLevel.CHECKSUM,
+            allowed_roles=frozenset(AGENT_ROLES),
+            requires=("dssp", "freesasa"),
+            limitations=(
+                "predicted structures yield model descriptors, not observed conformers",
+                "DSSP/FreeSASA layers need their binaries; absence is reported",
+            ),
+        ),
+        lambda: McpToolSpec(
+            name="protein_ops.interaction_hypothesis",
+            description=(
+                "Complex/interaction hypothesis through the model gateway (Boltz-2) for a "
+                "declared scope, with predicted affinities labelled as predictions."
+            ),
+            server="protein_ops",
+            input_model=InteractionArgs,
+            output_model=OperationOutput,
+            service="enzyme_x.mcp.services_protein_ops.protein_ops_interaction_hypothesis",
+            permission=PermissionClass.NETWORK,
+            harness_risk=ToolRisk.EXPENSIVE_COMPUTE,
+            intensity=ResourceIntensity.HEAVY,
+            timeout_seconds=_LONG,
+            data_classification=DataClassification.INTERNAL,
+            provenance=ProvenanceLevel.CHECKSUM,
+            network=True,
+            egress=EgressProfile.PINNED_UPSTREAM,
+            pinned_hosts=("integrate.api.nvidia.com",),
+            allowed_roles=frozenset(AGENT_ROLES),
+            requires=("nim-boltz2", "NIM_*_URL", "NIM_API_KEY"),
+            limitations=(
+                "binding a soluble oligomer analogue does not establish solid-PET breakdown",
+                "soluble-substrate binding, polymer degradation and protein-protein "
+                "interaction stay separate",
+                "predicted affinities are never measured affinities",
             ),
         ),
         lambda: McpToolSpec(

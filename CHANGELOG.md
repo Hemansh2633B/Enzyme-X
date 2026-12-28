@@ -31,10 +31,16 @@ follow [Semantic Versioning](https://semver.org/).
   injectable runners, recorded output stored as artefacts, and explicit refusal
   when a tool is not installed.
 - **Service-facing operations** (`operations/service.py`): resolve, sequence +
-  UniProt-style annotation retrieval, structure listing and fetch-and-checksum,
-  physicochemical descriptors, embedding coverage with model revision, and
-  structure hypotheses requested **through the model gateway** (never a local
-  prediction path, never recorded as a measurement).
+  UniProt-style annotation retrieval, PAZy substrate/assay context (substrate
+  material, polymer/chemical classification, conditions, method, products, evidence
+  status per measurement), structure listing and fetch-and-checksum,
+  physicochemical descriptors, embedding coverage and **embedding generation**
+  (ESM-2 variants, ProtT5, SaProt and ESMC through the model-zoo adapter, with the
+  model revision in the artefact), structural descriptor generation, structure
+  hypotheses **through the model gateway**, and **interaction/complex hypotheses**
+  (Boltz-2) whose declared scope decides the caveats: soluble-oligomer binding never
+  becomes a polymer-degradation claim, and protein-protein hypotheses are separated
+  from substrate claims. Predicted affinities carry `is_measured: false`.
 - **Explainable protein dossier** (`operations/dossier.py`): nine claim-classed
   sections with citations, plus evidence gaps (each with a resolution hint and a
   "blocks the claim" flag), contradictions (sequence-length and checksum
@@ -48,11 +54,12 @@ follow [Semantic Versioning](https://semver.org/).
   substitutions, proteinmpnn + boltz2), explicit mutation constraints, annotated
   active-site positions forbidden, and execution blocked until a named human
   reviewer approves the plan. Every planned variant is a hypothesis.
-- **MCP `protein_ops` server**: 7 read tools (resolve, sequence, structures,
-  descriptors, embedding coverage, tool status, dossier), 12 compute tools gated
-  behind `mcp_enable_compute_tools` (or write tools), and the
-  `enzyme-x://protein/{identifier}/dossier` resource with citations and
-  classification labels. No `analyze_everything`; clustering and structural search
+- **MCP `protein_ops` server**: 9 read tools (resolve, sequence, assay context,
+  structures, descriptors, embedding coverage, embedding models, tool status,
+  dossier), 15 compute tools gated behind `mcp_enable_compute_tools` (or write
+  tools) — including embedding generation, structural features and interaction
+  hypotheses — and the `enzyme-x://protein/{identifier}/dossier` resource with
+  citations and classification labels. No `analyze_everything`; clustering and structural search
   take record identifiers, never caller-supplied paths.
 - **Configuration** (`config.py`): `protein_operations_dir`, `pfam_hmm_path`, the
   five threshold settings, `dossier_max_homologues`, `dossier_max_experiments` and
@@ -61,7 +68,9 @@ follow [Semantic Versioning](https://semver.org/).
 - **Tests** (`tests/unit/test_protein_operations.py`): threshold presets and
   relation classification, invalid and unalignable sequences, artefact tampering,
   parser edge cases (MMseqs2, clusters, DSSP, HMMER, InterProScan, Foldseek),
-  missing binaries, descriptor refusals, dossier gaps and contradictions,
+  missing binaries, descriptor refusals, assay-context material separation,
+  embedding refusals and revision reporting, structural-feature provenance,
+  interaction-scope caveats, dossier gaps and contradictions,
   prediction-vs-experiment labelling, and the design scope/approval gates.
 
 ### Changed

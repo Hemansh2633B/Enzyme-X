@@ -47,10 +47,15 @@ bytes changed after the write.
 | --- | --- | --- | --- |
 | `protein.resolve` | `service.resolve_protein` | — | database_annotation |
 | `protein.sequence_annotation` | `service.retrieve_sequence_and_annotation` | — | database_annotation |
+| `protein.assay_context` | `service.experimental_assay_context` | — | experimental_measurement |
 | `protein.structures` / `protein.structure_fetch` | `service.list_structures`, `service.fetch_structure` | RCSB, AlphaFold DB | structure_derived / model_prediction |
 | `protein.descriptors` | `service.compute_descriptors` | Biopython | sequence_derived |
 | `protein.embedding_coverage` | `service.embedding_coverage` | — | model_prediction |
+| `protein.embedding_models` | `service.list_embedding_models` | — | — |
+| `protein.embedding` | `service.generate_embeddings` | ESM-2 / ProtT5 / SaProt / ESMC | model_prediction |
+| `protein.structural_features` | `service.compute_structural_features` | structural feature extractor (+DSSP/FreeSASA) | structure_derived / model_prediction |
 | `protein.structure_prediction` | `service.predict_structure_hypothesis` | model gateway (OpenFold3 by default) | model_prediction |
+| `protein.interaction_hypothesis` | `service.predict_interaction_hypothesis` | model gateway (Boltz-2) | model_prediction |
 | `annotation.pfam_hmmscan` | `external.annotate_protein_families` | `hmmscan` + Pfam HMM | database_annotation |
 | `annotation.interproscan` | `external.annotate_protein_interpro` | `interproscan` | database_annotation |
 | `structure.dssp` | `external.analyse_secondary_structure` | `mkdssp` | structure_derived |
@@ -102,6 +107,24 @@ the cut-off. Relations: `identical`, `homologue_inferred`,
 maximum), `below_similarity_threshold`, `not_comparable` (coverage below the
 minimum — an unalignable pair is *not comparable*, not "similar").
 
+### Embeddings, structural features and interaction hypotheses
+
+- **`protein.embedding`** reuses the existing content-addressed cache: sequence,
+  model revision, layer, pooling and windowing are part of the cache key, and the
+  revision travels with the artefact because embeddings from different revisions
+  are not comparable. A missing backend (`torch`/`transformers`) or a missing
+  SaProt token source is an explicit `unavailable`, never a zero vector.
+- **`protein.structural_features`** reuses `extract_structural_features`; the
+  claim class follows the stored structure (an experimental entry yields
+  `structure_derived`, a predicted entry `model_prediction`), and DSSP/FreeSASA
+  layers degrade to warnings when their binaries are absent.
+- **`protein.interaction_hypothesis`** builds a Boltz-2 complex request through the
+  gateway only, and the caller must declare a scope. The scope decides the caveats:
+  `soluble_substrate_binding` carries the oligomer note, `polymer_surface_association`
+  says a material assay is still required, and `protein_protein_interaction` says the
+  result says nothing about substrate turnover. Predicted affinities are returned
+  with `is_measured: false`.
+
 ## 4. The protein dossier
 
 `build_protein_dossier(identifier, service=..., settings=...)` composes the narrow
@@ -110,6 +133,11 @@ limitations and citations:
 
 `identity` · `sequence_consistency` · `experimental_evidence` · `families` ·
 `homologues` · `structure` · `active_site` · `descriptors` · `embeddings`
+
+Each measurement in `experimental_evidence` carries the substrate (name,
+abbreviation, polymer/chemical classification, properties), the assay conditions,
+the degradation products and its material note, so the assay context is readable
+without a second call.
 
 and, separately:
 
@@ -161,8 +189,8 @@ PET-degrading enzyme**.
 
 | tier | tools |
 | --- | --- |
-| read (default) | `resolve`, `sequence`, `structures`, `descriptors`, `embedding_coverage`, `tool_status`, `dossier` |
-| compute (`ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS=true` or write tools) | `structure_fetch`, `family_scan`, `interproscan`, `secondary_structure`, `sasa`, `three_di`, `sequence_search`, `cluster`, `structural_search`, `structure_prediction`, `design_definitions`, `design_plan` |
+| read (default) | `resolve`, `sequence`, `assay_context`, `structures`, `descriptors`, `embedding_coverage`, `embedding_models`, `tool_status`, `dossier` |
+| compute (`ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS=true` or write tools) | `structure_fetch`, `generate_embeddings`, `structural_features`, `interaction_hypothesis`, `family_scan`, `interproscan`, `secondary_structure`, `sasa`, `three_di`, `sequence_search`, `cluster`, `structural_search`, `structure_prediction`, `design_definitions`, `design_plan` |
 
 There is deliberately no `analyze_everything`: composition is the caller's job, and
 the dossier is the one composed view. `cluster` and `structural_search` accept

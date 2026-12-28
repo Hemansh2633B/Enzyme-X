@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -731,3 +732,359 @@ def test_outcomes_serialise_for_the_mcp_envelope(settings, db, make_protein) -> 
     assert "claim_class" in payload
     assert "checksums" in payload
     assert len(text) < 200_000
+
+
+# ---------------------------------------------------------------------------
+# PAZy assay context
+# ---------------------------------------------------------------------------
+
+
+def test_assay_context_keeps_categories_and_conditions(settings, db, make_protein) -> None:
+    from enzyme_x.protein_intelligence.operations import experimental_assay_context
+
+    protein = make_protein(accession="A0A0K8P6T7")
+    _add_experiment(db, protein, material_category="polymer", value=0.42)
+    _add_experiment(db, protein, material_category="oligomer", value=0.11)
+    result = experimental_assay_context(_service(settings, db), "A0A0K8P6T7")
+    assert result.claim_class is ClaimClass.EXPERIMENTAL_MEASUREMENT
+    assert result.status is OperationStatus.OK
+    body = result.result
+    assert body["count"] == 2
+    assert body["by_material_category"] == {"oligomer": 1, "polymer": 1}
+    polymer = next(item for item in body["items"] if item["material_category"] == "polymer")
+    oligomer = next(item for item in body["items"] if item["material_category"] == "oligomer")
+    assert polymer["conditions"]["temperature_c"] == pytest.approx(70.0)
+    assert polymer["conditions"]["ph"] == pytest.approx(8.0)
+    assert polymer["degradation_products"] == ["TPA"]
+    assert "polymer" in polymer["material_note"].lower()
+    assert "not" in oligomer["material_note"].lower()
+    assert polymer["substrate"]["material_category"] == "polymer"
+
+
+def test_assay_context_without_experiments_is_partial_and_explicit(
+    settings, db, make_protein
+) -> None:
+    from enzyme_x.protein_intelligence.operations import experimental_assay_context
+
+    make_protein(accession="A0A0K8P6T7")
+    result = experimental_assay_context(_service(settings, db), "A0A0K8P6T7")
+    assert result.status is OperationStatus.PARTIAL
+    assert "nothing was inferred" in result.warnings[0]
+
+
+# ---------------------------------------------------------------------------
+# embeddings
+# ---------------------------------------------------------------------------
+
+
+def test_embedding_catalogue_lists_the_registered_models(settings, db, make_protein) -> None:
+    from enzyme_x.protein_intelligence.operations import list_embedding_models
+
+    make_protein(accession="A0A0K8P6T7")
+    result = list_embedding_models(_service(settings, db))
+    keys = {item["key"] for item in result.result["models"]}
+    assert {"esm2", "prot_t5", "saprot", "esmc-300m"} <= keys
+    assert "usable" in result.result["runtime"]
+
+
+def test_embedding_generation_refuses_an_unknown_model(settings, db, make_protein) -> None:
+    from enzyme_x.protein_intelligence.operations import generate_embeddings
+
+    make_protein(accession="A0A0K8P6T7")
+    result = generate_embeddings(_service(settings, db), "A0A0K8P6T7", model_key="not-a-model")
+    assert result.status is OperationStatus.UNAVAILABLE
+    assert "esm2" in " ".join(result.warnings)
+
+
+def test_embedding_generation_needs_a_sequence(settings, db, make_protein) -> None:
+    from enzyme_x.protein_intelligence.operations import generate_embeddings
+
+    make_protein(accession="A0A0K8P6T7", sequence=None)
+    result = generate_embeddings(_service(settings, db), "A0A0K8P6T7")
+    assert result.status is OperationStatus.UNAVAILABLE
+    assert "sequence" in result.warnings[0]
+
+
+def test_embedding_generation_reports_refusal_when_the_backend_is_missing(
+    settings, db, make_protein
+) -> None:
+    from enzyme_x.core.exceptions import ModelNotInstalledError
+    from enzyme_x.protein_intelligence.operations import generate_embeddings
+
+    make_protein(accession="A0A0K8P6T7")
+    service = _service(settings, db)
+
+    def _boom(*args: Any, **kwargs: Any) -> Any:
+        raise ModelNotInstalledError("torch is not installed")
+
+    service.generate_embedding = _boom  # type: ignore[method-assign]
+    result = generate_embeddings(service, "A0A0K8P6T7", model_key="esm2")
+    assert result.status is OperationStatus.UNAVAILABLE
+    assert "protein extra" in " ".join(result.warnings)
+
+
+def test_embedding_generation_maps_a_stored_embedding_to_an_artifact(
+    settings, db, make_protein
+) -> None:
+    from enzyme_x.protein_intelligence.operations import generate_embeddings
+
+    make_protein(accession="A0A0K8P6T7")
+    service = _service(settings, db)
+    service.generate_embedding = lambda *a, **k: {  # type: ignore[method-assign]
+        "embedding_id": "emb-1",
+        "protein_id": "p-1",
+        "sequence_sha256": "a" * 64,
+        "cache_key": "cache-1",
+        "created": True,
+        "reused": False,
+        "dimension": 1280,
+        "layer_index": 33,
+        "pooling": "mean",
+        "is_chunked": False,
+        "artifact_path": "embeddings/x/pooled.npy",
+        "artifact_checksum": "b" * 64,
+        "model_name": "esm2",
+        "model_revision": "main",
+    }
+    result = generate_embeddings(service, "A0A0K8P6T7", model_key="esm2")
+    assert result.status is OperationStatus.OK
+    assert result.claim_class is ClaimClass.MODEL_PREDICTION
+    assert result.result["dimension"] == 1280
+    assert result.result["model_revision"] == "main"
+    assert result.checksums["artifact_sha256"] == "b" * 64
+    assert result.artifacts and result.artifacts[0]["checksum"] == "b" * 64
+    assert any("revision" in item for item in result.limitations)
+
+
+# ---------------------------------------------------------------------------
+# structural features
+# ---------------------------------------------------------------------------
+
+
+def _store_structure(db, settings, protein, path: Path, *, classification="predicted"):
+    from enzyme_x.database.protein_models import ProteinStructure
+
+    relative = path.relative_to(settings.structures_dir)
+    db.add(
+        ProteinStructure(
+            protein_id=protein.id,
+            source="alphafold_db",
+            external_id="AF-A0A0K8P6T7-F1",
+            classification=classification,
+            coordinate_format="pdb",
+            coordinate_path=str(relative),
+            coordinate_checksum="c" * 64,
+            model_version="v4",
+        )
+    )
+    db.commit()
+
+
+def test_structural_features_are_labelled_from_structure_provenance(
+    settings, db, make_protein, tiny_pdb: Path
+) -> None:
+    from enzyme_x.protein_intelligence.operations import compute_structural_features
+
+    protein = make_protein(accession="A0A0K8P6T7")
+    target = settings.structures_dir / "alphafold_db" / "AF-A0A0K8P6T7-F1" / "model.pdb"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(tiny_pdb.read_bytes())
+    _store_structure(db, settings, protein, target)
+
+    result = compute_structural_features(
+        _service(settings, db),
+        "A0A0K8P6T7",
+        source="alphafold_db",
+        external_id="AF-A0A0K8P6T7-F1",
+        model_version="v4",
+    )
+    assert result.status is OperationStatus.OK
+    assert result.claim_class is ClaimClass.MODEL_PREDICTION
+    assert result.result["classification"] == "predicted"
+    assert result.result["descriptor_count"]
+    assert result.checksums["artifact_sha256"]
+
+
+def test_structural_features_refuse_an_unregistered_structure(settings, db, make_protein) -> None:
+    from enzyme_x.protein_intelligence.operations import compute_structural_features
+
+    make_protein(accession="A0A0K8P6T7")
+    result = compute_structural_features(
+        _service(settings, db),
+        "A0A0K8P6T7",
+        source="alphafold_db",
+        external_id="AF-MISSING",
+    )
+    assert result.status is OperationStatus.UNAVAILABLE
+    assert "not registered" in result.warnings[0]
+
+
+# ---------------------------------------------------------------------------
+# interaction hypotheses
+# ---------------------------------------------------------------------------
+
+
+class _FakeEnvelope:
+    def __init__(self) -> None:
+        self.evidence_class = _EvidenceClass()
+        self.deployment = _Deployment()
+        self.warnings = ["stub warning"]
+        self.artifacts: list[Any] = []
+
+
+class _EvidenceClass:
+    value = "computational_prediction"
+
+
+class _Deployment:
+    def to_dict(self) -> dict[str, Any]:
+        return {"nim_key": "nim-boltz2", "profile": "self_hosted"}
+
+
+class _FakeAffinity:
+    def model_dump(self, mode: str = "json") -> dict[str, Any]:
+        return {"affinity_pic50": 4.2, "affinity_probability_binary": 0.81}
+
+
+class _FakeComplexResult:
+    def __init__(self) -> None:
+        self.envelope = _FakeEnvelope()
+        self.affinities = {"lig-1": _FakeAffinity()}
+        self.structures = [object()]
+
+
+class _FakeGateway:
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self.error = error
+        self.requests: list[Any] = []
+
+    def predict_complex(self, request: Any) -> Any:
+        self.requests.append(request)
+        if self.error is not None:
+            raise self.error
+        return _FakeComplexResult()
+
+
+def test_interaction_hypothesis_carries_scope_caveats(settings, db, make_protein) -> None:
+    from enzyme_x.protein_intelligence.operations import predict_interaction_hypothesis
+
+    make_protein(accession="A0A0K8P6T7")
+    gateway = _FakeGateway()
+    result = predict_interaction_hypothesis(
+        _service(settings, db),
+        gateway,
+        "A0A0K8P6T7",
+        scope="soluble_substrate_binding",
+        ligand_smiles="OC(=O)c1ccc(cc1)C(=O)O",
+        predict_affinity=True,
+    )
+    assert result.status is OperationStatus.OK
+    assert result.claim_class is ClaimClass.MODEL_PREDICTION
+    assert result.result["scope"] == "soluble_substrate_binding"
+    assert "polymer" in result.result["scope_note"].lower()
+    assert result.result["affinities"]["lig-1"]["is_measured"] is False
+    joined = " ".join(result.limitations).lower()
+    assert "does not establish breakdown of solid pet" in joined
+    assert "protein-protein interaction" in joined
+    request = gateway.requests[0]
+    assert request.ligands[0].predict_affinity is True
+    assert request.polymers[0].molecule_type == "protein"
+
+
+def test_protein_protein_scope_says_nothing_about_substrate(settings, db, make_protein) -> None:
+    from enzyme_x.protein_intelligence.operations import predict_interaction_hypothesis
+
+    make_protein(accession="A0A0K8P6T7")
+    result = predict_interaction_hypothesis(
+        _service(settings, db),
+        _FakeGateway(),
+        "A0A0K8P6T7",
+        scope="protein_protein_interaction",
+        partner_sequence=FIXTURE_SEQUENCE,
+    )
+    assert result.result["scope"] == "protein_protein_interaction"
+    assert any("says nothing about substrate turnover" in item for item in result.limitations)
+
+
+def test_interaction_hypothesis_refuses_invalid_scope_and_missing_partner(
+    settings, db, make_protein
+) -> None:
+    from enzyme_x.protein_intelligence.operations import predict_interaction_hypothesis
+
+    make_protein(accession="A0A0K8P6T7")
+    service = _service(settings, db)
+    bad_scope = predict_interaction_hypothesis(
+        service, _FakeGateway(), "A0A0K8P6T7", scope="polymer_degradation"
+    )
+    assert bad_scope.status is OperationStatus.FAILED
+    no_partner = predict_interaction_hypothesis(
+        service, _FakeGateway(), "A0A0K8P6T7", scope="unspecified"
+    )
+    assert no_partner.status is OperationStatus.FAILED
+    assert "partner sequence or one ligand" in no_partner.warnings[0]
+
+
+def test_interaction_hypothesis_reports_an_unconfigured_gateway(settings, db, make_protein) -> None:
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.protein_intelligence.operations import predict_interaction_hypothesis
+
+    make_protein(accession="A0A0K8P6T7")
+    result = predict_interaction_hypothesis(
+        _service(settings, db),
+        _FakeGateway(error=EnzymeXError("nim-boltz2 is not configured (NIM_BOLTZ2_URL unset)")),
+        "A0A0K8P6T7",
+        scope="soluble_substrate_binding",
+        ligand_ccd="TPA",
+    )
+    assert result.status is OperationStatus.UNAVAILABLE
+    assert "not configured" in result.warnings[0]
+
+
+# ---------------------------------------------------------------------------
+# MCP tiering for the new tools
+# ---------------------------------------------------------------------------
+
+
+def test_new_tools_are_tiered_correctly() -> None:
+    from enzyme_x.mcp.registry import ServerOptions, build_registry
+
+    default = set(build_registry().tool_names())
+    assert {"protein_ops.assay_context", "protein_ops.embedding_models"} <= default
+    assert "protein_ops.generate_embeddings" not in default
+    assert "protein_ops.interaction_hypothesis" not in default
+
+    enabled = set(build_registry(ServerOptions(include_compute_tools=True)).tool_names())
+    assert {
+        "protein_ops.generate_embeddings",
+        "protein_ops.structural_features",
+        "protein_ops.interaction_hypothesis",
+    } <= enabled
+
+
+def test_interaction_tool_declares_the_polymer_caveat() -> None:
+    from enzyme_x.mcp.registry import ServerOptions, build_registry
+
+    registry = build_registry(ServerOptions(include_compute_tools=True))
+    spec = registry.get_tool("protein_ops.interaction_hypothesis")
+    joined = " ".join(spec.limitations).lower()
+    assert "solid-pet breakdown" in joined
+    assert spec.egress.value == "pinned_upstream"
+    assert spec.permission.value == "network"
+
+
+def test_dossier_measurement_carries_substrate_material_detail(settings, db, make_protein) -> None:
+    protein = make_protein(accession="A0A0K8P6T7")
+    _add_experiment(db, protein, material_category="polymer", value=0.42)
+    dossier = build_protein_dossier(
+        "A0A0K8P6T7",
+        service=_service(settings, db),
+        settings=settings,
+        include_homologues=False,
+    )
+    evidence = dossier.section("experimental_evidence")
+    assert evidence is not None
+    measurement = evidence.content["measurements"][0]
+    assert measurement["substrate"]["name"]
+    assert measurement["substrate"]["id"]
+    assert measurement["material_category"] == "polymer"
+    assert "polymer" in measurement["material_note"].lower()
