@@ -185,6 +185,72 @@ class Settings(BaseSettings):
     )
     bionemo_timeout_seconds: float = Field(default=120.0, description="BioNeMo request timeout")
 
+    # Model gateway / BioNeMo NIM profiles (Milestone 5). Only endpoint URLs and
+    # the *name* of the env var holding the key are configured; keys themselves
+    # are read at call time and never stored, logged or written to provenance.
+    nim_profile: str = Field(
+        default="self-hosted",
+        description="Default NIM deployment profile: 'self-hosted' or 'hosted'",
+    )
+    nim_self_hosted_endpoint: str | None = Field(
+        default=None,
+        description=(
+            "Base URL of a self-hosted NIM (for example http://localhost:8000); "
+            "no default is bundled"
+        ),
+    )
+    nim_hosted_endpoint: str | None = Field(
+        default=None,
+        description="Base URL of the hosted NIM service (e.g. https://health.api.nvidia.com)",
+    )
+    nim_api_key_env: str = Field(
+        default="NGC_API_KEY",
+        description="Name of the env var (or secret-manager key) holding the NIM API key",
+    )
+    nim_request_timeout_seconds: float = Field(
+        default=300.0, description="Per-request NIM timeout (structure prediction is slow)"
+    )
+    nim_readiness_timeout_seconds: float = Field(
+        default=5.0, description="Timeout for NIM health/readiness probes"
+    )
+    nim_poll_interval_seconds: float = Field(
+        default=5.0, description="Initial poll interval for asynchronous NIM jobs"
+    )
+    nim_poll_timeout_seconds: float = Field(
+        default=1800.0, description="Total budget for an asynchronous NIM job"
+    )
+    nim_max_retries: int = Field(default=2, description="Retries for 429/5xx NIM responses")
+    nim_retry_backoff_seconds: float = Field(
+        default=2.0, description="Base exponential backoff between NIM retries"
+    )
+    nim_allow_unverified_endpoints: bool = Field(
+        default=False,
+        description="Allow NIM specs whose current docs could not be verified (off by default)",
+    )
+    nim_licence_policy: str = Field(
+        default="enforce",
+        description="'enforce' blocks conflicting/unresolved licences, 'warn' only logs",
+    )
+    nim_artifact_dir: str | None = Field(
+        default=None,
+        description="Directory for checksummed NIM artefacts (default: <data_dir>/artifacts/nim)",
+    )
+    nim_routing_policy: str = Field(
+        default="local-first",
+        description="Default routing policy: 'local-first', 'hosted-first' or 'benchmark'",
+    )
+    nim_hosted_budget_usd: float | None = Field(
+        default=None, description="Optional per-session budget ceiling for hosted NIM calls"
+    )
+    pet_design_scope_enabled: bool = Field(
+        default=False,
+        description="Enable PETase-scoped generative design (ProteinMPNN/RFdiffusion)",
+    )
+    pet_design_scope: str = Field(
+        default="pet_degradation",
+        description="Name the generative design scope must declare when enabled",
+    )
+
     # Prediction / regression (Phase 3). All optional; CPU-only by design.
     prediction_random_seed: int = Field(default=42, description="Seed for splits and training")
 

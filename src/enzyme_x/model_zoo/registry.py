@@ -503,6 +503,95 @@ for _key, _label in (("bionemo-esm2", "ESM-2"), ("bionemo-esm1nv", "ESM1nv")):
         )
     )
 
+# -- BioNeMo NIM gateway (Milestone 5) ----------------------------------------------
+# Cards for the catalogued NIMs whose typed adapters live in
+# enzyme_x.model_zoo.gateway.adapters. Status stays honest: a NIM whose contract
+# is verified and whose adapter exists is "api-only" (remote inference only), and
+# a NIM we deliberately did not wire stays "evaluated-not-integrated".
+from enzyme_x.model_zoo.gateway.licensing import licence_record as _nim_licence_record  # noqa: E402
+from enzyme_x.model_zoo.gateway.nim_catalog import list_nim_specs as _list_nim_specs  # noqa: E402
+
+# Model-weight licences verified in docs/models/MODEL_LICENSING_REGISTER.md.
+_NIM_VERIFIED_WEIGHTS = {"nim-boltz2", "nim-openfold3"}
+
+_NIM_TASK = {
+    "embedding": "embedding",
+    "msa": "msa",
+    "structure": "structure_prediction",
+    "complex": "interaction_prediction",
+    "candidate_generation": "sequence_generation",
+    "genomics": "genome_generation",
+}
+_NIM_INPUT_MODES = {
+    "embedding": ("sequence",),
+    "msa": ("sequence",),
+    "structure": ("sequence", "a3m_alignment", "cif_template"),
+    "complex": ("protein_sequence", "ligand_smiles", "ligand_ccd", "a3m_alignment"),
+    "candidate_generation": ("pdb_backbone", "contig_dsl"),
+    "genomics": ("dna_sequence",),
+}
+_NIM_OUTPUT_MODES = {
+    "embedding": ("pooled_embedding", "residue_embeddings"),
+    "msa": ("a3m_alignment", "msa_metrics_json"),
+    "structure": ("cif", "pdb", "confidence_scores_json"),
+    "complex": ("mmcif", "predicted_affinity_json"),
+    "candidate_generation": ("pdb", "fasta", "sequence_scores_json"),
+    "genomics": ("generated_dna",),
+}
+for _spec in _list_nim_specs():
+    if _spec.key in MODEL_REGISTRY:
+        # bionemo-esm2 already has a provider card above; the gateway path is
+        # documented in docs/models/NIM_GATEWAY.md rather than duplicated here.
+        continue
+    _capability = _spec.capability.value
+    _wired = _spec.integrated and _spec.verification == "verified_docs"
+    _nim_notes = [
+        f"{_spec.display_name} {_spec.nim_version}, endpoint {_spec.endpoint_path} "
+        "(hosted adds the /v1 prefix).",
+        f"Contract verified against the NIM documentation on {_spec.verified_on}: {_spec.doc_url}",
+        "Endpoint and secret name come from the environment at call time "
+        "(ENZYME_X_NIM_SELF_HOSTED_ENDPOINT / ENZYME_X_NIM_HOSTED_ENDPOINT, "
+        "ENZYME_X_NIM_API_KEY_ENV); the secret value is never stored.",
+        "Outputs are computational predictions or generated hypotheses and never "
+        "experimental measurements.",
+    ]
+    if _spec.scope:
+        _nim_notes.append(
+            f"Gated to the {_spec.scope} research scope (ENZYME_X_PET_DESIGN_SCOPE_ENABLED=true)."
+        )
+    if not _spec.integrated:
+        _nim_notes.append(f"Deliberately not wired: {_spec.blocked_reason}")
+    _register(
+        ModelCard(
+            key=_spec.key,
+            name=_spec.display_name,
+            family="provider",
+            licence_code="NVIDIA NIM container terms (NVIDIA AI Enterprise / NGC)",
+            licence_weights=_spec.weights_licence,
+            licence_status="verified" if _spec.key in _NIM_VERIFIED_WEIGHTS else "unverified",
+            citation=_nim_licence_record(_spec).citation,
+            status="api-only" if _wired else "evaluated-not-integrated",
+            notes=" ".join(_nim_notes),
+            task=_NIM_TASK.get(_capability),
+            access_mode="provider",
+            adapter_hint="enzyme_x.model_zoo.gateway.adapters",
+            pip_extra=None,
+            install_hint=(f"NIM container: {_spec.container}" if _spec.integrated else None),
+            resource_estimate=(
+                f"server-side GPU ~{_spec.gpu_vram_gb:.0f} GB VRAM"
+                if _spec.gpu_vram_gb
+                else "server-side GPU"
+            ),
+            input_modes=_NIM_INPUT_MODES.get(_capability, ("sequence",)),
+            output_modes=_NIM_OUTPUT_MODES.get(_capability, ("json",)),
+            supports_batching=False,
+            deterministic_seeds=True,
+            requires_auth=True,
+            auth_env_var="NGC_API_KEY",
+            source_url=_spec.doc_url,
+        )
+    )
+
 # -- Design / dynamics (isolated research tracks, never default pipeline) -----
 for _key, _name, _notes in (
     (
@@ -639,6 +728,11 @@ def get_model_card(key: str) -> ModelCard | None:
     return MODEL_REGISTRY.get(key.lower())
 
 
+def _env_flag(name: str) -> bool:
+    value = os.environ.get(name, "")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _provider_configured(card: ModelCard) -> bool:
     """Boolean-only configuration check (never reads secret *values*
     beyond presence, never exposes them).
@@ -652,6 +746,20 @@ def _provider_configured(card: ModelCard) -> bool:
             os.environ.get("ENZYME_X_ALPHAFOLD3_PATH")
             and os.environ.get("ENZYME_X_ALPHAFOLD3_MODEL_DIR")
         )
+    if card.key.startswith("nim-"):
+        # Gateway NIMs: a self-hosted container needs only an endpoint; the hosted
+        # service needs the endpoint plus a credential. Generative NIMs also need
+        # the declared research scope, and unverified contracts stay unconfigured.
+        if card.status == "evaluated-not-integrated":
+            return False
+        if card.key in {"nim-proteinmpnn", "nim-rfdiffusion"} and not _env_flag(
+            "ENZYME_X_PET_DESIGN_SCOPE_ENABLED"
+        ):
+            return False
+        self_hosted = os.environ.get("ENZYME_X_NIM_SELF_HOSTED_ENDPOINT")
+        hosted = os.environ.get("ENZYME_X_NIM_HOSTED_ENDPOINT")
+        nim_key_env = os.environ.get("ENZYME_X_NIM_API_KEY_ENV") or "NGC_API_KEY"
+        return bool(self_hosted) or bool(hosted and os.environ.get(nim_key_env))
     if card.family != "provider":
         return True
     endpoint = os.environ.get("ENZYME_X_BIONEMO_ENDPOINT")

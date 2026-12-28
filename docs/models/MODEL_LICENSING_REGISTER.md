@@ -61,6 +61,35 @@ Copyleft tools are only *executed*; their code is never linked into or
 redistributed with Enzyme-X. Their factual outputs (assignments, areas,
 hits) are stored with tool attribution in provenance.
 
+## BioNeMo NIM service terms and hosted access (checked 2026-12-28)
+
+NIMs add a **third** licensing layer that is not a model licence at all: the
+container/service terms. These are recorded separately from code and weight
+licences, and hosted inference is never described as free. Machine-readable
+source: `enzyme_x/model_zoo/gateway/licensing.py`; print with
+`enzyme-x models nim-licences`.
+
+| NIM | Version | Upstream model weights | Container / service terms | Hosted free? | Status |
+|---|---|---|---|---|---|
+| Boltz-2 | 1.10.0 | MIT (verified 2026-12-27, upstream `jwohlwend/boltz`) | NVIDIA AI Enterprise / NGC (self-hosted); NVIDIA API Trial Service Terms (hosted) | No | verified |
+| OpenFold3 | 1.7.0 | Apache-2.0 (verified 2026-12-27, upstream OpenFold) | same | No | verified |
+| OpenFold2 | 2.6.0 | Not re-verified in this project | same | No | unverified |
+| MSA Search | 2.6.0 | Not re-verified in this project (ColabFold/MMseqs2 lineage) | same | No | unverified |
+| ProteinMPNN | 1.2.0 | Not re-verified in this project (IPD upstream) | same | No | unverified |
+| RFdiffusion | 2.3.0 | Not re-verified in this project (IPD upstream) | same | No | unverified |
+| ESM-2 (NIM) | unverified current | Not re-verified in this project | same | No (hosted endpoint reported retired) | unverified |
+| Evo 2 | 2.2.0 | Not re-verified | same | No | unverified, not integrated |
+| RFD4-Proteina | 1.0.0 | Not re-verified | same | No | unverified, not integrated |
+
+Rules the gateway enforces:
+
+- The NGC key is an **access** credential, not a licence to redistribute weights.
+- `conflicting` or `unresolved` status blocks use (`NimLicenceBlocked`) unless
+  `ENZYME_X_NIM_LICENCE_POLICY=permit-conflicting` is set explicitly.
+- `unverified` weight licences are allowed but always surfaced as a warning in the
+  result envelope and the execution record, so no downstream artefact can claim a
+  licence the project never checked.
+
 ## Governance rules enforced in code
 
 - No hardcoded API keys or provider endpoints (settings/env only; the env
@@ -70,3 +99,6 @@ hits) are stored with tool attribution in provenance.
 - Refusing to load is always an option: every gated adapter raises
   `ModelNotInstalledError` with provisioning guidance instead of degrading
   silently.
+- Gateway NIMs keep code licence, weight licence and service terms separate, block
+  on conflicting/unresolved terms, and never label hosted inference as free
+  (see the NIM table above and `docs/models/NIM_GATEWAY.md`).

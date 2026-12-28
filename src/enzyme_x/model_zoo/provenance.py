@@ -114,3 +114,31 @@ def build_provenance(
     if extra:
         record.update(extra)
     return record
+
+
+def model_gateway_provenance(
+    *,
+    nim_key: str | None = None,
+    profile: str | None = None,
+    nim_version: str | None = None,
+    endpoint_path: str | None = None,
+    catalogue_verified_on: str | None = None,
+) -> dict[str, Any]:
+    """Identity block for a gateway (NIM) call, safe to store.
+
+    Only the deployment *shape* is recorded — key name, profile, documented
+    version and path. There is no field for a credential, and no endpoint host is
+    written unless the caller passes one explicitly. ``local_checkpoint`` is
+    ``False`` so remote output can never be mistaken for a local-weight result.
+    """
+    return {
+        "execution_origin": "nim_gateway",
+        "local_checkpoint": False,
+        "nim_key": nim_key,
+        "nim_version": nim_version,
+        "deployment_profile": profile,
+        "endpoint_path": endpoint_path,
+        "catalogue_verified_on": catalogue_verified_on,
+        "evidence_class": "computational_prediction_or_generated_hypothesis",
+        "never_experimental_measurement": True,
+    }

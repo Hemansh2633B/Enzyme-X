@@ -4,6 +4,72 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 5: BioNeMo/NIM scientific-model gateway
+
+### Added
+- **`enzyme_x.model_zoo.gateway`**: a capability-specific gateway over NVIDIA
+  BioNeMo NIMs. Typed request/result pairs for embedding, MSA, structure,
+  protein-complex/interaction and PETase-scoped candidate generation — no generic
+  JSON-POST guesser, and no adapter ever borrows another NIM's schema.
+- **Verified NIM catalog** (`nim_catalog.py`): one entry per NIM with version,
+  self-hosted and hosted endpoint paths, auth format, request/response fields,
+  accepted inputs, output formats, limits, failure modes, health path, licence and
+  service terms, documentation URL and verification date. Wired: MSA Search 2.6.0,
+  OpenFold2 2.6.0, OpenFold3 1.7.0, Boltz-2 1.10.0, ProteinMPNN 1.2.0 (PET scope),
+  RFdiffusion 2.3.0 (PET scope), and the legacy ESM-2 embedding path.
+  `evaluated-not-integrated` with written reasons: Evo 2 2.2.0, RFD4-Proteina
+  1.0.0.
+- **Deployment profiles** (`deployments.py`): separate self-hosted (no auth,
+  `/biology/...`) and hosted (`Bearer`, `/v1/biology/...`) configurations, per-NIM
+  endpoint overrides, readiness probes, and explicit `not_configured` /
+  `unreachable` / `not_ready` / `ready` states. Secrets are read per call from the
+  env var/secret-manager key named by `ENZYME_X_NIM_API_KEY_ENV` and are redacted
+  from headers, errors and provenance.
+- **Transport** (`transport.py`): `X-Request-ID` propagation, provider request ids,
+  retry with `Retry-After` on 429/5xx, immediate raise on 4xx carrying the NIM's
+  message, per-request and per-job timeouts, NVCF `202` +
+  `/v2/nvcf/pexec/status/{id}` polling, and cancellation between polls and
+  attempts.
+- **Checksummed artefacts** (`artifacts.py`): mmCIF/PDB/FASTA/A3M/JSON outputs
+  stored with SHA-256, size, media type and detected format (HTML error pages are
+  refused), plus an `execution.json` record carrying model/NIM/deployment identity,
+  request and response checksums, attempts, polling flag and parameters with
+  credential-like keys stripped. `local_checkpoint` is always false.
+- **Policy-aware routing** (`router.py`) between local adapters and NIMs, with a
+  documented deterministic ranking (reproducibility → preference → runtime → cost
+  → key), per-candidate rejection reasons, budget/locality/scope/hardware/licence
+  filters, `ModelGateway.benchmark()` and `enzyme-x models nim-route`.
+- **Licence and access gate** (`licensing.py`): code licence, weight licence,
+  service terms, access mode, gated status and verification date kept separate per
+  NIM; hosted inference is never called free; conflicting/unresolved status blocks
+  use unless policy explicitly permits it.
+- **Output classification**: every result is `computational_prediction` or
+  `generated_hypothesis`, with no "measured" member; Boltz-2 `affinity_pic50` is
+  labelled a prediction and never reported as measured activity or plastic
+  degradation.
+- **CLI**: `enzyme-x models nim-catalog`, `nim-health`, `nim-licences`,
+  `nim-route`.
+- **Docs**: `docs/models/NIM_GATEWAY.md`; NIM service-terms table in
+  `docs/models/MODEL_LICENSING_REGISTER.md`; NIM configuration block in
+  `.env.example`.
+- **Registry**: provider cards for each catalogued NIM with honest statuses
+  (`api-only` where a typed adapter exists, `evaluated-not-integrated` for Evo 2 and
+  RFD4-Proteina), NIM-aware configuration probing, and
+  `model_gateway_provenance()`.
+
+### Tests
+- `tests/unit/test_model_gateway.py` (65 tests, hermetic): fake transports per NIM
+  schema, auth redaction, retries/timeouts, 4xx pass-through, async polling,
+  health/readiness failures, artefacts and tamper detection, routing (including
+  budget, locality, scope, unavailable hardware), licence blocking, the ProteinMPNN
+  echoed-input rule, the RFdiffusion chain-relabel limitation, and the
+  `evaluated-not-integrated` statuses. No GPU, container or network is used.
+
+### Notes
+- Additive only: the existing `BioNeMoProvider` and every local model path are
+  unchanged; the gateway does not create experiments and cannot promote a
+  prediction to evidence.
+
 ## [Unreleased] — Milestone 4: literature intelligence (sources, evidence contract, staging)
 
 ### Added
