@@ -517,7 +517,9 @@ class WorkforceService:
         self._sync_nodes(record, dag)
         if record.state in {RunState.COMPLETED, RunState.COMPLETED_WITH_LIMITATIONS}:
             record.state = RunState.PAUSED
-        record.limitations.append(f"{role.value} re-opened: {reason}; call resume to continue")
+        record.operational_notes.append(
+            f"{role.value} re-opened: {reason}; call resume to continue"
+        )
 
     def approve_training(self, run_id: str, *, approver: str, note: str = "") -> ApprovalRecord:
         record = self._require_run(run_id)
@@ -550,8 +552,8 @@ class WorkforceService:
         record = self._require_run(run_id)
         dag = self.dags.load(run_id) or self._dag_from(record)
         resumed = dag.resume()
-        record.limitations = [
-            item for item in record.limitations if not item.startswith("cancelled by")
+        record.operational_notes = [
+            item for item in record.operational_notes if not item.startswith("cancelled by")
         ]
         record.cancel_requested = False
         record.cancel_reason = None
@@ -563,7 +565,7 @@ class WorkforceService:
         self._save_run(record)
         self.dags.save(dag)
         self._cancelled.discard(run_id)
-        record.limitations.append(
+        record.operational_notes.append(
             f"resumed at {_iso()}: {len(resumed)} unfinished task(s) re-opened, "
             f"{len(record.completed_tasks)} completed task(s) kept"
         )
@@ -583,7 +585,7 @@ class WorkforceService:
             if stored is not None:
                 stored.state = node.state
                 stored.skipped_reason = node.skipped_reason
-        record.limitations.append(f"cancelled by {actor}: {record.cancel_reason}")
+        record.operational_notes.append(f"cancelled by {actor}: {record.cancel_reason}")
         self._cancelled.add(run_id)
         self.dags.save(dag)
         self._save_run(record)

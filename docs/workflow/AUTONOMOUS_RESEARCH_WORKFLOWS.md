@@ -153,7 +153,12 @@ No worker approves its own output: the workforce forbids `may_approve=True` on e
 * **artifacts** with checksums, and **tool executions** / **run ids**;
 * **failed / blocked / unavailable operations**, with the reason and the run;
 * **contradictions** and **limitations**, **outstanding questions**, **recommended next
-  experiments** and the **approvals** the session required.
+  experiments** and the **approvals** the session required;
+* **operational notes** — run bookkeeping (tasks re-opened, resumes, cancellations) quoted
+  verbatim and kept out of `limitations`, because "call resume to continue" is not a
+  statement about what the evidence supports.
+
+Approvals reach the dossier once per `(kind, target)`, however many sources recorded them.
 
 The dossier is written once per iteration as JSON and Markdown. `export_dossier` refuses to
 silently rewrite a different dossier at the same path, and `load_dossier` re-verifies the

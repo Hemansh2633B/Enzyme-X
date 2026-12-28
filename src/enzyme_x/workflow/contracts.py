@@ -484,6 +484,10 @@ class Dossier(StrictModel):
     failed_operations: list[FailedOperation] = Field(default_factory=list)
     contradictions: list[ContradictionNote] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
+    #: Run bookkeeping (tasks re-opened, resumes, cancellations) quoted verbatim. Never
+    #: mixed into ``limitations``: what the result cannot support is a scientific claim,
+    #: how the run was resumed is not.
+    operational_notes: list[str] = Field(default_factory=list)
     outstanding_questions: list[str] = Field(default_factory=list)
     recommended_next_experiments: list[str] = Field(default_factory=list)
     approvals: list[ApprovalRequest] = Field(default_factory=list)

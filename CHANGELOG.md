@@ -57,6 +57,13 @@ follow [Semantic Versioning](https://semver.org/).
 - **Docs** `docs/workflow/AUTONOMOUS_RESEARCH_WORKFLOWS.md`; new settings in
   `.env.example` (budgets, plateau and stop thresholds, approval requirement, dossier root).
 
+### Fixed
+- **Dossier hygiene**: run bookkeeping no longer masquerades as a scientific limitation.
+  `WorkforceRun.operational_notes` (and the dossier's `operational_notes` section) carries
+  task re-opens, resumes and cancellations verbatim, while `limitations` holds only what the
+  result cannot support. The same approval now appears once per `(kind, target)` instead of
+  once per recording source.
+
 ### Tests
 - Offline end-to-end workflow sessions with a fake searcher and a canned tool gateway,
   including the negative cases (no evidence, missing approval, denied submission, failing

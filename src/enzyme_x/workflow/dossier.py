@@ -545,13 +545,24 @@ def _stage_for_role(role: str) -> WorkflowStage:
 def approvals_from(
     requested: Sequence[ApprovalRequest], record: WorkforceRun | None
 ) -> list[ApprovalRequest]:
-    approvals = list(requested)
+    approvals: list[ApprovalRequest] = []
+    seen: set[tuple[str, str]] = set()
+    for item in requested:
+        if (item.kind.value, item.target) in seen:
+            continue
+        seen.add((item.kind.value, item.target))
+        approvals.append(item)
     if record is not None:
         for raw in record.approvals:
+            kind = str(raw.get("kind") or "run")
+            target = str(raw.get("target") or record.run_id)
+            if (kind, target) in seen:
+                continue
+            seen.add((kind, target))
             approvals.append(
                 ApprovalRequest(
-                    kind=str(raw.get("kind") or "run"),  # type: ignore[arg-type]
-                    target=str(raw.get("target") or record.run_id),
+                    kind=kind,  # type: ignore[arg-type]
+                    target=target,
                     required_for=f"workforce run {record.run_id}",
                     granted=True,
                     approved_by=str(raw.get("approved_by") or "") or None,
@@ -696,6 +707,11 @@ def build_dossier(
     }
 
     stripped = [item for item in limitations if item]
+    operational = [
+        item
+        for item in (list(workforce.operational_notes) if workforce is not None else [])
+        if item
+    ]
 
     dossier = Dossier(
         dossier_id=dossier_id or f"dossier-{session_id[:8]}-{iteration:02d}",
@@ -718,6 +734,7 @@ def build_dossier(
         failed_operations=_dedupe_operations(operations),
         contradictions=contradictions,
         limitations=list(dict.fromkeys(stripped)),
+        operational_notes=list(dict.fromkeys(operational)),
         outstanding_questions=list(dict.fromkeys(item for item in outstanding if item)),
         recommended_next_experiments=list(dict.fromkeys(item for item in recommendations if item)),
         approvals=approvals_from(approvals, workforce),
@@ -942,6 +959,11 @@ def render_markdown(dossier: Dossier) -> str:
     if dossier.limitations:
         add("Limitations:")
         for item in dossier.limitations:
+            add(f"- {item}")
+        add("")
+    if dossier.operational_notes:
+        add("Operational notes (run bookkeeping, not a statement about the evidence):")
+        for item in dossier.operational_notes:
             add(f"- {item}")
         add("")
 

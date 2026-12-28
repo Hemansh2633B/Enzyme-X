@@ -271,6 +271,7 @@ def test_dossier_seals_and_refuses_a_tampered_body() -> None:
     re_sealed = tampered.seal()
     assert re_sealed.verify() is True
     assert re_sealed.checksum != dossier.checksum
+    assert dossier.operational_notes == [], "bookkeeping only appears when a run was resumed"
 
     # A number without an uncertainty and without a stated reason is not publishable.
     with pytest.raises(Exception):
