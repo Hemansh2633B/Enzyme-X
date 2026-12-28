@@ -55,7 +55,14 @@ def test_mcp_layer_imports_and_builds_registry_without_the_sdk() -> None:
         toolset = build_native_toolset()
         assert toolset.executor.registry is not None
         assert [server["name"] for server in list_servers()] == [
-            "evidence", "hpc", "literature", "ml", "models", "protein", "web"
+            "evidence",
+            "hpc",
+            "literature",
+            "ml",
+            "models",
+            "protein",
+            "protein_ops",
+            "web",
         ]
         report = doctor()
         assert any(check["name"] == "sdk" and check["status"] == "fail"
@@ -79,6 +86,7 @@ def test_cli_imports_without_the_sdk() -> None:
         result = CliRunner().invoke(app, ["mcp", "list", "--json"])
         assert result.exit_code == 0, result.output
         assert "literature" in result.output
+        assert "protein_ops" in result.output
         print("cli-safe")
         """
     )

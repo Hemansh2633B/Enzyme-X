@@ -30,7 +30,8 @@ disabled: set …") is informational.
 | Variable | Default | Effect |
 |---|---|---|
 | `ENZYME_X_MCP_NETWORK_ENABLED` | `false` | registers `web.fetch_metadata`; still needs a grant + `mcp:network` |
-| `ENZYME_X_MCP_ENABLE_WRITE_TOOLS` | `false` | registers write/compute tools (none ship yet) |
+| `ENZYME_X_MCP_ENABLE_WRITE_TOOLS` | `false` | registers write tools (and, as a side effect, compute tools) |
+| `ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS` | `false` | registers the heavy/external-tool surface: DSSP, FreeSASA, HMMER, InterProScan, MMseqs2, Foldseek, NIM inference and design planning (`protein_ops` compute tier; see `../protein-intelligence/agent-operations.md`) |
 | `ENZYME_X_MCP_DEFAULT_ROLE` | `worker` | role for stdio sessions |
 | `ENZYME_X_MCP_TOOL_TIMEOUT_SECONDS` | `30` | global cap under each tool's own timeout |
 | `ENZYME_X_MCP_MAX_OUTPUT_BYTES` | `128000` | normalised result cap (truncation is reported) |

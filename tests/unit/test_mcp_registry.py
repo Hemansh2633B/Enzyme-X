@@ -32,6 +32,7 @@ EXPECTED_SERVERS = {
     "literature",
     "web",
     "protein",
+    "protein_ops",
     "models",
     "ml",
     "hpc",

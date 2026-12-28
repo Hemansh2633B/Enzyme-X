@@ -8,9 +8,18 @@ in its metadata. Registering is metadata only — no science lives here.
 from __future__ import annotations
 
 from enzyme_x.mcp.registry import McpRegistry
-from enzyme_x.mcp.servers import evidence, hpc, literature, ml, models, protein, web
+from enzyme_x.mcp.servers import (
+    evidence,
+    hpc,
+    literature,
+    ml,
+    models,
+    protein,
+    protein_ops,
+    web,
+)
 
-SERVER_MODULES = (literature, web, protein, models, ml, hpc, evidence)
+SERVER_MODULES = (literature, web, protein, protein_ops, models, ml, hpc, evidence)
 
 SERVER_NAMES: tuple[str, ...] = tuple(module.SERVER.name for module in SERVER_MODULES)
 
