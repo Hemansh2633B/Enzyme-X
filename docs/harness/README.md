@@ -18,6 +18,8 @@ Agents. EGIR stays the scientific control plane; the harness is the executor.
 | [09-operations-runbook.md](09-operations-runbook.md) | Day-two operations: start-of-day checks, approvals, pause/resume, failure modes, upgrade |
 | [10-tool-and-mcp-catalogue.md](10-tool-and-mcp-catalogue.md) | Generated tool table (15), MCP servers (9), engines, model licences |
 | [11-unsupported-and-unverified.md](11-unsupported-and-unverified.md) | What is not implemented and what was not executed here |
+| [12-validation-and-upgrade.md](12-validation-and-upgrade.md) | What was validated, the benchmark snapshot, upgrade and rollback notes |
+| [13-terminal-board.md](13-terminal-board.md) | `enzyme-x harness tui`: panels, provenance rules, implementation |
 
 Quick start:
 
@@ -27,6 +29,7 @@ enzyme-x init
 enzyme-x research start "Audit PET/PETase evidence for TPA release"   # prints the session id
 enzyme-x harness run <session-id>
 enzyme-x harness status <run-id> --json
+enzyme-x harness tui                  # live board: readiness, runs, approvals, provenance
 ```
 
 ## Status (2026-12-27)

@@ -30,7 +30,8 @@ project's rule is one vocabulary per capability.
 | `agents harness eval run` | `enzyme-x eval run --system deterministic-baseline` | the evaluation programme is its own surface (Milestone 12) |
 
 New in this milestone: `doctor`, `models`, `events`, `pause`, `reject`, `approvals`, `report`,
-`artifacts`, `mcp`, `demo`.
+`artifacts`, `mcp`, `demo`, and the terminal board `tui`
+([13-terminal-board.md](13-terminal-board.md)).
 
 ```bash
 enzyme-x harness doctor           # is this deployment able to run anything?
@@ -47,6 +48,7 @@ enzyme-x harness reject  <run> <step> --actor alice --rationale "..."
 enzyme-x harness report  <run> --out report.md
 enzyme-x harness artifacts <run>
 enzyme-x harness mcp
+enzyme-x harness tui              # live board; --once for a single frame
 ```
 
 ## API (versioned, read-mostly)

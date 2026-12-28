@@ -120,6 +120,24 @@ enzyme-x doctor      # configuration/dependency health report
 enzyme-x --help
 ```
 
+### Native packages (Debian / RPM)
+
+The same payload in both formats: a private interpreter under `/opt/enzyme-x` (your system Python
+is untouched), `/usr/bin/enzyme-x`, a systemd unit bound to loopback, and
+`/etc/enzyme-x/enzyme-x.env` as a conffile.
+
+```bash
+packaging/deb/build-deb.sh          # -> packaging/build/enzyme-x_<ver>-1_<arch>.deb  (tested, Debian 12)
+packaging/rpm/build-rpm.sh          # -> packaging/build/enzyme-x-<ver>-1.<dist>.<arch>.rpm
+sudo apt-get install -y ./packaging/build/enzyme-x_*.deb
+sudo systemctl enable --now enzyme-x    # runs `enzyme-x init` first, then uvicorn
+```
+
+Guides: [`docs/install/debian.md`](docs/install/debian.md), [`docs/install/rpm.md`](docs/install/rpm.md)
+(the RPM spec is written but has **not** been executed here — the RPM guide says so and lists the
+verification checklist), [`packaging/README.md`](packaging/README.md), and
+[`docs/install/`](docs/install/README.md) for Docker or a plain checkout.
+
 ### Installation profiles (extras)
 
 | Extra | Provides |
@@ -260,6 +278,7 @@ pip install "enzyme-x[harness]"        # LangGraph engine (optional)
 pip install "enzyme-x[deepagents]"     # Deep Agents exploration (optional, heavy)
 pip install "enzyme-x[mcp]"            # MCP server surface (optional)
 
+enzyme-x harness tui                   # live terminal board: runs, approvals, provenance
 enzyme-x harness doctor                # readiness with a remediation per check
 enzyme-x harness demo                  # offline: EGIR session → 3 tools → report
 enzyme-x harness capabilities          # engines/extras actually available
@@ -422,6 +441,8 @@ and corpus-scale SQL aggregations for dashboard statistics.
   `docs/evidence-integration/`.
 - Execution harness (Milestone H1): `docs/harness/` (design note,
   architecture, tools & policy, engines, checkpoints/resume, MCP, operations).
+- Installing: `docs/install/` (Debian, RPM, checkout, Docker), `packaging/README.md`.
+- Documentation map: `docs/README.md`.
 - Harness production integration (Milestone 13): `docs/harness/07-production-surface.md`
   (CLI/API/dashboard map, provenance labels), `08-deployment-profiles.md`,
   `09-operations-runbook.md`, `10-tool-and-mcp-catalogue.md`,

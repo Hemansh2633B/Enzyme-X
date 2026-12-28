@@ -225,6 +225,11 @@ def test_cli_doctor_models_demo_and_report(
     assert "## Tool calls and provenance" in text
     assert "not a scientific claim" in text
 
+    board = runner.invoke(cli_app, ["harness", "tui", "--once"], env=env)
+    assert board.exit_code == 0, board.output
+    assert "Enzyme-X" in board.output
+    assert "Approvals" in board.output
+
     mcp = runner.invoke(cli_app, ["harness", "mcp", "--json"], env=env)
     assert mcp.exit_code == 0, mcp.output
     assert json.loads(mcp.output[mcp.output.index("{") :])["servers"]

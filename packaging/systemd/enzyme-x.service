@@ -1,0 +1,35 @@
+[Unit]
+Description=Enzyme-X research API and harness
+Documentation=file:///usr/share/doc/enzyme-x/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=enzyme-x
+Group=enzyme-x
+EnvironmentFile=-/etc/enzyme-x/enzyme-x.env
+# Migrations are idempotent; running them at start keeps a packaged install free of manual steps.
+ExecStartPre=/opt/enzyme-x/venv/bin/python -m enzyme_x init
+ExecStart=/opt/enzyme-x/venv/bin/python -m uvicorn enzyme_x.api.main:app \
+    --host ${ENZYME_X_BIND_HOST} --port ${ENZYME_X_BIND_PORT} --no-access-log
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+
+# The service needs nothing outside its data directory and its own prefix.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+ReadWritePaths=/var/lib/enzyme-x
+StateDirectory=enzyme-x
+
+[Install]
+WantedBy=multi-user.target

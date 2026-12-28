@@ -5083,6 +5083,49 @@ def harness_mcp(as_json: bool = typer.Option(False, "--json", help="Raw JSON."))
     console.print(f"`mcp` package installed: {'yes' if status['available'] else 'no'}")
 
 
+@harness_app.command("tui")
+@_guard_research
+def harness_tui(
+    run_id: str = typer.Option(None, "--run", help="Focus one run."),
+    session_id: str = typer.Option(None, "--session", help="Limit the board to one EGIR session."),
+    limit: int = typer.Option(10, "--limit", min=1, max=100, help="Runs to show."),
+    interval: float = typer.Option(
+        3.0, "--interval", min=0.5, max=60.0, help="Seconds between refreshes."
+    ),
+    once: bool = typer.Option(
+        False, "--once", help="Render one frame and exit (no live loop, no cursor tricks)."
+    ),
+) -> None:
+    """Live terminal board: readiness, runs, approvals and provenance.
+
+    Read-only on purpose: decisions stay in `harness approve/reject` because they must name an
+    accountable person. Every empty panel says which command fills it.
+    """
+    import time
+
+    from rich.live import Live
+
+    from enzyme_x.harness.tui import HarnessTui, TuiState
+
+    settings = _settings()
+    _, factory = _session_factory()
+    board = HarnessTui(
+        factory,
+        settings,
+        state=TuiState(run_id=run_id, session_id=session_id, limit=limit, interval=interval),
+    )
+    if once or not sys.stdout.isatty():
+        console.print(board.render())
+        return
+    try:
+        with Live(board.render(), console=console, refresh_per_second=4) as live:
+            while True:
+                time.sleep(interval)
+                live.update(board.render(), refresh=True)
+    except KeyboardInterrupt:
+        console.print("[dim]harness board closed[/dim]")
+
+
 @harness_app.command("demo")
 @_guard_research
 def harness_demo(

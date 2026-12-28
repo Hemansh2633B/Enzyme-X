@@ -4,6 +4,51 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Packaging, terminal board, documentation map
+
+### Added
+- **Terminal board** (`enzyme-x harness tui`, `src/enzyme_x/harness/tui.py`). One frame answers
+  readiness → runs → provenance → approvals: a health strip with a remediation per failing check,
+  a runs table (`completed/total` steps, engine, state), run detail with the plan, per-call evidence
+  labels, durations and output checksums, the checkpoint count and resumability, the last events,
+  and the approval queue with the copy-pasteable `harness approve/reject` command. `--run`,
+  `--session`, `--limit`, `--interval` and `--once` (also the automatic behaviour when stdout is not
+  a TTY). Read-only on purpose: a decision must name an accountable human, so the board points at
+  the command instead of performing it. Each frame opens its own short database session, so the
+  board never shows stale identity-mapped rows. Nine unit tests render frames into a string console
+  and assert on the text, including that a run created after the first frame appears in the second.
+- **Native packaging** (`packaging/`): one payload, two formats.
+  - `build-payload.sh` builds the wheel, creates a private interpreter at `/opt/enzyme-x/venv`
+    (system Python untouched), installs the console script and completion, then **rewrites the venv
+    shebangs** for the installed prefix, trims byte-code and vendored test suites (roughly halves the
+    payload), and ships `/etc/enzyme-x/enzyme-x.env` as a conffile. `--wheel`, `--wheelhouse`
+    (air-gapped) and `--extras` are supported.
+  - `deb/build-deb.sh` produces `enzyme-x_<ver>-<rev>_<arch>.deb` with a real control file,
+    `conffiles`, and `postinst`/`prerm`/`postrm` scriptlets (system user, data dir, purge semantics).
+    PEP 440 pre-releases become Debian `~rc` versions so they sort before the release. The script
+    checks its own output: `dpkg-deb --info`, extract, and import `enzyme_x` from the extracted tree.
+  - `rpm/build-rpm.sh` + `enzyme-x.spec.in` produce the same layout with `%systemd_post` macros,
+    `%config(noreplace)`, and `%pre` user/directory creation. **Not executed here** — `rpmbuild` is
+    unavailable in this environment, and `docs/install/rpm.md` says so with the verification
+    checklist.
+  - `systemd/enzyme-x.service`: loopback bind, `ExecStartPre=enzyme-x init` (idempotent migrations),
+    `StateDirectory=`, and hardening (`ProtectSystem=strict`, `PrivateTmp`, `NoNewPrivileges`, …).
+  - `completions.py`: emits a bash completion from the installed command tree (click 8.5 removed the
+    `bash_source` dump; Typer also vendors its own click, so the generator duck-types the group).
+- **`python -m enzyme_x`** (`src/enzyme_x/__main__.py`) — the packaged launcher runs the module, so
+  it does not depend on a rewritten shebang.
+- **Docs**: `docs/install/` (Debian, RPM, checkout, index), `docs/harness/13-terminal-board.md`,
+  and `docs/README.md` — a documentation map organised by question, with the three status
+  vocabularies (deployment, project artefact, evaluation gate) kept distinct.
+- **`Makefile`**: `install`, `init`, `doctor`, `demo`, `serve`, `tui`, `lint`, `format`,
+  `typecheck`, `test`, `frontend`, `check`, `wheel`, `package-deb`, `package-rpm`, `clean`,
+  `clean-data`.
+
+### Changed
+- `docs/installation.md` moved to `docs/install/python.md` alongside the two package guides; the
+  README's install section now leads with the native packages.
+- `packaging/build/` and `*.deb`/`*.rpm` are git-ignored; build outputs never enter the repository.
+
 ## [Unreleased] — Milestone 13: production harness integration
 
 ### Added
