@@ -1882,6 +1882,143 @@ def models_install_info(
     console.print(table)
 
 
+# -- BioNeMo NIM gateway (Milestone 5) --------------------------------------------
+
+
+@models_app.command("nim-catalog")
+def models_nim_catalog(
+    integrated_only: bool = typer.Option(
+        False, "--integrated-only", help="Only NIMs with a typed adapter."
+    ),
+) -> None:
+    """Show the version-pinned NIM catalog (no network, no secrets)."""
+    from enzyme_x.model_zoo.gateway.nim_catalog import list_nim_specs
+
+    table = Table(title="BioNeMo NIM catalog (verified against official docs)")
+    table.add_column("NIM key")
+    table.add_column("Capability")
+    table.add_column("Version")
+    table.add_column("Endpoint")
+    table.add_column("Status")
+    table.add_column("Verified")
+    for spec in list_nim_specs(integrated=True if integrated_only else None):
+        status = (
+            "api-only"
+            if spec.integrated and spec.verification == "verified_docs"
+            else ("evaluated-not-integrated" if not spec.integrated else spec.verification)
+        )
+        table.add_row(
+            spec.key,
+            spec.capability.value,
+            spec.nim_version,
+            spec.endpoint_path,
+            status,
+            spec.verified_on,
+        )
+    console.print(table)
+    console.print("hosted deployments add the /v1 prefix; self-hosted ones do not")
+
+
+@models_app.command("nim-health")
+def models_nim_health(
+    nim_key: str | None = typer.Argument(None, help="NIM key; omit to probe all configured."),
+) -> None:
+    """Probe NIM readiness endpoints and report configured/unavailable states."""
+    from enzyme_x.model_zoo.gateway.service import ModelGateway
+
+    gateway = ModelGateway()
+    report = gateway.health([nim_key] if nim_key else None)
+    table = Table(title=f"NIM readiness (profile {report['profile']})")
+    table.add_column("NIM key")
+    table.add_column("State")
+    table.add_column("HTTP")
+    table.add_column("Detail")
+    for key, entry in sorted(report["deployments"].items()):
+        table.add_row(
+            key,
+            entry.get("state", "unknown"),
+            str(entry.get("http_status") or "—"),
+            (entry.get("detail") or "")[:70],
+        )
+    console.print(table)
+
+
+@models_app.command("nim-licences")
+def models_nim_licences() -> None:
+    """Show code/weight/service terms per NIM, including what is unverified."""
+    from enzyme_x.model_zoo.gateway.licensing import licence_register
+
+    register = licence_register()
+    table = Table(title=f"NIM licence register (checked {register['register_date']})")
+    table.add_column("NIM key")
+    table.add_column("Status")
+    table.add_column("Weights")
+    table.add_column("Hosted free?")
+    for row in register["rows"]:
+        table.add_row(
+            row["key"],
+            row["status"],
+            row["weights_licence"][:60],
+            {True: "yes", False: "no", None: "n/a"}[row["hosted_is_free"]],
+        )
+    console.print(table)
+    console.print(
+        "hosted inference is metered under the NVIDIA API Trial Service Terms; "
+        "unverified weight licences must be checked against the current model card"
+    )
+
+
+@models_app.command("nim-route")
+def models_nim_route(
+    capability: str = typer.Argument(
+        ..., help="embedding | msa | structure | complex | candidate_generation"
+    ),
+    preference: str = typer.Option("local-first", "--preference"),
+    scope: str | None = typer.Option(None, "--scope", help="Declared research scope, if any."),
+) -> None:
+    """Compare local vs NIM candidates for a capability and show the decision."""
+    from dataclasses import replace
+
+    from enzyme_x.core.exceptions import EnzymeXError
+    from enzyme_x.model_zoo.gateway.capabilities import Capability
+    from enzyme_x.model_zoo.gateway.router import Preference, RoutePolicy, RouteRequest
+    from enzyme_x.model_zoo.gateway.service import ModelGateway
+
+    try:
+        wanted = Capability(capability)
+    except ValueError as exc:
+        raise EnzymeXError(f"unknown capability {capability!r}") from exc
+    gateway = ModelGateway()
+    try:
+        chosen_preference = Preference(preference)
+    except ValueError as exc:
+        raise EnzymeXError(f"unknown preference {preference!r}") from exc
+    policy = replace(RoutePolicy.from_settings(gateway.settings), preference=chosen_preference)
+    request = RouteRequest(capability=wanted, scope=scope, inputs=frozenset({"sequence"}))
+    rows = gateway.benchmark(request, policy)
+    table = Table(title=f"Candidates for {wanted.value}")
+    table.add_column("Candidate")
+    table.add_column("Kind")
+    table.add_column("Eligible")
+    table.add_column("Reason")
+    for row in rows:
+        table.add_row(
+            row["key"],
+            f"{row['kind']}/{row.get('deployment_profile') or '—'}",
+            "yes" if row["eligible"] else "no",
+            (row.get("rejection") or {}).get("detail", "")[:60],
+        )
+    console.print(table)
+    try:
+        decision = gateway.decide(request, policy)
+    except EnzymeXError as exc:
+        typer.echo(f"no route: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    console.print(f"chosen: {decision.candidate.key} ({decision.candidate.kind})")
+    for reason in decision.reasons:
+        console.print(f"  - {reason}")
+
+
 @structures_app.command("features")
 @_guard_intelligence
 def structures_features(
