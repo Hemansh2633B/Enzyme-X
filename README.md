@@ -15,6 +15,8 @@ Current release: **1.0.0rc1** (release candidate). See `CHANGELOG.md`.
 ## Current scientific status (Sprint 8 — read before citing results)
 
 Canonical status: [`docs/science/ENZYME_X_EVIDENCE_STATUS.md`](docs/science/ENZYME_X_EVIDENCE_STATUS.md).
+The 2026-12-28 science push (WP1–WP8: what ran, what is blocked, what is next) is indexed in
+[`docs/science/WP1_WP8_SUMMARY.md`](docs/science/WP1_WP8_SUMMARY.md).
 In brief, from the measured Kaggle real-data run (2026-12-27): the
 12,201-record PAZy corpus is imported and governed; 317 proteins carry
 ESM-2 embeddings; the `tpa_release` modelling set (190 obs / 41
