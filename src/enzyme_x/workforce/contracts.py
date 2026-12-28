@@ -420,6 +420,10 @@ class WorkforceRun(StrictModel):
     cancel_requested: bool = False
     cancel_reason: str | None = None
     limitations: list[str] = Field(default_factory=list)
+    #: Run bookkeeping (tasks re-opened, resumes, cancellations). Kept apart from
+    #: ``limitations`` so a dossier never presents "call resume to continue" as a
+    #: statement about what the science supports.
+    operational_notes: list[str] = Field(default_factory=list)
     approvals: list[dict[str, Any]] = Field(default_factory=list)
 
     def node(self, task_id: str) -> TaskNode | None:

@@ -166,6 +166,35 @@ def test_missing_approval_pauses_and_resume_executes(db, seeded_protein, setting
     assert rmse and rmse[0].denominator == 3
 
 
+def test_the_dossier_keeps_run_bookkeeping_out_of_the_limitations(
+    db, seeded_protein, settings
+) -> None:
+    svc = service(settings, db, searcher=searcher_with_evidence(), gw=gateway())
+    created = svc.create_session(
+        "Does the representation beat the baseline?",
+        workflow="representation_ablation",
+        approver="operator-k",
+        inputs={"dataset": "ds-1", "target": "tpa_release"},
+    )
+    svc.run(created["session_id"], max_iterations=1)
+    svc.resume(created["session_id"], approvals={"ml_training": "operator-k"}, max_iterations=1)
+    dossier = svc.dossier(created["session_id"])
+
+    # Resuming is bookkeeping: it must never read as a statement about the evidence.
+    assert dossier.limitations, "a real limitation is still reported"
+    assert not [item for item in dossier.limitations if "call resume to continue" in item]
+    assert not [item for item in dossier.limitations if item.startswith("resumed at ")]
+    assert [item for item in dossier.operational_notes if "call resume to continue" in item]
+    assert [item for item in dossier.operational_notes if item.startswith("resumed at ")]
+
+    # The same approval reaches the dossier once, not once per source.
+    keys = [(item.kind.value, item.target) for item in dossier.approvals]
+    assert keys == sorted(set(keys), key=keys.index), f"duplicate approval rows: {keys}"
+    granted = [item for item in dossier.approvals if item.kind.value == "ml_training"]
+    assert len(granted) == 1
+    assert granted[0].granted is True and granted[0].approved_by == "operator-k"
+
+
 def test_denied_submission_is_reported_and_not_faked(db, seeded_protein, settings) -> None:
     responses = tool_responses()
     responses["hpc.submit_job"] = {

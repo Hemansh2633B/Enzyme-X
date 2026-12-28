@@ -4162,6 +4162,8 @@ def research_workflow_dossier(
     console.print(table)
     for limitation in dossier.limitations:
         console.print(f"[yellow]limitation:[/yellow] {limitation}")
+    for note in dossier.operational_notes:
+        console.print(f"[dim]operational note: {note}[/dim]")
 
 
 @research_workflow_app.command("report")
