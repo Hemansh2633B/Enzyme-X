@@ -237,17 +237,24 @@ def test_submission_tool_has_no_command_or_environment_surface() -> None:
 
 
 def test_estimate_is_labelled_heuristic_and_scales_with_items() -> None:
-    small = estimate_resources("embedding_generation", items=10, sequence_length=200)
-    large = estimate_resources("embedding_generation", items=400, sequence_length=200)
+    # Hardware is pinned: wall clock depends on the visible CPU count, serial work does not.
+    small = estimate_resources(
+        "embedding_generation", items=10, sequence_length=200, hardware=NO_GPU
+    )
+    large = estimate_resources(
+        "embedding_generation", items=400, sequence_length=200, hardware=NO_GPU
+    )
     assert small.estimate_kind == "heuristic_estimate"
-    assert large.walltime_minutes > small.walltime_minutes
+    assert large.estimated_serial_seconds > small.estimated_serial_seconds
     assert large.storage.bytes_estimate > small.storage.bytes_estimate
     assert large.ram_mb > small.ram_mb
+    # wall clock is rounded up to scheduler minutes, so it is a ceiling, not a ratio
+    assert large.walltime_minutes >= small.walltime_minutes >= 5
 
 
 def test_precision_scales_storage_not_claims() -> None:
-    fp32 = estimate_resources("embedding_generation", items=50, precision="fp32")
-    fp16 = estimate_resources("embedding_generation", items=50, precision="fp16")
+    fp32 = estimate_resources("embedding_generation", items=50, precision="fp32", hardware=NO_GPU)
+    fp16 = estimate_resources("embedding_generation", items=50, precision="fp16", hardware=NO_GPU)
     assert fp16.storage.bytes_estimate < fp32.storage.bytes_estimate
     ratio = fp16.storage.bytes_estimate / fp32.storage.bytes_estimate
     assert ratio == pytest.approx(PRECISION_MEMORY_FACTOR["fp16"], abs=0.02)
@@ -257,6 +264,7 @@ def test_measured_history_is_labelled_measured_history() -> None:
     estimate = estimate_resources(
         "embedding_generation",
         items=100,
+        hardware=NO_GPU,
         history={"embedding_generation_seconds_per_item": 2.0},
     )
     assert estimate.estimate_kind == "measured_history"
