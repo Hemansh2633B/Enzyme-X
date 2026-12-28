@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from enzyme_x import __version__
 from enzyme_x.api.harness_routes import router as harness_router
+from enzyme_x.api.policy_routes import router as policy_router
 from enzyme_x.api.routes import router
 from enzyme_x.api.security import SecurityMiddleware, render_metrics
 from enzyme_x.config import Settings, get_settings
@@ -66,6 +67,7 @@ def create_app(
     app.state.metrics = {}
     app.include_router(router, prefix="/api/v1")
     app.include_router(harness_router, prefix="/api/v1")
+    app.include_router(policy_router, prefix="/api/v1")
 
     if effective.cors_origin_list:
         app.add_middleware(

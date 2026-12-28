@@ -9,6 +9,11 @@ Human authority is preserved at every irreversible step:
   config allows AND margin vs incumbent is met.
 - Rollback archives the applied experiment (never deletes); Phase 3
   dataset/model/version records are immutable history.
+
+Since Milestone 11 every one of those steps also meets the central policy layer
+(:mod:`enzyme_x.policy`). The gate runs *before* the write and cannot be waived by a caller
+arguing in prose: reviewing a claim and promoting a model are human actions, and applying an
+approved claim is a proposal-service action.
 """
 
 from __future__ import annotations
@@ -31,6 +36,12 @@ from enzyme_x.database.research_models import (
     DatasetChangeProposal,
     ResearchDecision,
     ResearchEvent,
+)
+from enzyme_x.policy.contracts import Principal
+from enzyme_x.policy.services import (
+    gate_claim_review,
+    gate_claim_staging,
+    gate_model_promotion,
 )
 from enzyme_x.prediction.data.units import convert as unit_convert
 from enzyme_x.prediction.targets.registry import get_target
@@ -84,7 +95,17 @@ def review_claim(
     action: str,
     rationale: str = "",
     session_id: str | None = None,
+    principal: Principal | None = None,
 ) -> ClaimReview:
+    """Record a human review decision on a candidate claim.
+
+    ``principal`` defaults to an operator because every first-party caller of this function is
+    a human surface (CLI, API). Agent-facing surfaces pass an agent principal explicitly, and
+    the policy layer then refuses the call: a worker cannot approve its own claim.
+    """
+
+    reviewer_principal = principal or Principal.operator(reviewer)
+    gate_claim_review(reviewer_principal, claim_id=claim_id)
     claim = session.get(CandidateClaim, claim_id)
     if claim is None:
         raise NotFoundError("candidate_claim", claim_id)
@@ -140,12 +161,23 @@ def eligibility_of(claim: CandidateClaim) -> bool:
     return bool(eligibility.get("eligible_for_experiment"))
 
 
-def apply_claim(session: Session, claim_id: str, *, actor: str) -> Experiment:
+def apply_claim(
+    session: Session,
+    claim_id: str,
+    *,
+    actor: str,
+    principal: Principal | None = None,
+) -> Experiment:
     """Create a trusted Experiment from a verified+approved candidate.
 
     Converts the raw value to the target canonical unit via the Phase 3
     converter; repository-level duplicate guard preserved (idempotent).
+
+    The policy layer treats this as a proposal-service action: it is allowed for an agent
+    only because the claim it applies already carries a human review, which the checks below
+    re-verify. Direct creation of a trusted experiment stays human-only.
     """
+    gate_claim_staging(principal or Principal.operator(actor), claim_id=claim_id, project="")
     claim = session.get(CandidateClaim, claim_id)
     if claim is None:
         raise NotFoundError("candidate_claim", claim_id)
@@ -399,9 +431,14 @@ def resolve_proposal(
 
 
 def promote_model_manual(
-    session: Session, model_id: str, *, actor: str, session_id: str | None = None
+    session: Session,
+    model_id: str,
+    *,
+    actor: str,
+    session_id: str | None = None,
+    principal: Principal | None = None,
 ) -> RegisteredModel:
-
+    gate_model_promotion(principal or Principal.operator(actor), model_key=model_id)
     model = session.get(RegisteredModel, model_id)
     if model is None:
         raise NotFoundError("prediction_model", model_id)

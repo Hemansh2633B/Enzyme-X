@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from enzyme_x.database.research_models import CandidateClaim
 from enzyme_x.harness.contracts import HarnessEngine, HarnessRunState, StepStatus
 from enzyme_x.harness.errors import HarnessDependencyMissing
 from enzyme_x.harness.service import HarnessService
@@ -63,7 +64,9 @@ def test_langgraph_checkpoint_database_is_created(db, settings, egir_session) ->
     assert any(path.suffix == ".sqlite" for path in root.iterdir())
 
 
-def test_langgraph_resumes_after_approval(db, settings, egir_session, staged_claim) -> None:
+def test_langgraph_refuses_an_agent_claim_review(db, settings, egir_session, staged_claim) -> None:
+    """The engine integration cannot be used to buy a governance decision either."""
+
     service = HarnessService(db, settings)
     run = service.create_run(
         "Promote via LangGraph",
@@ -83,13 +86,62 @@ def test_langgraph_resumes_after_approval(db, settings, egir_session, staged_cla
         ],
     )
     run = service.execute(run.run_id)
-    assert run.state is HarnessRunState.AWAITING_APPROVAL
-    assert run.pending_step == "review"
+    assert run.state is HarnessRunState.FAILED
+    review_step = next(step for step in run.steps if step.step_key == "review")
+    assert review_step.status is StepStatus.BLOCKED
+    assert "central_policy" in (review_step.error or "")
+    db.expire_all()
+    assert db.get(CandidateClaim, staged_claim.id).status != "approved"
 
-    service.approve_step(run.run_id, "review", actor="curator", rationale="checked")
+
+def test_langgraph_resumes_after_approval(db, settings, egir_session, staged_claim) -> None:
+    from enzyme_x.policy.contracts import Principal
+    from enzyme_x.research.governance import review_claim
+
+    service = HarnessService(db, settings)
+    verified = service.create_run(
+        "Verify first",
+        session_id=egir_session.id,
+        engine="langgraph",
+        steps=[
+            {
+                "step_key": "verify",
+                "tool": "research.verify_claim",
+                "arguments": {"claim_id": staged_claim.id},
+            }
+        ],
+    )
+    assert service.execute(verified.run_id).state is HarnessRunState.COMPLETED
+
+    review_claim(
+        db,
+        staged_claim.id,
+        reviewer="curator",
+        action="accepted",
+        rationale="checked",
+        principal=Principal.reviewer("curator"),
+    )
+
+    run = service.create_run(
+        "Apply via LangGraph",
+        session_id=egir_session.id,
+        engine="langgraph",
+        steps=[
+            {
+                "step_key": "apply",
+                "tool": "evidence.apply_claim",
+                "arguments": {"claim_id": staged_claim.id},
+            }
+        ],
+    )
+    run = service.execute(run.run_id)
+    assert run.state is HarnessRunState.AWAITING_APPROVAL
+    assert run.pending_step == "apply"
+
+    service.approve_step(run.run_id, "apply", actor="curator", rationale="checked")
     run = service.resume(run.run_id)
     assert run.state is HarnessRunState.COMPLETED
-    assert {step.step_key for step in run.steps} == {"verify", "review"}
+    assert {step.step_key for step in run.steps} == {"apply"}
 
 
 def test_unknown_engine_is_rejected(db, settings, egir_session) -> None:

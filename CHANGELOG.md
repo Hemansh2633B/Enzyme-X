@@ -4,6 +4,79 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 11: central policy and security layer
+
+### Added
+- **`enzyme_x.policy`**: one place where the system decides what may happen. A decision is a
+  function of the principal (human, agent, service, anonymous), the action, the resource
+  (capability, sensitivity, project, destination) and the declared context (approval, spend).
+  Prompts, tool descriptions, retrieved documents and model output are never inputs.
+  - `policy/defaults.py`: the rule table (26 actions). A missing rule is a denial
+    (`unknown_action`); there are no wildcards, so a new tool cannot inherit another's
+    permission. Reads (literature, public web, protein metadata, dataset inspection, run
+    comparison) are allowed within quotas; workspace writes are confined to the session
+    workspace; dataset versions, claims and memory exist only through their proposal
+    services; training and local compute are budget-controlled; HPC and external submissions
+    require a named approval the principal *holds*; evidence promotion, claim review, trusted
+    Experiment creation, model promotion, locked-test evaluation and partition changes are
+    human-only; destructive database actions, package installation and unrestricted shell are
+    refused to agents.
+  - `policy/engine.py`: `PolicyEngine.evaluate(PolicyRequest) -> PolicyVerdict`, every verdict
+    carrying a reason code, requirements and a decision id. Two independent axes are checked —
+    principal kind (an agent naming the role `operator` is still an agent) and approval (a
+    reference written in a request or a document yields `approval_not_recognised`).
+  - `policy/bridge.py`, `policy/services.py`: the boundary helpers (`enforce_tool_call`,
+    `enforce_fetch`, `enforce_path`, `gate_claim_review`, `gate_evidence_promotion`,
+    `gate_model_promotion`, `gate_hpc_submission`, `gate_locked_test`, …). Each builds a typed
+    request, records the decision and raises the typed refusal; a surface that cannot reach
+    the engine fails closed.
+  - `policy/network.py`: egress allowlist matched on a label boundary, SSRF refusal for
+    loopback/private/link-local/cloud-metadata addresses (judged before the allowlist), DNS
+    resolution checked for hostnames, and redirect chains revalidated hop by hop.
+  - `policy/workspace.py`: `WorkspaceSandbox` (session-confined paths; absolute paths, `..`,
+    symlink escapes, `.git` and credential-shaped names refused; writes limited to
+    `artifacts/`, `reports/`, `dossiers/`, `notes/`) and `RunnerRegistry` (registered
+    fixed-argument runners; no shell strings, no unknown parameters, no arbitrary commands).
+  - `policy/untrusted.py`: one implementation of "retrieved content is data". Instruction
+    shapes are reported, invisible carriers (HTML comments, script/style bodies, hidden
+    elements, data URIs, zero-width/bidi characters, control bytes) are stripped from the copy
+    that enters context, and the block is labelled `<untrusted_source_data … trust="untrusted"
+    findings="…">`. Visible text is kept so an attempt stays visible to a reviewer.
+  - `policy/audit.py`: append-only, hash-chained decision log
+    (`<data_dir>/derived/policy/decisions.jsonl`), redacted free text and payload digests
+    only. `verify()` reports the first broken record; nothing is ever repaired silently.
+- **Enforcement at the real boundaries**: `mcp.policy.authorize` asks the engine first (a
+  denial there cannot be outvoted by a grant, scope or approval) and fails closed;
+  `harness.policy.HarnessPolicy.decide` consults it before the run's own step-approval
+  shortcut; `research.governance.review_claim` / `apply_claim` / `promote_model_manual`
+  gate themselves (with a principal derived from the caller); the HPC submission service
+  records an approval decision or a budget decision before anything is queued;
+  `agent_harness.context.wrap_untrusted` and `harness.tools.wrap_untrusted` now neutralise
+  hidden carriers and name injection findings.
+- **Operator surfaces**: `enzyme-x policy rules | decisions | verify | check`, and
+  `GET /api/v1/policy`, `/api/v1/policy/decisions`, `/api/v1/policy/audit`. There is
+  deliberately no endpoint that evaluates an arbitrary request: a client that could post
+  principals and actions could mint "allow" records.
+- `docs/policy/POLICY_AND_SECURITY.md`, settings block `ENZYME_X_POLICY_*` in
+  `config.py` and `.env.example`.
+- Tests: `tests/unit/test_policy_layer.py` (76 adversarial/behavioural cases) and
+  `tests/integration/test_policy_enforcement.py` (18 cases across the MCP executor, harness
+  toolset, governance service, HPC service, API and CLI). Suite: 1216 passed, 12 skipped.
+
+### Changed
+- **A harness run can no longer review evidence.** `evidence.review_claim` requires a human
+  principal, so an agent step is `blocked` with `central_policy:trusted_write_denied` and the
+  run fails closed; the human reviews through
+  `POST /api/v1/research/claims/{id}/review` (`enzyme-x research claim review`) and a run may
+  then apply the approved claim. `tests/unit/test_harness_service.py`,
+  `tests/unit/test_harness_langgraph.py` and `tests/integration/test_harness_api_cli.py` were
+  updated to assert the refusal and the human path.
+- `review_claim`, `apply_claim` and `promote_model_manual` accept an explicit `principal`
+  (default: an operator, because first-party callers are human surfaces; agent-facing
+  surfaces pass an agent principal and are refused).
+- `Rule` gained `extra_capabilities` and `allowed_services` (an action reachable through a
+  named proposal service, or through more than one transport capability).
+
 ## [Unreleased] — Milestone 10: autonomous research workflows
 
 ### Added

@@ -95,6 +95,7 @@ from enzyme_x.hpc.operations.workloads import (
 )
 from enzyme_x.hpc.operations.workloads import catalogue as workload_catalogue
 from enzyme_x.hpc.scheduler import LocalScheduler, Scheduler, SlurmScheduler
+from enzyme_x.policy.semantics import PrincipalKind
 
 HPC_OPERATIONS_VERSION = "8.0.0"
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
@@ -481,6 +482,49 @@ class HpcOperationsService:
             },
         )
 
+    # -- central policy ---------------------------------------------------------
+    def _policy_gate(self, workload: str, estimate: Any, decision: SubmissionDecision) -> None:
+        """Ask the central policy layer, after the local submission gate said yes.
+
+        A named approval makes this an approval-gated external submission; work allowed by
+        the operator's own thresholds is governed as budget-controlled local compute. Either
+        way the spend must fit the deployment caps, and the decision is recorded.
+        """
+
+        from enzyme_x.policy.contracts import Principal
+        from enzyme_x.policy.semantics import PolicyError
+        from enzyme_x.policy.services import gate_compute, gate_hpc_submission
+
+        record: ApprovalRecord | None = decision.approval_record
+        minutes = float(getattr(estimate, "walltime_minutes", 0.0) or 0.0)
+        try:
+            if record is not None:
+                reference = record.reference or record.step_key
+                principal = Principal(
+                    principal_id=record.approver,
+                    kind=PrincipalKind.HUMAN,
+                    role="operator",
+                    authenticated=True,
+                    approvals=frozenset({f"hpc.submit:{reference}"}),
+                )
+                gate_hpc_submission(
+                    principal,
+                    job_key=workload,
+                    approval_id=f"hpc.submit:{reference}",
+                    compute_minutes=minutes,
+                    payload={"workload": workload, "scheduler": decision.scheduler},
+                )
+            else:
+                gate_compute(
+                    Principal.agent("hpc", session_id=None),
+                    action="compute.local",
+                    minutes=minutes,
+                    resource=workload,
+                    payload={"workload": workload, "scheduler": decision.scheduler},
+                )
+        except PolicyError as exc:
+            raise HpcOperationError(f"policy refused the submission: {exc.message}") from exc
+
     # -- submission -------------------------------------------------------------
     def submit_job(
         self,
@@ -530,6 +574,7 @@ class HpcOperationsService:
             )
         if not decision.allowed:
             raise HpcOperationError("this submission was denied: " + "; ".join(decision.reasons))
+        self._policy_gate(definition.key, estimate, decision)
         ledger = self.ledger(session_id=session_id)
         session_check = session_budget_check(self.session, session_id)
         enforce_budget(

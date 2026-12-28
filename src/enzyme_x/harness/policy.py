@@ -65,6 +65,9 @@ class HarnessPolicy:
     allow_network: bool = True
     budget: HarnessBudget = field(default_factory=HarnessBudget)
     max_approvals_per_run: int = 25
+    central_enforced: bool = True
+    """Whether the central policy layer may deny a step. Set false only by a dry-run
+    operator configuration; it never widens the harness's own risk rules."""
 
     @classmethod
     def from_settings(
@@ -121,6 +124,7 @@ class HarnessPolicy:
                 overrides.get("max_approvals_per_run")
                 or getattr(settings, "harness_max_approvals_per_run", 25)
             ),
+            central_enforced=bool(getattr(settings, "policy_enforce", True)),
         )
 
     def decide(
@@ -137,6 +141,12 @@ class HarnessPolicy:
             return PolicyDecision(GateDecision.DENY, "tool_not_in_allowlist")
         if spec.network and not self.allow_network:
             return PolicyDecision(GateDecision.DENY, "network_tools_disabled")
+        # An MCP caller has already asked the engine with the real principal; asking again
+        # here would re-ask as an anonymous harness run and deny a human's own action.
+        if not getattr(spec, "central_checked", False):
+            central = self._central_denial(spec, step_key=step_key)
+            if central is not None:
+                return central
         if spec.risk in self.approval_risks:
             requirement = f"egir_decision:{step_key}"
             if step_key in approved_steps:
@@ -150,6 +160,41 @@ class HarnessPolicy:
             return PolicyDecision(GateDecision.ALLOW, "risk_allowed")
         return PolicyDecision(GateDecision.DENY, f"risk_not_allowed:{spec.risk.value}")
 
+    def _central_denial(
+        self, spec: ToolSpec, *, step_key: str, session_id: str | None = None
+    ) -> PolicyDecision | None:
+        """Ask the central policy layer; it may deny, it may never widen this policy.
+
+        A run's step-keyed approval is an approval to *do this step*, not permission to use a
+        tool an agent is not allowed to use at all (evidence review, locked-test changes,
+        destructive database work, package installation).
+        """
+
+        from enzyme_x.policy.bridge import engine_denial_for_tool
+        from enzyme_x.policy.semantics import as_gate
+
+        try:
+            verdict = engine_denial_for_tool(
+                spec.name,
+                risk=spec.risk,
+                network=bool(getattr(spec, "network", False)),
+                session_id=session_id,
+                service=str(getattr(spec, "service", "") or ""),
+            )
+        except Exception as exc:  # noqa: BLE001 - a guard that breaks must not allow
+            return PolicyDecision(
+                GateDecision.DENY,
+                f"policy_engine_unavailable:{exc}",
+                ("policy_engine_unavailable",),
+            )
+        if verdict is None or not self.central_enforced:
+            return None
+        return PolicyDecision(
+            as_gate(verdict),
+            f"central_policy:{verdict.reason.value}",
+            tuple(verdict.requirements),
+        )
+
     def describe(self) -> dict[str, Any]:
         return {
             "allowed_risks": sorted(r.value for r in self.allowed_risks),
@@ -161,6 +206,7 @@ class HarnessPolicy:
             "allow_network": self.allow_network,
             "budget": self.budget.model_dump(mode="json"),
             "max_approvals_per_run": self.max_approvals_per_run,
+            "central_enforced": self.central_enforced,
         }
 
 

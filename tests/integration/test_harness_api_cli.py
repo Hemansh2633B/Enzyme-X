@@ -68,7 +68,17 @@ def test_api_run_lifecycle(client, egir_session, staged_claim, db) -> None:
     assert db.get(CandidateClaim, staged_claim.id).status == "verified"
 
 
-def test_api_approval_flow(client, egir_session, staged_claim, db) -> None:
+def test_api_refuses_agent_review_then_a_human_unblocks_the_apply(
+    client, egir_session, staged_claim, db
+) -> None:
+    """A harness run is an agent: it may apply an approved claim, never approve one.
+
+    Before Milestone 11 the run's own step approval stood in for a reviewer. It no longer
+    does: the policy layer refuses ``evidence.review_claim`` for an agent, the run fails
+    closed, and the claim is left untouched. The human reviews through the governance route,
+    and only then can a run apply it.
+    """
+
     created = client.post(
         "/api/v1/harness/runs",
         json={
@@ -94,26 +104,49 @@ def test_api_approval_flow(client, egir_session, staged_claim, db) -> None:
         },
     )
     run_id = created.json()["run_id"]
-    paused = client.post(f"/api/v1/harness/runs/{run_id}/execute").json()
-    assert paused["state"] == HarnessRunState.AWAITING_APPROVAL.value
-    assert paused["pending_step"] == "review"
+    blocked = client.post(f"/api/v1/harness/runs/{run_id}/execute").json()
+    assert blocked["state"] != HarnessRunState.COMPLETED.value
+    detail = client.get(f"/api/v1/harness/runs/{run_id}").text
+    assert "trusted_write_denied" in detail
     assert db.query(Experiment).count() == 0
+    db.expire_all()
+    assert db.get(CandidateClaim, staged_claim.id).status != "approved"
 
-    approved = client.post(
-        f"/api/v1/harness/runs/{run_id}/steps/review/approve",
-        json={"actor": "curator", "rationale": "verified + eligible"},
+    reviewed = client.post(
+        f"/api/v1/research/claims/{staged_claim.id}/review",
+        json={
+            "reviewer": "reviewer-a",
+            "action": "accepted",
+            "rationale": "checked against the source table",
+        },
     )
-    assert approved.status_code == 200, approved.text
-    paused = client.post(f"/api/v1/harness/runs/{run_id}/resume").json()
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["new_status"] == "approved"
+
+    second = client.post(
+        "/api/v1/harness/runs",
+        json={
+            "session_id": egir_session.id,
+            "objective": "Apply the human-approved claim",
+            "steps": [
+                {
+                    "step_key": "apply",
+                    "tool": "evidence.apply_claim",
+                    "arguments": {"claim_id": staged_claim.id},
+                }
+            ],
+        },
+    )
+    second_id = second.json()["run_id"]
+    paused = client.post(f"/api/v1/harness/runs/{second_id}/execute").json()
     assert paused["state"] == HarnessRunState.AWAITING_APPROVAL.value
     assert paused["pending_step"] == "apply"
-
     approved = client.post(
-        f"/api/v1/harness/runs/{run_id}/steps/apply/approve",
+        f"/api/v1/harness/runs/{second_id}/steps/apply/approve",
         json={"actor": "curator", "rationale": "apply the verified claim"},
     )
     assert approved.status_code == 200, approved.text
-    promoted = client.post(f"/api/v1/harness/runs/{run_id}/resume").json()
+    promoted = client.post(f"/api/v1/harness/runs/{second_id}/resume").json()
     assert promoted["state"] == HarnessRunState.COMPLETED.value
     db.expire_all()
     assert db.query(Experiment).count() == 1

@@ -428,6 +428,10 @@ and corpus-scale SQL aggregations for dashboard statistics.
 - Autonomous research workflows (Milestone 10): `docs/workflow/AUTONOMOUS_RESEARCH_WORKFLOWS.md`
   (the sixteen phases, the ten workflows, budgets, stop semantics, approvals, the
   dossier contract).
+- Policy and security layer (Milestone 11): `docs/policy/POLICY_AND_SECURITY.md`
+  (the rule table, the boundaries that consult it, prompt-injection handling, SSRF
+  and workspace confinement, registered runners, the append-only decision log, and
+  the operating commands `enzyme-x policy …`).
 
 ## Contributing
 
