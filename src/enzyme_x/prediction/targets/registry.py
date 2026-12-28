@@ -7,10 +7,19 @@ never merged across targets. The registry is code-defined (single source
 of truth) and mirrored into the `prediction_targets` table by the service.
 
 Endpoint mapping policy (auditable, in order):
-1. Exact match against a target's normalized alias list.
+1. Exact match against an *enabled* target's normalized alias list.
 2. Documented contains-rules (mass+loss → pet_mass_loss; tpa+conc/release
-   → tpa_release; mhet+conc/release → mhet_release).
+   → tpa_release; mhet+conc/release → mhet_release; tpa+mhet **with an
+   explicit sum marker** → aromatic_release_total).
 3. Otherwise unmapped → excluded with reason (never guessed).
+
+WP2 added `aromatic_release_total` (a *new* target, never merged into
+`tpa_release`/`mhet_release`): an endpoint that mentions both products is only
+eligible when the endpoint itself says it is a sum ("total", "sum", "+",
+"aromatic"). An endpoint that merely mentions both stays
+`ambiguous_endpoint_tpa_and_mhet` — recovering those needs the row-level
+check that both components are reported separately
+(`docs/science/WP2_ENDPOINT_RECOVERY_REPORT.md`).
 """
 
 from __future__ import annotations
@@ -69,6 +78,9 @@ TARGET_REGISTRY: dict[str, TargetDefinition] = {
             "mass loss",
             "weight_loss_percent",
             "weight loss %",
+            "weight_loss",
+            "conversion_percent",
+            "conversion %",
             "pet_mass_loss",
         ],
         eligibility_notes=(
@@ -152,6 +164,92 @@ TARGET_REGISTRY: dict[str, TargetDefinition] = {
             "MHETase-type activity and reaction duration."
         ),
     ),
+    # -- WP2: new governed targets. Registered separately; never merged. ------------------
+    "aromatic_release_total": _pet_target(
+        id="aromatic_release_total",
+        name="Total aromatic product release (TPA + MHET [+ BHET])",
+        description=(
+            "Sum of the molar amounts of the aromatic hydrolysis products released from PET "
+            "polymer (terephthalic acid + mono(2-hydroxyethyl) terephthalate [+ bis(2-"
+            "hydroxyethyl) terephthalate]), expressed as a molar concentration. Only used where "
+            "the source reports the components or states that the endpoint is a sum."
+        ),
+        dimension="molar_concentration",
+        canonical_unit="mM",
+        supported_units=["M", "mM", "uM", "µM", "nM", "mmol/L", "umol/L", "umol/mL"],
+        permitted_transformations=["identity", "log1p"],
+        endpoint_aliases=[
+            "total_aromatic_release",
+            "total aromatic release",
+            "tpa+mhet",
+            "tpa + mhet",
+            "tpa_mhet_sum",
+            "sum of tpa and mhet",
+            "total aromatic products",
+            "aromatic_products_total",
+        ],
+        eligibility_notes=(
+            "Eligible only when the endpoint is explicitly a sum (alias, or the words total/"
+            "sum/'+' alongside both product names) AND the row's unit is molar. An endpoint that "
+            "merely mentions TPA and MHET stays excluded as ambiguous: the two products have "
+            "different molar masses and an unstated mixture cannot be summed without inventing "
+            "weights."
+        ),
+        scientific_interpretation=(
+            "Total ester-bond hydrolysis of the polymer backbone, robust to the TPA/MHET split "
+            "being set by sampling time and MHETase-type follow-on activity."
+        ),
+        limitations=(
+            "Mixing studies that report TPA only, MHET only and the sum makes the target's "
+            "denominator vary by publication; report the component coverage per row and never "
+            "impute a missing component as zero."
+        ),
+    ),
+    # Registered for the PAZy endpoint survey but NOT enabled: no real PAZy endpoint string for
+    # these has been audited in this checkout (no corpus). Enabling them is a decision that
+    # follows `enzyme-x prediction data endpoint-audit` on a host with the database.
+    "melting_temperature": _pet_target(
+        id="melting_temperature",
+        name="Melting temperature (Tm)",
+        description=(
+            "Apparent melting temperature of the enzyme under the reported conditions, in °C "
+            "(auxiliary endpoint; not a PET-degradation measurement)."
+        ),
+        dimension="temperature",
+        canonical_unit="C",
+        supported_units=["C", "°C", "K"],
+        permitted_transformations=["identity"],
+        endpoint_aliases=["tm", "t_m", "melting_temperature", "melting temperature"],
+        eligibility_notes=(
+            "Disabled: registered so the endpoint audit can recognise the strings, but no PAZy "
+            "endpoint has been audited against it yet. Enabling requires the audit output."
+        ),
+        scientific_interpretation=(
+            "Thermostability proxy; assay conditions (buffer, pH, dye) differ."
+        ),
+        limitations=(
+            "Auxiliary endpoint; Tm is not activity and must never be a PET-degradation label."
+        ),
+        enabled=False,
+    ),
+    "optimal_temperature": _pet_target(
+        id="optimal_temperature",
+        name="Optimum temperature (Topt)",
+        description="Temperature of maximum reported activity under the assay's own conditions.",
+        dimension="temperature",
+        canonical_unit="C",
+        supported_units=["C", "°C", "K"],
+        permitted_transformations=["identity"],
+        endpoint_aliases=["topt", "t_opt", "optimal_temperature", "temperature_optimum"],
+        eligibility_notes=(
+            "Disabled for the same reason as melting_temperature: no audited endpoint strings."
+        ),
+        scientific_interpretation=(
+            "Assay-dependent optimum, defined on the study's own temperature grid."
+        ),
+        limitations="Auxiliary endpoint; grid resolution differs per study.",
+        enabled=False,
+    ),
 }
 
 
@@ -179,6 +277,8 @@ def map_endpoint(
         return None, "missing_endpoint"
     # 1. Exact alias match.
     for target in TARGET_REGISTRY.values():
+        if not target.enabled:
+            continue
         aliases = {normalize_endpoint(a) for a in target.endpoint_aliases}
         if normalized in aliases:
             return _check_eligibility(target, substrate_abbreviation, material_category)
@@ -186,10 +286,19 @@ def map_endpoint(
     has_tpa = "tpa" in normalized or "terephthalic" in normalized
     has_mhet = "mhet" in normalized
     has_mass_loss = "mass" in normalized and "loss" in normalized
-    if has_tpa and has_mhet:
-        return None, "ambiguous_endpoint_tpa_and_mhet"
+    # A sum must be *stated*: "total", "sum", "+", or the aromatic-products wording.
+    has_sum_marker = (
+        "total" in normalized
+        or "sum" in normalized
+        or "+" in normalized
+        or "aromatic" in normalized
+    )
     target_id: str | None = None
-    if has_mass_loss:
+    if has_tpa and has_mhet:
+        if not has_sum_marker:
+            return None, "ambiguous_endpoint_tpa_and_mhet"
+        target_id = "aromatic_release_total"
+    elif has_mass_loss:
         target_id = "pet_mass_loss"
     elif has_tpa and ("conc" in normalized or "release" in normalized):
         target_id = "tpa_release"

@@ -4,6 +4,32 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — WP2 endpoint recovery
+
+### Added
+- **`enzyme-x prediction data endpoint-audit`** (`prediction.data.endpoint_audit`): per endpoint
+  string → records, proteins, publications, unit dimension, convertibility, current mapping/reason,
+  and an *advisory* proposal with the requirement to satisfy. Ran on an empty database it reports
+  zero records instead of an empty pass; on a synthetic corpus modelled on the four discarded PAZy
+  classes it produces the recovery table (`docs/science/WP2_ENDPOINT_RECOVERY_REPORT.md`).
+- **Named unit dimensions** (`prediction.data.units.classify`): `µmol/mL` now converts to mM
+  (1.0); `mmol/mol enzyme`, `mg TAeq h^-1 mg enzyme^-1` and bare `mg` are classified as
+  `molar_per_enzyme_amount`, `mass_rate_per_enzyme_mass` and `mass_unspecified` and refused with
+  `non_convertible_unit:<unit>` — named, never converted into a concentration.
+- **New governed target `aromatic_release_total`** (TPA + MHET sum, canonical mM) for endpoints that
+  *state* a sum; `melting_temperature` and `optimal_temperature` registered but **disabled** pending
+  the real endpoint audit; `pet_mass_loss` gains `weight_loss`/`conversion %` aliases. Nothing is
+  merged into `tpa_release`/`mhet_release`; a bare "TPA and MHET …" endpoint stays ambiguous.
+- **`prediction.data.relative_activity`**: value / reference value per publication+assay+condition
+  block, reference resolved by sequence identity (never by name), with named refusals
+  (`no_reference_in_block`, `ambiguous_reference_value`, `zero_reference_value`). The reference list
+  is configuration (`ENZYME_X_RELATIVE_ACTIVITY_REFERENCES`) and ships empty.
+- Protocol: `docs/science/PROTOCOL_endpoint_recovery.md`.
+
+### Changed
+- `scripts/multimodal_ablation.py` evaluates **enabled** targets only (disabled ones are registered
+  for the audit and would fail a build by design).
+
 ## [Unreleased] — WP1 reproducibility
 
 ### Added

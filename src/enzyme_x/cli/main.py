@@ -3247,6 +3247,31 @@ def prediction_data_build(
     console.print_json(data=summary)
 
 
+@prediction_data_app.command("endpoint-audit")
+@_guard_prediction
+def prediction_data_endpoint_audit(
+    out: str | None = typer.Option(None, "--out", help="Write the report JSON here."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+    limit: int = typer.Option(40, "--limit", help="Rows shown in the text table."),
+) -> None:
+    """Audit stored experiments by endpoint string, dimension and target (WP2)."""
+    from enzyme_x.prediction.data.endpoint_audit import audit_endpoints, render
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        report = audit_endpoints(session)
+    if out:
+        Path(out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        console.print(f"report written to {out}")
+    if as_json:
+        console.print_json(data=report)
+        return
+    typer.echo(render(report, limit=limit))
+    if out:
+        console.print(f"[dim]full table: {out}[/dim]")
+
+
 @prediction_data_app.command("export-artifacts")
 @_guard_prediction
 def prediction_data_export_artifacts(

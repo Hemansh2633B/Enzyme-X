@@ -574,6 +574,14 @@ class Settings(BaseSettings):
         default=50, description="Cap on claim candidates staged from one document."
     )
 
+    # WP2: reference enzymes for the relative-activity target. Configuration, not code: each entry
+    # is {"label": ..., "accession": ..., "sequence": ..., "notes": ...} and a row only matches by
+    # sequence identity (never by name). Ships empty — nothing is assumed about which enzyme a
+    # publication used as its reference.
+    relative_activity_references: list[dict] = Field(
+        default_factory=list,
+        description="Reference enzymes for relative_activity (label/accession/sequence).",
+    )
     prediction_min_observations: int = Field(
         default=30, description="Min aggregated observations to consider training eligible"
     )

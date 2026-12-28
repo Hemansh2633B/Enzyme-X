@@ -52,7 +52,9 @@ from enzyme_x.prediction.data.builder import load_dataset_rows  # noqa: E402
 from enzyme_x.prediction.data.conditions import CONDITION_NUMERIC_FEATURES  # noqa: E402
 from enzyme_x.prediction.features.matrix import assemble_matrix  # noqa: E402
 from enzyme_x.prediction.service import PredictionService  # noqa: E402
-from enzyme_x.prediction.targets.registry import TARGET_REGISTRY  # noqa: E402
+from enzyme_x.prediction.targets.registry import (  # noqa: E402
+    TARGET_REGISTRY,
+)
 from enzyme_x.protein_intelligence.consolidation.multimodal import fuse_groups  # noqa: E402
 
 MODELS = ("dummy_mean", "ridge", "random_forest")
@@ -238,7 +240,9 @@ def main() -> int:
         audit = audit_by_target(experiments)
         service = PredictionService(session, settings=settings)
         service.register_targets()
-        for target_key in sorted(TARGET_REGISTRY):
+        # Disabled targets are *registered* (so the endpoint audit can name and propose them)
+        # but never evaluated: building one would fail by design.
+        for target_key in sorted(key for key, target in TARGET_REGISTRY.items() if target.enabled):
             try:
                 report["targets"][target_key] = evaluate_target(
                     session, settings, target_key, audit=audit.get(target_key), service=service
