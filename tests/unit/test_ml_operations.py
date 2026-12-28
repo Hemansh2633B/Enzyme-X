@@ -716,7 +716,7 @@ def test_ml_tools_are_tiered_and_complete() -> None:
     read_tools = {tool.name for tool in read.tools() if tool.server == "ml"}
     assert read_tools == READ_ONLY_ML_TOOLS
     assert not read_tools & COMPUTE_ML_TOOLS
-    assert len(read.servers()) == 8
+    assert len(read.servers()) == 9
 
     compute = build_registry(ServerOptions(include_compute_tools=True))
     compute_tools = {tool.name for tool in compute.tools() if tool.server == "ml"}

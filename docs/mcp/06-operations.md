@@ -54,6 +54,16 @@ disabled: set …") is informational.
 | `ENZYME_X_ML_MIN_SEEDS_FOR_SELECTION` | `3` | seeds required before a selection claim |
 | `ENZYME_X_ML_LOCKED_TEST_ENABLED` | `false` | operator switch for locked-test evaluation (never implied by a request) |
 | `ENZYME_X_ML_OPERATIONS_DIR` | `<data>/artifacts/ml_operations` | ML report/artefact root |
+| `ENZYME_X_WORKFORCE_OPERATIONS_DIR` | `<data>/workforce` | runs, DAGs, memory, ledger, skills and checkpoints |
+| `ENZYME_X_WORKFORCE_REQUIRE_APPROVAL_FOR_RUN` | `true` | a worker run needs a named human approver |
+| `ENZYME_X_WORKFORCE_MAX_TASKS` | `12` | hard cap on delegated tasks per run |
+| `ENZYME_X_WORKFORCE_CONTEXT_MAX_BYTES` | `24000` | context budget for one worker task |
+| `ENZYME_X_WORKFORCE_ALLOW_LLM` | `false` | allow an LLM-backed worker executor (off: deterministic workers) |
+| `ENZYME_X_WORKFORCE_MEMORY_ALLOW_DELETE` | `false` | allow deleting memory records (off: supersede instead) |
+| `ENZYME_X_WORKFORCE_MEMORY_REQUIRE_REASON` | `true` | a deletion needs a written reason |
+| `ENZYME_X_WORKFORCE_MEMORY_RETENTION_DAYS` | unset | retention window for superseded records |
+| `ENZYME_X_WORKFORCE_MEMORY_MAX_RECORDS` | `5000` | per-project memory cap (proposals are pruned first) |
+| `ENZYME_X_WORKFORCE_MEMORY_CONFIDENCE_THRESHOLD` | `0.5` | below this, a model summary cannot be promoted |
 | `ENZYME_X_HPC_AGENT_REQUIRE_APPROVAL` | `true` | a recorded human approver is required for expensive/GPU/queue submissions |
 | `ENZYME_X_HPC_AGENT_AUTO_APPROVE_CPU_HOURS` | `0.5` | CPU-hours below which a small CPU-only run needs no approver |
 | `ENZYME_X_HPC_AGENT_AUTO_APPROVE_GPU_WORKLOADS` | `false` | let GPU runs skip approval (not advised) |

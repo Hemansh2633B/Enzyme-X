@@ -2523,6 +2523,357 @@ def _refused(exc: Exception) -> None:
     raise typer.Exit(code=1)
 
 
+# -- Specialist research workforce (Milestone 9) ------------------------------
+workforce_app = typer.Typer(
+    help=(
+        "Plan, delegate, critique and synthesise a research objective across the eight "
+        "specialist roles. Planning and reading are free; executing needs a named approver."
+    )
+)
+app.add_typer(workforce_app, name="workforce")
+
+
+def _workforce_service():  # type: ignore[no-untyped-def]
+    """Service wired to the live MCP executor, so worker calls are audited and gated."""
+
+    from enzyme_x.mcp.services_workforce import McpToolGateway
+    from enzyme_x.workforce.service import WorkforceConfig, WorkforceService
+
+    settings = _settings()
+    registry = _mcp_registry()
+    executor, access = _mcp_executor(registry, actor="cli-workforce", role="reviewer")
+    return WorkforceService(
+        WorkforceConfig.from_settings(settings),
+        gateway=McpToolGateway(executor, access),
+        registry=registry,
+    )
+
+
+def _workforce_fail(exc: Exception) -> None:
+    reason = getattr(exc, "reason", type(exc).__name__)
+    _fail(f"{reason}: {exc}")
+    raise typer.Exit(code=1)
+
+
+@workforce_app.command("roles")
+def workforce_roles(
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Show the eight roles, their bounded tools, schemas and evaluation tests."""
+    roster = _workforce_service().roster()
+    if json_output:
+        _emit_payload(roster)
+        return
+    table = Table(title="Enzyme-X specialist roles")
+    for column in ("Role", "Responsibility", "Tools", "Schema", "May approve"):
+        table.add_column(column, overflow="fold")
+    for role in roster["roles"]:
+        table.add_row(
+            role["role"],
+            role["responsibility"],
+            str(len(role["tools"])),
+            role["output_schema"],
+            "no",
+        )
+    console.print(table)
+    console.print(
+        "[dim]Every role is bounded and none may approve. Runs execute sequentially in DAG "
+        "order; parallel groups describe safety, not speed.[/dim]"
+    )
+
+
+@workforce_app.command("plan")
+def workforce_plan_command(
+    objective: str = typer.Argument(..., help="The research objective."),
+    target: str | None = typer.Option(None, "--target", help="Endpoint or target key."),
+    protein: str | None = typer.Option(None, "--protein", help="Protein identifier."),
+    dataset: str | None = typer.Option(None, "--dataset", help="Dataset version id."),
+    workload: str | None = typer.Option(None, "--workload", help="Registered HPC workload."),
+    items: int = typer.Option(10, "--items"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Decompose the objective into delegations without executing anything."""
+    from enzyme_x.workforce.delegation import plan_parallel_groups, plan_summary
+
+    service = _workforce_service()
+    try:
+        plan = service.plan(
+            objective,
+            target_key=target,
+            protein=protein,
+            dataset_id=dataset,
+            workload=workload,
+            items=items,
+        )
+    except Exception as exc:  # noqa: BLE001 - a refusal is reported, not hidden
+        _workforce_fail(exc)
+        return
+    summary = plan_summary(plan, plan_parallel_groups(plan.delegations))
+    if json_output:
+        _emit_payload(summary)
+        return
+    console.print(f"[bold]Run {summary['run_id']}[/bold]: {summary['objective']}")
+    for delegation in plan.delegations:
+        console.print(
+            f"  {delegation.task_id} [{delegation.role.value}] -> {delegation.output_schema}"
+        )
+    console.print(f"Parallel groups: {summary['groups']} (max {summary['max_parallel']})")
+    for item in summary["serialised"]:
+        console.print(f"  serialised: {item}")
+    for item in summary["skipped_roles"]:
+        console.print(f"  [dim]skipped: {item}[/dim]")
+
+
+@workforce_app.command("run")
+def workforce_run_command(
+    objective: str = typer.Argument(..., help="The research objective."),
+    approval: str = typer.Option(..., "--approver", help="Named human approving the run."),
+    target: str | None = typer.Option(None, "--target"),
+    protein: str | None = typer.Option(None, "--protein"),
+    dataset: str | None = typer.Option(None, "--dataset"),
+    workload: str | None = typer.Option(None, "--workload"),
+    items: int = typer.Option(10, "--items"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Execute a run: delegate, execute, critique and synthesise."""
+    service = _workforce_service()
+    try:
+        record = service.run(
+            objective,
+            approval=approval,
+            target_key=target,
+            protein=protein,
+            dataset_id=dataset,
+            workload=workload,
+            items=items,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _workforce_fail(exc)
+        return
+    if json_output:
+        _emit_payload(
+            {
+                "run": json.loads(record.model_dump_json()),
+                "synthesis": json.loads(record.synthesis.model_dump_json())
+                if record.synthesis
+                else None,
+            }
+        )
+        return
+    _print_workforce_run(record)
+
+
+@workforce_app.command("status")
+def workforce_status_command(
+    run_id: str = typer.Argument(...),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Show one run's state, tasks, approvals and critique verdict."""
+    try:
+        record = _workforce_service().view(run_id)
+    except Exception as exc:  # noqa: BLE001
+        _workforce_fail(exc)
+        return
+    if json_output:
+        _emit_payload(json.loads(record.model_dump_json()))
+        return
+    _print_workforce_run(record)
+
+
+@workforce_app.command("resume")
+def workforce_resume_command(run_id: str = typer.Argument(...)) -> None:
+    """Continue a paused run without repeating completed tasks."""
+    try:
+        record = _workforce_service().resume(run_id)
+    except Exception as exc:  # noqa: BLE001
+        _workforce_fail(exc)
+        return
+    _print_workforce_run(record)
+
+
+@workforce_app.command("cancel")
+def workforce_cancel_command(
+    run_id: str = typer.Argument(...),
+    reason: str = typer.Option("", "--reason"),
+    actor: str = typer.Option("operator", "--actor"),
+) -> None:
+    """Stop starting new tasks; completed work stays on the record."""
+    try:
+        record = _workforce_service().cancel(run_id, reason=reason, actor=actor)
+    except Exception as exc:  # noqa: BLE001
+        _workforce_fail(exc)
+        return
+    _print_workforce_run(record)
+
+
+@workforce_app.command("reports")
+def workforce_reports_command(
+    run_id: str = typer.Argument(...),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Print every worker report: answer, evidence, limitations and confidence."""
+    try:
+        reports = _workforce_service().reports(run_id)
+    except Exception as exc:  # noqa: BLE001
+        _workforce_fail(exc)
+        return
+    if json_output:
+        _emit_payload({"reports": [json.loads(report.model_dump_json()) for report in reports]})
+        return
+    for report in reports:
+        console.print(f"[bold]{report.task_id}[/bold] ({report.role.value}) {report.status.value}")
+        console.print(f"  {report.answer}")
+        console.print(
+            f"  confidence {report.confidence:.2f} ({report.confidence_source}); "
+            f"evidence {', '.join(report.evidence_ids) or 'none'}; "
+            f"executions {', '.join(report.tool_execution_ids) or 'none'}"
+        )
+        for limitation in report.limitations:
+            console.print(f"  [yellow]limitation:[/yellow] {limitation}")
+        if report.recommended_next_action:
+            console.print(f"  next: {report.recommended_next_action}")
+
+
+@workforce_app.command("synthesis")
+def workforce_synthesis_command(
+    run_id: str = typer.Argument(...),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Print the synthesis with its evidence, contradictions and open questions."""
+    try:
+        synthesis = _workforce_service().synthesis(run_id)
+    except Exception as exc:  # noqa: BLE001
+        _workforce_fail(exc)
+        return
+    if synthesis is None:
+        _fail("this run has no synthesis yet")
+        raise typer.Exit(code=1)
+    if json_output:
+        _emit_payload(json.loads(synthesis.model_dump_json()))
+        return
+    for claim in synthesis.claims:
+        console.print(f"- [{claim.claim_class}] {claim.statement}")
+        console.print(
+            f"  evidence {', '.join(claim.evidence_ids) or 'none'} | "
+            f"support {', '.join(claim.support)} | confidence {claim.confidence:.2f}"
+        )
+    console.print(
+        f"contradictions: {', '.join(synthesis.contradictions) or 'none'} | "
+        f"open questions: {', '.join(synthesis.open_questions) or 'none'}"
+    )
+    for item in synthesis.not_done:
+        console.print(f"[yellow]not done:[/yellow] {item}")
+    console.print(f"confidence {synthesis.confidence:.2f} ({synthesis.confidence_basis})")
+
+
+@workforce_app.command("critique")
+def workforce_critique_command(
+    run_id: str = typer.Argument(...),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Print the independent audit of a run."""
+    try:
+        critique = _workforce_service().view(run_id).critique
+    except Exception as exc:  # noqa: BLE001
+        _workforce_fail(exc)
+        return
+    if critique is None:
+        _fail("this run has no critique yet")
+        raise typer.Exit(code=1)
+    if json_output:
+        _emit_payload(json.loads(critique.model_dump_json()))
+        return
+    console.print(f"verdict: [bold]{critique.verdict}[/bold]")
+    for finding in critique.findings:
+        console.print(
+            f"- [{finding.severity}] {finding.code}: {finding.subject} — {finding.message}"
+        )
+    for item in critique.blocking:
+        console.print(f"[red]blocking:[/red] {item}")
+
+
+@workforce_app.command("memory")
+def workforce_memory_command(
+    search: str | None = typer.Option(None, "--search", help="Substring of the statement."),
+    protein: str | None = typer.Option(None, "--protein"),
+    target: str | None = typer.Option(None, "--target"),
+    fact_key: str | None = typer.Option(None, "--fact-key"),
+    contradictions: bool = typer.Option(False, "--contradictions", help="List contradictions."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Search project research memory, or list the contradictions it holds."""
+    service = _workforce_service()
+    if contradictions:
+        groups = service.contradictions()
+        if json_output:
+            _emit_payload(groups)
+            return
+        if not groups:
+            console.print("no contradictions on record")
+            return
+        for group in groups:
+            console.print(f"[bold]{group['fact_key']}[/bold]")
+            for position in group["positions"]:
+                console.print(
+                    f"  - {position['statement']} "
+                    f"({position.get('value')} {position.get('unit') or ''}) "
+                    f"[dim]{position['status']}[/dim] {position['evidence_ids']}"
+                )
+        return
+    keys = {
+        name: value
+        for name, value in {"protein": protein, "target": target, "fact_key": fact_key}.items()
+        if value
+    }
+    records = service.memory_search(keys=keys, text=search)
+    if json_output:
+        _emit_payload({"records": [json.loads(record.model_dump_json()) for record in records]})
+        return
+    if not records:
+        console.print("no memory records matched")
+        return
+    for record in records:
+        console.print(
+            f"- [{record.status.value}] {record.record_id}: {record.statement} "
+            f"[dim]evidence {record.evidence_ids or 'none'} run {record.run_id or 'none'}[/dim]"
+        )
+
+
+@workforce_app.command("approve-memory")
+def workforce_approve_memory_command(
+    record_id: str = typer.Argument(...),
+    approver: str = typer.Option(..., "--approver", help="Named human approving the record."),
+    note: str = typer.Option("", "--note"),
+) -> None:
+    """Promote a proposed fact to reviewed memory (never by its producer)."""
+    try:
+        view = _workforce_service().approve_memory(record_id, approver=approver, note=note)
+    except Exception as exc:  # noqa: BLE001
+        _workforce_fail(exc)
+        return
+    _emit_payload(json.loads(view.model_dump_json()))
+
+
+def _print_workforce_run(record) -> None:  # type: ignore[no-untyped-def]
+    console.print(f"[bold]{record.run_id}[/bold] {record.state.value}: {record.objective}")
+    for node in record.nodes:
+        console.print(f"  {node.task_id} [{node.role.value}] {node.state.value}")
+    if record.critique:
+        console.print(
+            f"critique: [bold]{record.critique.verdict}[/bold] "
+            f"({len(record.critique.findings)} findings)"
+        )
+        for item in record.critique.blocking[:5]:
+            console.print(f"  [red]blocking:[/red] {item}")
+    if record.synthesis:
+        console.print(
+            f"synthesis: {len(record.synthesis.claims)} claims, "
+            f"confidence {record.synthesis.confidence:.2f}"
+        )
+    for item in record.limitations:
+        console.print(f"  [yellow]limitation:[/yellow] {item}")
+
+
 @hpc_agent_app.command("workloads")
 def hpc_agent_workloads() -> None:
     """List the registered workload catalogue (keys, parameters, bounds, software)."""

@@ -164,3 +164,25 @@ __all__ = [
     "report_generation",
     "research_planning",
 ]
+
+
+def workforce_synthesis_review(run_id: str, objective: str = "") -> list[dict[str, Any]]:
+    """Ask a human reviewer to audit a workforce synthesis against its own evidence."""
+
+    goal = f" for objective: {_bounded(objective)}" if objective else ""
+    return [
+        {
+            "role": "user",
+            "content": (
+                f"Review the synthesis of workforce run {_bounded(run_id)}{goal}.\n\n"
+                "For every claim, open the cited evidence id or tool execution and check that "
+                "it says what the claim says. List: claims that are not supported; claims that "
+                "rest on superseded memory; contradictions the synthesis reports versus the "
+                "ones the record still holds; worker disagreements that were resolved by "
+                "evidence and whether you agree with that reading; and anything a majority of "
+                "workers asserted that no record supports. Approving a claim is your act, not "
+                "the agents': do not treat a proposal as reviewed knowledge.\n\n"
+                f"{GUARDRAILS}"
+            ),
+        }
+    ]

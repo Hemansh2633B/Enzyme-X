@@ -4,6 +4,65 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 9: specialist research workforce
+
+### Added
+- **`enzyme_x.workforce`**: a coordination layer on top of the runtime, the MCP layer and the
+  existing scientific services. It decomposes an objective, delegates bounded tasks to eight
+  specialists, critiques the outputs independently, reconciles disagreements against source
+  evidence and writes a synthesis whose claims trace to evidence ids or tool executions. It
+  adds no scheduler, no job database, no model registry and no new science.
+- **Eight roles with an explicit contract** (`workforce/roster.py`): research supervisor,
+  literature scientist, protein scientist, evidence curator, dataset scientist, ML scientist,
+  HPC scientist and a reproducibility auditor. Each declares one responsibility, what it is
+  not responsible for, a bounded concrete tool set with a risk ceiling, a strict output
+  schema, a context budget and the evaluation test that would fail if it stopped doing its
+  job. `may_approve` is a literal `False` for every role; grants are resolved against the
+  live registry and a missing tool is reported, never silently granted.
+- **Delegation rules** (`workforce/delegation.py`): a subagent exists only when the task is
+  independently useful *and* has a declared schema. Parallel groups require disjoint state
+  keys and no shared constrained resource (cluster slots, GPU hours, structure workers);
+  conflicting tasks are serialised, and a supervisor that insists on a conflicting parallel
+  pair is refused.
+- **Isolated, budgeted context** (`workforce/context.py`): per-task windows of curated memory,
+  allowed evidence ids and a bounded transcript. Missing required evidence or a budget that
+  cannot hold the caveats raises `InsufficientContextError` instead of dropping them.
+- **Three memory stores** (`workforce/memory.py`): run context with offloading that preserves
+  every id and caveat; project research memory where every record references evidence or a run
+  id, starts as a proposal, can only be promoted by a named human who is not the producer, and
+  cannot be a low-confidence model summary; and a versioned skills library that refuses
+  untested or mutated playbooks. Superseded records keep their validity window and remain
+  visible; contradictions stay in the record; deletion is off unless an operator enables it
+  with a written reason.
+- **Long-running work** (`workforce/tasks.py`, `workforce/idempotency.py`, `service.py`): the
+  task DAG and dependencies are persisted, checkpoints reuse the harness
+  `FileCheckpointStore`, resume re-opens only unfinished tasks, cancellation keeps what ran,
+  and side effects are guarded by idempotency keys (task execution, memory ingestion, HPC
+  submission) so a restart cannot duplicate a scientific write. A claimed-but-unfinished job
+  submission is reported, not re-sent.
+- **Deterministic critic** (`workforce/critique.py`): citation resolution, unprovenanced
+  results, single-seed metrics, missing baselines, unlabelled estimates, unapproved
+  submissions, unreported contradictions, stale evidence, and prompt injection reported as a
+  finding without ever being followed. A report that claims to have approved or submitted
+  something is blocked.
+- **Evidence-based reconciliation** (`workforce/reconcile.py`): disagreements are resolved by
+  inspecting the records each side cites — a minority with verified evidence wins, several
+  verified sides stay unresolved, and a vote count is recorded but never decisive.
+- **MCP surface** (`workforce` server, 16 tools) with a 10-tool read tier and a 6-tool compute
+  tier, plus the `workforce_synthesis_review` prompt. Worker tool calls go through the MCP
+  executor, so they are authorised, rate-limited and audited like any other client call, on
+  top of the worker's own grant and call budget.
+- **CLI**: `enzyme-x workforce {roles,plan,run,status,resume,cancel,reports,synthesis,critique,memory,approve-memory}`.
+- **Settings and docs**: `WORKFORCE_*` settings in `.env.example`, `docs/workforce/AGENT_WORKFORCE.md`,
+  and updates to the MCP README, tool catalogue and operations pages.
+
+### Tests
+- 122 new unit tests across nine files: role justification and grants, delegation and
+  parallel conflicts, context budgets, memory provenance/review/supersession/retention,
+  least-privilege execution and prompt injection, critique rules, evidence-based
+  reconciliation, the full acceptance flow with cancellation/resume/failure, and the MCP
+  surface.
+
 ## [Unreleased] — Milestone 8: HPC agent tools over the existing scheduler
 
 ### Added

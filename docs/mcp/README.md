@@ -60,6 +60,7 @@ enzyme-x mcp serve literature --transport streamable-http
 | `ml` | `ml.dataset_versions`, `ml.dataset_eligibility`, `ml.dataset_version`, `ml.training_catalogue`, `ml.runs`, `ml.run`, `ml.leakage_audit`, `ml.uncertainty`, `ml.domain`, `ml.compare`, `ml.planner`, `ml.research_loop`, `ml.champion`, `ml.strategy_compare`, `ml.acquisition_history`, `ml.budget` (+9 compute-tier tools: matrix, ablations, training plan/execute, locked-test freeze, replay, report export, AL benchmark, prioritise) | `enzyme-x://dataset-version/{dataset_id}` | `model_critique`, `experiment_plan_review` |
 | `hpc` | `hpc.jobs`, `hpc.job_status`, `hpc.inspect_hardware`, `hpc.inspect_readiness`, `hpc.inspect_available_tools`, `hpc.estimate_resources`, `hpc.estimate_storage`, `hpc.plan_workflow`, `hpc.stream_or_retrieve_logs`, `hpc.list_artifacts`, `hpc.retrieve_artifact`, `hpc.verify_artifact_checksum` (+4 compute-tier tools: submit, cancel, resume, reproducibility export) | — | — |
 | `evidence` | `evidence.session_summary`, `evidence.run_bundle` | `enzyme-x://session/{session_id}`, `enzyme-x://artifact/{name}` | `research_planning`, `report_generation` |
+| `workforce` | `workforce.roles`, `workforce.plan`, `workforce.status`, `workforce.runs`, `workforce.reports`, `workforce.synthesis`, `workforce.critique`, `workforce.memory_search`, `workforce.contradictions`, `workforce.skills` (+6 compute-tier tools: run, resume, cancel, propose/approve memory, approve job) | — | `workforce_synthesis_review` |
 
 The `ml` server's compute tier follows the `protein_ops` tier: it is registered only
 with `ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS` (or write tools) and covers matrix
@@ -74,7 +75,13 @@ per-user/per-session budgets and a recorded human approval; only registered work
 fixed-argument builders can run, and artifacts are checksum-verified. See
 `../hpc/AGENT_OPERATIONS.md`.
 
-Everything outside the `ml` and `hpc` compute tiers is **read-only**. That one
+The `workforce` server's compute tier executes and governs a workforce run: a run needs a
+named human approver, memory approval needs an approver who is not the record's producer, and
+job approval is recorded before a submission is attempted. Its read tier is the roster, plan,
+run views, reports, synthesis, critique, memory search and playbooks. See
+`../workforce/AGENT_WORKFORCE.md`.
+
+Everything outside the `ml`, `hpc` and `workforce` compute tiers is **read-only**. That one
 tool is a *staged write*: it lands unverified candidates and their evidence spans,
 and promotion still needs the CLI/API path where an authenticated actor and an
 EGIR approval are recorded. Writes to trusted tables, compute and submissions are

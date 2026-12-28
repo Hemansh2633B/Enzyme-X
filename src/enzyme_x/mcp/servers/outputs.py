@@ -265,3 +265,86 @@ class DesignPlanOutput(ContentModel):
     required_review_steps: list[str] = Field(default_factory=list)
     claim_class: str = "generated_hypothesis"
     limitations: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# workforce (Milestone 9)
+# ---------------------------------------------------------------------------
+
+
+class WorkforceRosterOutput(ContentModel):
+    roles: list[dict] = Field(default_factory=list)
+    grants: list[dict] = Field(default_factory=list)
+    note: str = ""
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforcePlanOutput(ContentModel):
+    run_id: str
+    objective: str
+    tasks: int = Field(ge=0)
+    roles: list[str] = Field(default_factory=list)
+    groups: list[list[str]] = Field(default_factory=list)
+    max_parallel: int = 1
+    serialised: list[str] = Field(default_factory=list)
+    conflicts: list[dict] = Field(default_factory=list)
+    skipped_roles: list[str] = Field(default_factory=list)
+    rationale: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceRunOutput(ContentModel):
+    run: dict
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceRunsOutput(ContentModel):
+    count: int = Field(ge=0)
+    items: list[dict] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceReportsOutput(ContentModel):
+    count: int = Field(ge=0)
+    items: list[dict] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceSynthesisOutput(ContentModel):
+    synthesis: dict | None = None
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceCritiqueOutput(ContentModel):
+    critique: dict | None = None
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceMemoryOutput(ContentModel):
+    count: int = Field(ge=0)
+    records: list[dict] = Field(default_factory=list)
+    contradictions: list[dict] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceContradictionsOutput(ContentModel):
+    count: int = Field(ge=0)
+    groups: list[dict] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceMemoryRecordOutput(ContentModel):
+    record: dict
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceApprovalOutput(ContentModel):
+    approval: dict
+    limitations: list[str] = Field(default_factory=list)
+
+
+class WorkforceSkillsOutput(ContentModel):
+    count: int = Field(default=0, ge=0)
+    items: list[dict] = Field(default_factory=list)
+    playbook: dict | None = None
+    limitations: list[str] = Field(default_factory=list)
