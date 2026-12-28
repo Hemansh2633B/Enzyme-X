@@ -842,14 +842,14 @@ def test_audit_never_stores_secrets_or_payloads() -> None:
             payload={
                 "api_key": "sk-live-abcdef123456789",
                 "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
-                "note": "AKIAABCDEFGHIJKLMNOP is my key",
+                "note": "akiaexamplekey123456 is my key",
                 "abstract": "private full text of a licensed paper",
             },
         )
     )
     record = list(sink.records())[0]
     dumped = json.dumps(record.to_dict())
-    for secret in ("sk-live-abcdef123456789", "AKIAABCDEFGHIJKLMNOP", "eyJhbGciOiJIUzI1NiJ9"):
+    for secret in ("sk-live-abcdef123456789", "akiaexamplekey123456", "eyJhbGciOiJIUzI1NiJ9"):
         assert secret not in dumped
     assert record.arguments_digest and len(record.arguments_digest) == 64
     assert "private full text" not in dumped
