@@ -36,6 +36,7 @@ from literature_support import (
 )
 
 from enzyme_x.core.enums import PublicationType
+from enzyme_x.core.exceptions import SourceResponseError
 from enzyme_x.core.schemas import PublicationRecord
 from enzyme_x.literature.providers.base import hit_from_publication_record
 from enzyme_x.literature.providers.crossref import CrossrefProvider
@@ -183,6 +184,31 @@ async def test_pubmed_reports_server_errors_instead_of_guessing():
     try:
         with pytest.raises(Exception):
             await provider.search(_query(), limit=3)
+    finally:
+        await provider.close()
+
+
+async def test_pubmed_refuses_xml_with_entities():
+    hostile = (
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE PubmedArticleSet [<!ENTITY boom "boom">]>'
+        "<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>1</PMID>"
+        "<Article><ArticleTitle>&boom;</ArticleTitle></Article></MedlineCitation>"
+        "</PubmedArticle></PubmedArticleSet>"
+    )
+    transport = mock_transport({"efetch.fcgi": httpx.Response(200, text=hostile)})
+    provider = PubMedProvider(settings=literature_settings(), transport=transport)
+    try:
+        with pytest.raises(SourceResponseError) as excinfo:
+            await provider.get(WorkIdentifiers(pmid=PMID))
+    finally:
+        await provider.close()
+    assert "refused" in str(excinfo.value).lower()
+
+    transport = mock_transport({"efetch.fcgi": httpx.Response(200, text=hostile)})
+    provider = PubMedProvider(settings=literature_settings(), transport=transport)
+    try:
+        assert await provider.references(WorkIdentifiers(pmid=PMID)) == []
     finally:
         await provider.close()
 

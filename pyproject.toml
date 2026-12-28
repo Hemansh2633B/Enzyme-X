@@ -52,6 +52,9 @@ dependencies = [
     "python-dateutil>=2.9,<5.0",
     "networkx>=3.2,<4.0",
     "pyyaml>=6.0,<7.0",
+    # XML from bibliographic APIs is untrusted; defusedxml refuses entity
+    # expansion, DTD retrieval and external entities.
+    "defusedxml>=0.7,<1.0",
 ]
 
 [project.optional-dependencies]

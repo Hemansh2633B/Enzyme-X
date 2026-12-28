@@ -138,3 +138,6 @@ egress rules as the MCP tools.
   model nor a critic can mark a claim verified.
 * No live provider call is exercised by the test suite: every adapter is tested
   against recorded response shapes through `httpx.MockTransport`.
+* XML from bibliographic APIs is untrusted: it is parsed with `defusedxml`, and a
+  document that declares a DTD or entities is refused (`unsafe_xml`) instead of
+  being expanded.

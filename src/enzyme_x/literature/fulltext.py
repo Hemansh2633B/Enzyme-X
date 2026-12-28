@@ -18,10 +18,11 @@ Parse failures are reported as :class:`FullTextUnavailable` with
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from typing import Any
 
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 from pydantic import Field
 
 from enzyme_x.core.identifiers import content_checksum, raw_content_checksum
@@ -172,6 +173,13 @@ def parse_jats(
     except ET.ParseError as exc:
         raise FullTextUnavailable(
             f"open-access full text is not well-formed XML: {exc}", code="parse_failed"
+        ) from exc
+    except DefusedXmlException as exc:
+        # A DTD, entity declaration or external reference: refuse rather than expand.
+        raise FullTextUnavailable(
+            f"open-access full text declares unsafe XML ({type(exc).__name__}); "
+            "entities and external DTDs are never expanded",
+            code="unsafe_xml",
         ) from exc
 
     article = root if root.tag == "article" else root.find(".//article")

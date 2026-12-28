@@ -65,6 +65,9 @@ follow [Semantic Versioning](https://semver.org/).
   head). **Docs**: `docs/literature/`,
   `docs/mcp/07-literature-intelligence.md`, updated MCP docs and README, and
   evidence-status §14.
+- **Security**: bibliographic XML is parsed with `defusedxml`; DTD/entity
+  declarations are refused (`unsafe_xml` for full text, a reported provider error
+  for PubMed) rather than expanded.
 - **Tests**: offline fixtures for every provider (recorded response shapes
   through `httpx.MockTransport`), duplicate DOI across sources, retracted
   papers, conflicting metadata, invalid units, claims without measured values,

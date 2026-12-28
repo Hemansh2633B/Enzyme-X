@@ -13,8 +13,10 @@ resolver, which is the component allowed to make that decision.
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from typing import Any
+
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from enzyme_x.core.exceptions import SourceResponseError
 from enzyme_x.literature.providers.base import (
@@ -105,6 +107,10 @@ class PubMedProvider(LiteratureProvider):
             root = ET.fromstring(text)
         except ET.ParseError as exc:
             raise SourceResponseError(f"PubMed returned malformed XML: {exc}") from exc
+        except DefusedXmlException as exc:
+            raise SourceResponseError(
+                f"PubMed returned XML with a DTD or entities ({type(exc).__name__}); refused"
+            ) from exc
         article = root.find(".//PubmedArticle")
         if article is None:
             return None
@@ -118,7 +124,9 @@ class PubMedProvider(LiteratureProvider):
         text = await self.client.get_text("/efetch.fcgi", params=params)
         try:
             root = ET.fromstring(text)
-        except ET.ParseError:
+        except (ET.ParseError, DefusedXmlException):
+            # A reference list is optional data: a malformed or unsafe payload is
+            # reported as "no references", never as a partial parse.
             return []
         out: list[WorkIdentifiers] = []
         for citation in root.findall(".//ReferenceList/Reference"):

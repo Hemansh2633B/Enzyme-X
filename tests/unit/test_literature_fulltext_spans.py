@@ -151,3 +151,18 @@ def test_section_scoping_prefers_the_requested_section(document):
     span = locate_span(document, "mass loss was measured after 48 h", section="Methods")
     assert span.status == VERIFIED
     assert span.section == "Methods"
+
+
+def test_entity_expansion_and_external_dtds_are_refused():
+    bombs = [
+        '<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">'
+        '<!ENTITY lol2 "&lol;&lol;&lol;&lol;">]><article><body><p>&lol2;</p></body></article>',
+        '<?xml version="1.0"?><!DOCTYPE article ['
+        '<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        "<article><body><p>&xxe;</p></body></article>",
+    ]
+    for payload in bombs:
+        with pytest.raises(FullTextUnavailable) as excinfo:
+            parse_jats(payload, pmcid=PMCID, work_id="work:x")
+        assert excinfo.value.code == "unsafe_xml"
+        assert "never expanded" in str(excinfo.value)
