@@ -102,7 +102,7 @@ class ReviewStatus(str, Enum):
 
 
 class Verdict(str, Enum):
-    PASS = "pass"
+    PASS = "pass"  # noqa: S105 - an outcome, not a credential
     FAIL = "fail"
     INCONCLUSIVE = "inconclusive"
     SKIPPED = "skipped"

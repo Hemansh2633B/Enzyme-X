@@ -48,11 +48,15 @@ def package_version() -> str:
 
 
 def _git_commit() -> str | None:
+    import shutil
     import subprocess
 
+    git = shutil.which("git")
+    if git is None:
+        return None
     try:
         completed = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
+            [git, "rev-parse", "HEAD"],
             cwd=Path(__file__).resolve().parents[3],
             capture_output=True,
             text=True,

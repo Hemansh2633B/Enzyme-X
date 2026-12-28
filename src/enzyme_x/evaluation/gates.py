@@ -16,7 +16,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 from enzyme_x.core.exceptions import DataValidationError
 from enzyme_x.evaluation.contracts import (
