@@ -117,6 +117,7 @@ uv sync --extra dev
 
 enzyme-x init        # create data dir + apply migrations
 enzyme-x doctor      # configuration/dependency health report
+enzyme-x smoke       # prove it works; prints a report you can paste into a review
 enzyme-x --help
 ```
 

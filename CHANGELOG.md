@@ -4,6 +4,28 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — `enzyme-x smoke`
+
+### Added
+- **`enzyme-x smoke`** (`src/enzyme_x/smoke.py`, `make smoke`). One command proves an installation
+  works and prints a report that can be quoted in a review: schema from an empty database, an EGIR
+  research session, a governed harness run, its Markdown report (checksums and the non-claim
+  paragraph), one rendered board frame, the API (`/health/ready`, harness health, `/metrics`), the
+  policy hash chain, the tool registry and the CLI — all in a throw-away data directory, so it never
+  touches an operator's data. `--json` for machines, `--out FILE` to keep the text, `--keep DIR` to
+  inspect the sandbox. Exit code is non-zero when a check fails.
+- The report states the hardware honestly: on a box without a GPU it prints
+  `GPU not verified on this host — do not quote this report as a GPU result (…)` rather than
+  omitting the line, so a CPU smoke run can never be read as a T4 result.
+- `kaggle/t4x2_full_test.sh` now writes `smoke-report.txt` into the evidence bundle, and the script
+  reports which optional engines (`langgraph`, sqlite checkpointer, `mcp`) are actually installed
+  before the suites run.
+
+### Changed
+- The LangGraph engine records a limitation (`langgraph-checkpoint-sqlite` missing → in-memory
+  checkpoints, not resumable) instead of silently downgrading; the durability test skips with that
+  reason instead of failing on a host that ships `langgraph` without the plugin (as Kaggle does).
+
 ## [Unreleased] — Packaging, terminal board, documentation map
 
 ### Added

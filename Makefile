@@ -13,7 +13,7 @@ DATA_DIR ?= $(CURDIR)/data
 VENV ?= .venv
 
 .DEFAULT_GOAL := help
-.PHONY: help install init doctor demo serve tui test test-fast lint format typecheck frontend \
+.PHONY: help install init doctor demo serve tui smoke test test-fast lint format typecheck frontend \
         check wheel package-deb package-rpm clean clean-data
 
 help: ## Show this help
@@ -40,6 +40,10 @@ serve: ## Run the API on 127.0.0.1:8000 (docs at /docs)
 
 tui: ## Live terminal board for the harness
 	$(PY) -m enzyme_x harness tui
+
+smoke: ## Prove the install works; writes smoke-report.txt
+	$(PY) -m enzyme_x smoke --out smoke-report.txt
+	@cat smoke-report.txt
 
 # -------------------------------------------------------------------------------- checks
 

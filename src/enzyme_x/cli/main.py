@@ -168,6 +168,34 @@ def version(
 
 
 @app.command()
+def smoke(
+    out: str = typer.Option(None, "--out", help="Write the report text to this path."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable report."),
+    keep: str = typer.Option(
+        None, "--keep", help="Run in this directory instead of a throw-away one."
+    ),
+) -> None:
+    """Prove this installation works and print a report you can quote.
+
+    Runs in a temporary data directory: schema, an EGIR research session, a governed harness run,
+    its report, the terminal board, the API, the policy chain, the tool registry and the CLI. A
+    check that cannot run here is printed as `skip` with the reason; nothing is assumed.
+    """
+    from enzyme_x.smoke import run_smoke
+
+    report = run_smoke(keep=Path(keep) if keep else None)
+    text = json.dumps(report.as_dict(), indent=2) if as_json else report.render()
+    if out:
+        target = Path(out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text + "\n", encoding="utf-8")
+        console.print(f"report written to {target} ({len(text.splitlines())} lines)")
+    else:
+        typer.echo(text)
+    raise typer.Exit(code=0 if report.ok else 1)
+
+
+@app.command()
 def init(
     database_url: str | None = typer.Option(
         None, "--database-url", help="Override the database URL for this command."

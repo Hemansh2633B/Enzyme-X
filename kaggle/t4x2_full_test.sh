@@ -153,6 +153,7 @@ step harness_demo ex harness demo --no-report
 step harness_tui ex harness tui --once
 step harness_tools ex harness tools --json
 step harness_models ex harness models --json
+step smoke_report ex smoke --out "$ENZYME_X_RESULTS_DIR/smoke-report.txt"
 step api_import $PY -c "import enzyme_x.api.main as m; print('api import ok')"
 note "optional engines: $(optional_engines)"
 
