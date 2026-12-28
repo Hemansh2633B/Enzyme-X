@@ -299,13 +299,17 @@ def test_missing_artefact_is_a_typed_error(db, settings, egir_session) -> None:
 
 def test_mcp_status_lists_servers_without_secrets(settings) -> None:
     status = production.mcp_status(settings)
-    assert status["servers"], "the first-party servers are always registered"
-    names = {server["name"] for server in status["servers"]}
-    assert "evidence" in names
-    for server in status["servers"]:
-        assert server["transports"]
-        assert server["tools"] >= 0
     assert "sk-" not in json.dumps(status)
+    if status["servers"]:
+        names = {server["name"] for server in status["servers"]}
+        assert "evidence" in names
+        for server in status["servers"]:
+            assert server["transports"]
+            assert server["tools"] >= 0
+    else:
+        # A registry that cannot be built (an optional import missing) is reported with a reason;
+        # it must never look like "this deployment serves no MCP servers".
+        assert status.get("error"), "an empty catalogue must explain itself"
 
 
 def test_mcp_status_never_raises_on_a_broken_configuration(settings) -> None:
