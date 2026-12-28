@@ -5984,6 +5984,11 @@ eval_app = typer.Typer(
 )
 app.add_typer(eval_app, name="eval")
 
+kaggle_app = typer.Typer(
+    help="Kaggle 2×T4 hardware evidence: measure the box, verify what came back."
+)
+app.add_typer(kaggle_app, name="kaggle")
+
 
 def _evaluation_suite(suite_path: str | None = None):  # type: ignore[no-untyped-def]
     from enzyme_x.evaluation.suite import load_suite
@@ -6456,3 +6461,94 @@ def benchmark(
                 f"--min-completion {min_completion}[/red]"
             )
             raise typer.Exit(code=1)
+
+
+@kaggle_app.command("preflight")
+def kaggle_preflight(
+    as_json: bool = typer.Option(
+        False, "--json", help="Raw JSON (the manifest's preflight block)."
+    ),
+    no_benchmark: bool = typer.Option(
+        False, "--no-benchmark", help="Skip the measured matmul throughput on each GPU."
+    ),
+) -> None:
+    """Measure this machine: GPUs, VRAM, fp16, cross-device copy, throughput.
+
+    Exit code 0 only when every required check measured something. A box without a GPU exits 2
+    with the reasons — that is the honest answer, not a failure of the tool.
+    """
+    from enzyme_x.kaggle import collect_preflight
+
+    report = collect_preflight(run_benchmark=not no_benchmark)
+    if as_json:
+        console.print_json(data=report)
+    else:
+        table = Table(title="Kaggle 2xT4 preflight")
+        for col in ("Check", "Status", "Detail"):
+            table.add_column(col)
+        for check in report["checks"]:
+            style = {"ok": "green", "failed": "red", "skipped": "yellow"}.get(check["status"], "")
+            table.add_row(check["name"], f"[{style}]{check['status']}[/{style}]", check["detail"])
+        console.print(table)
+        for gpu in report["gpus"]:
+            console.print(
+                f"  cuda:{gpu['index']}  {gpu['name']}  {gpu['total_memory_gib']} GiB  "
+                f"CC {gpu['capability']}"
+            )
+        for device, measured in (report.get("throughput") or {}).items():
+            console.print(
+                f"  {device}: {measured['tflops']} TFLOP/s fp16 "
+                f"({measured['size']}^3, best of {measured['reps']})"
+            )
+        console.print(
+            "[green]gpu_verified[/green]"
+            if report["gpu_verified"]
+            else "[yellow]gpu_verified: false[/yellow]"
+        )
+        for note in report["notes"]:
+            console.print(f"  - {note}")
+    raise typer.Exit(code=0 if report["gpu_verified"] else 2)
+
+
+@kaggle_app.command("verify")
+def kaggle_verify(
+    bundle: str = typer.Argument(..., help="Downloaded results directory or .zip."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON verdict."),
+) -> None:
+    """Verify a returned Kaggle bundle: hardware, stages, commit, checksums, declared verdict.
+
+    Exit codes: 0 verified, 3 ran but not GPU-verified, 1 damaged or contradictory.
+    """
+    from enzyme_x.kaggle import verify_bundle
+
+    verdict = verify_bundle(Path(bundle))
+    if as_json:
+        console.print_json(data=verdict)
+    else:
+        style = {"verified": "green", "partial": "yellow", "damaged": "red"}.get(
+            verdict["verdict"], "white"
+        )
+        bundle_label = verdict.get("bundle")
+        console.print(
+            f"[bold]bundle[/bold] {bundle_label} -> [{style}]{verdict['verdict']}[/{style}]"
+        )
+        table = Table(title="Evidence")
+        for col in ("Check", "Status", "Detail"):
+            table.add_column(col)
+        for check in verdict["checks"]:
+            check_style = {"ok": "green", "failed": "red", "skipped": "yellow"}.get(
+                check["status"], ""
+            )
+            table.add_row(
+                check["name"], f"[{check_style}]{check['status']}[/{check_style}]", check["detail"]
+            )
+        console.print(table)
+        package = verdict.get("package") or {}
+        if package:
+            console.print(
+                f"  produced by enzyme-x {package.get('version')} at commit "
+                f"{package.get('commit')} on {verdict.get('generated_at')}"
+            )
+        for reason in verdict["reasons"]:
+            console.print(f"  [yellow]why:[/yellow] {reason}")
+    raise typer.Exit(code={"verified": 0, "partial": 3}.get(verdict["verdict"], 1))
