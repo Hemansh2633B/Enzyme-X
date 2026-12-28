@@ -136,6 +136,43 @@ class DesignPlanArgs(ArgsModel):
     rationale: str = Field(min_length=20, max_length=2000)
 
 
+class AssayContextArgs(ArgsModel):
+    identifier: str = Field(min_length=1, max_length=120)
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+class EmbeddingArgs(ArgsModel):
+    identifier: str = Field(min_length=1, max_length=120)
+    model_key: str = Field(default="esm2", max_length=80)
+    force: bool = Field(default=False, description="Recompute instead of reusing the cache.")
+
+
+class StructuralFeatureArgs(ArgsModel):
+    identifier: str = Field(min_length=1, max_length=120)
+    source: str = Field(pattern="^(rcsb_pdb|alphafold_db)$")
+    external_id: str = Field(min_length=1, max_length=40)
+    model_version: str | None = Field(default=None, max_length=40)
+    run_dssp: bool = False
+    run_freesasa: bool = False
+
+
+class InteractionArgs(ArgsModel):
+    identifier: str = Field(min_length=1, max_length=120)
+    scope: str = Field(
+        default="soluble_substrate_binding",
+        pattern=(
+            "^(soluble_substrate_binding|polymer_surface_association|"
+            "protein_protein_interaction|unspecified)$"
+        ),
+        description="What the hypothesis is about; decides the caveats that travel with it.",
+    )
+    partner_sequence: str | None = Field(default=None, min_length=1, max_length=4096)
+    ligand_smiles: str | None = Field(default=None, max_length=2000)
+    ligand_ccd: str | None = Field(default=None, max_length=10)
+    predict_affinity: bool = False
+    diffusion_samples: int = Field(default=1, ge=1, le=5)
+
+
 class EmptyArgs(ArgsModel):
     pass
 
@@ -247,6 +284,63 @@ def protein_ops_structure_prediction(args: PredictionArgs, ctx: McpCallContext) 
             args.identifier,
             nim_key=args.nim_key,
             output_format=args.output_format,
+            diffusion_samples=args.diffusion_samples,
+        )
+    )
+
+
+def protein_ops_assay_context(args: AssayContextArgs, ctx: McpCallContext) -> dict[str, Any]:
+    """PAZy-style substrate and assay context, with material categories kept separate."""
+    return _payload(
+        ops.experimental_assay_context(_service(ctx), args.identifier, limit=args.limit)
+    )
+
+
+def protein_ops_embedding_models(args: EmptyArgs, ctx: McpCallContext) -> dict[str, Any]:
+    """Registered embedding models (ESM-2, ProtT5, SaProt, ESMC) and runtime readiness."""
+    return _payload(ops.list_embedding_models(_service(ctx)))
+
+
+def protein_ops_generate_embeddings(args: EmbeddingArgs, ctx: McpCallContext) -> dict[str, Any]:
+    """Generate or reuse one embedding, with model revision and artefact checksum."""
+    return _payload(
+        ops.generate_embeddings(
+            _service(ctx), args.identifier, model_key=args.model_key, force=args.force
+        )
+    )
+
+
+def protein_ops_structural_features(
+    args: StructuralFeatureArgs, ctx: McpCallContext
+) -> dict[str, Any]:
+    """Versioned structural descriptors for one stored structure."""
+    return _payload(
+        ops.compute_structural_features(
+            _service(ctx),
+            args.identifier,
+            source=args.source,
+            external_id=args.external_id,
+            model_version=args.model_version,
+            run_dssp=args.run_dssp,
+            run_freesasa=args.run_freesasa,
+        )
+    )
+
+
+def protein_ops_interaction_hypothesis(
+    args: InteractionArgs, ctx: McpCallContext
+) -> dict[str, Any]:
+    """Interaction/complex hypothesis through the model gateway, with scope caveats."""
+    return _payload(
+        ops.predict_interaction_hypothesis(
+            _service(ctx),
+            _gateway(ctx),
+            args.identifier,
+            scope=args.scope,
+            partner_sequence=args.partner_sequence,
+            ligand_smiles=args.ligand_smiles,
+            ligand_ccd=args.ligand_ccd,
+            predict_affinity=args.predict_affinity,
             diffusion_samples=args.diffusion_samples,
         )
     )
@@ -514,33 +608,42 @@ def resource_protein_dossier(variables: dict[str, str], ctx: McpCallContext) -> 
 
 
 __all__ = [
+    "AssayContextArgs",
     "ClusterArgs",
     "DescriptorArgs",
     "DesignPlanArgs",
     "DossierArgs",
+    "EmbeddingArgs",
     "EmptyArgs",
     "HomologueArgs",
+    "InteractionArgs",
     "PredictionArgs",
     "ResolveArgs",
+    "StructuralFeatureArgs",
     "StructuralSearchArgs",
     "StructureFetchArgs",
     "StructureListArgs",
     "StructureToolArgs",
     "ThreeDiArgs",
     "ToolScanArgs",
+    "protein_ops_assay_context",
     "protein_ops_cluster",
     "protein_ops_descriptors",
     "protein_ops_design_definitions",
     "protein_ops_design_plan",
     "protein_ops_dossier",
     "protein_ops_embedding_coverage",
+    "protein_ops_embedding_models",
     "protein_ops_family_scan",
+    "protein_ops_generate_embeddings",
+    "protein_ops_interaction_hypothesis",
     "protein_ops_interproscan",
     "protein_ops_resolve",
     "protein_ops_sasa",
     "protein_ops_secondary_structure",
     "protein_ops_sequence",
     "protein_ops_sequence_search",
+    "protein_ops_structural_features",
     "protein_ops_structure_fetch",
     "protein_ops_structure_prediction",
     "protein_ops_structural_search",

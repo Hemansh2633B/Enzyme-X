@@ -355,7 +355,7 @@ def build_protein_dossier(
     experiments = list(
         ExperimentRepository(service.repo.session).list(protein_id=protein.id, limit=500)
     )
-    evidence_content = _experiment_summary(experiments, collector)
+    evidence_content = _experiment_summary(experiments, collector, session=service.repo.session)
     sections.append(
         SectionClaim(
             name="experimental_evidence",
@@ -617,7 +617,25 @@ def _consistency_checks(
     }
 
 
-def _experiment_summary(experiments: Sequence[Any], collector: _GapCollector) -> dict[str, Any]:
+def _substrate_details(session: Any, experiments: Sequence[Any]) -> dict[str, Any]:
+    """Substrate rows for the stored measurements (material detail, not a new claim)."""
+    if session is None:
+        return {}
+    ids = {item.substrate_id for item in experiments if item.substrate_id}
+    if not ids:
+        return {}
+    from enzyme_x.database.models import Substrate  # noqa: PLC0415
+
+    rows = session.query(Substrate).filter(Substrate.id.in_(ids))
+    return {row.id: row for row in rows}
+
+
+def _experiment_summary(
+    experiments: Sequence[Any],
+    collector: _GapCollector,
+    *,
+    session: Any = None,
+) -> dict[str, Any]:
     if not experiments:
         collector.gap(
             "no_experiments",
@@ -630,15 +648,25 @@ def _experiment_summary(experiments: Sequence[Any], collector: _GapCollector) ->
 
     categories = Counter((item.material_category or "unknown") for item in experiments)
     evidence_status = Counter((item.evidence_status or "unknown") for item in experiments)
+    substrates = _substrate_details(session, experiments)
     measurements = []
     for item in experiments[:50]:
+        substrate = substrates.get(str(item.substrate_id)) if item.substrate_id else None
         measurements.append(
             {
                 "experiment_id": item.id,
                 "endpoint": item.endpoint,
                 "metric_type": item.metric_type,
-                "material_name": item.material_name,
+                "material_name": getattr(substrate, "name", None) or item.material_name,
                 "material_category": item.material_category,
+                "substrate": {
+                    "id": getattr(substrate, "id", None),
+                    "name": getattr(substrate, "name", None),
+                    "abbreviation": getattr(substrate, "abbreviation", None),
+                    "polymer_classification": getattr(substrate, "polymer_classification", None),
+                    "chemical_classification": getattr(substrate, "chemical_classification", None),
+                    "properties": dict(item.substrate_properties or {}),
+                },
                 "material_note": material_claim_note(item.material_category),
                 "value": item.value,
                 "value_text": item.value_text,
