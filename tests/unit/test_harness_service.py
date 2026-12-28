@@ -79,10 +79,14 @@ def test_default_run_audits_and_verifies(db, settings, egir_session, staged_clai
     assert run.checkpoint_sequence >= 1
 
 
-def test_governance_flow_pauses_and_resumes(db, settings, egir_session, staged_claim) -> None:
+def test_a_run_cannot_review_a_claim_even_with_a_step_approval(
+    db, settings, egir_session, staged_claim
+) -> None:
+    """Milestone 11: reviewing evidence is a human action, not a delegable step."""
+
     service = _service(db, settings)
     run = service.create_run(
-        "Promote a verified claim",
+        "Try to promote without a reviewer",
         session_id=egir_session.id,
         steps=[
             {
@@ -95,32 +99,68 @@ def test_governance_flow_pauses_and_resumes(db, settings, egir_session, staged_c
                 "tool": "evidence.review_claim",
                 "arguments": {"claim_id": staged_claim.id, "action": "accepted"},
             },
+        ],
+    )
+    run = service.execute(run.run_id)
+    assert run.state is HarnessRunState.FAILED
+    review_step = next(step for step in run.steps if step.step_key == "review")
+    assert review_step.status is StepStatus.BLOCKED
+    assert "central_policy" in (review_step.error or "")
+    db.expire_all()
+    assert db.get(CandidateClaim, staged_claim.id).status != "approved"
+    assert db.query(Experiment).count() == 0
+
+
+def test_governance_flow_pauses_and_resumes(db, settings, egir_session, staged_claim) -> None:
+    from enzyme_x.policy.contracts import Principal
+    from enzyme_x.research.governance import review_claim
+
+    service = _service(db, settings)
+    verified = service.create_run(
+        "Verify first",
+        session_id=egir_session.id,
+        steps=[
+            {
+                "step_key": "verify",
+                "tool": "research.verify_claim",
+                "arguments": {"claim_id": staged_claim.id},
+            }
+        ],
+    )
+    assert service.execute(verified.run_id).state is HarnessRunState.COMPLETED
+
+    # The human reviews through governance; the run only applies what was approved.
+    review_claim(
+        db,
+        staged_claim.id,
+        reviewer="curator",
+        action="accepted",
+        rationale="checked",
+        principal=Principal.reviewer("curator"),
+    )
+    run = service.create_run(
+        "Promote a verified claim",
+        session_id=egir_session.id,
+        steps=[
             {
                 "step_key": "apply",
                 "tool": "evidence.apply_claim",
                 "arguments": {"claim_id": staged_claim.id},
-            },
+            }
         ],
     )
     run = service.execute(run.run_id)
     assert run.state is HarnessRunState.AWAITING_APPROVAL
-    assert run.pending_step == "review"
+    assert run.pending_step == "apply"
     assert db.query(Experiment).count() == 0, "nothing may be promoted without a decision"
 
     with pytest.raises(HarnessStateError):
-        service.approve_step(run.run_id, "review", actor="  ")
+        service.approve_step(run.run_id, "apply", actor="  ")
 
-    run = service.approve_step(run.run_id, "review", actor="curator", rationale="checked")
-    step = next(step for step in run.steps if step.step_key == "review")
-    assert step.status is StepStatus.AWAITING_APPROVAL
+    run = service.approve_step(run.run_id, "apply", actor="curator", rationale="eligible")
     decision = db.query(ResearchDecision).filter_by(decision_type="harness_step_approval").first()
     assert decision is not None and decision.decided_by == "curator"
 
-    run = service.resume(run.run_id)
-    assert run.state is HarnessRunState.AWAITING_APPROVAL
-    assert run.pending_step == "apply"
-
-    run = service.approve_step(run.run_id, "apply", actor="curator", rationale="eligible")
     run = service.resume(run.run_id)
     assert run.state is HarnessRunState.COMPLETED
     claim = db.get(CandidateClaim, staged_claim.id)

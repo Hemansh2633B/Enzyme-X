@@ -102,10 +102,19 @@ def estimate_tokens(text: str) -> int:
     return max(1, (utf8_len(text) + 3) // 4)
 
 
-def wrap_untrusted(text: str, *, source: str) -> str:
-    """Label external content so a model can see its provenance and trust level."""
-    safe_source = redact_text(source)[:200]
-    return f'<untrusted_source_data source="{safe_source}">\n{text}\n</untrusted_source_data>'
+def wrap_untrusted(text: str, *, source: str, kind: str = "document") -> str:
+    """Label external content so a model can see its provenance and trust level.
+
+    Content arriving here has already been retrieved from the web, a paper, a PDF, a
+    repository or an MCP result, so it is data: invisible carriers are stripped from the copy
+    placed in context, instruction-shaped phrases are named on the boundary, and no text can
+    turn itself into an instruction. The decision about what may happen stays with
+    :mod:`enzyme_x.policy`.
+    """
+    from enzyme_x.policy.untrusted import inspect as _inspect
+
+    inspected = _inspect(text, source=redact_text(source)[:200], kind=kind, max_chars=200_000)
+    return inspected.for_context()
 
 
 def compose_system_prompt(*, base_prompt: str, extra: str = "") -> str:

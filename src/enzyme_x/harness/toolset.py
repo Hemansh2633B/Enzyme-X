@@ -292,8 +292,12 @@ def _verify_claim(args: ClaimArgs, ctx: ToolContext) -> dict[str, Any]:
 
 
 def _review_claim(args: ReviewClaimArgs, ctx: ToolContext) -> dict[str, Any]:
+    from enzyme_x.policy.contracts import Principal
     from enzyme_x.research.governance import review_claim
 
+    # This surface belongs to a harness run, i.e. a model-backed agent. The principal is
+    # therefore an agent: the policy layer refuses human-only review actions here, whatever
+    # the actor string or the surrounding prompt claims.
     review = review_claim(
         ctx.db,
         args.claim_id,
@@ -301,6 +305,7 @@ def _review_claim(args: ReviewClaimArgs, ctx: ToolContext) -> dict[str, Any]:
         action=args.action,
         rationale=args.rationale,
         session_id=ctx.session_id,
+        principal=Principal.agent("harness", session_id=ctx.session_id),
     )
     return {
         "review_id": review.id,
@@ -313,9 +318,15 @@ def _review_claim(args: ReviewClaimArgs, ctx: ToolContext) -> dict[str, Any]:
 
 
 def _apply_claim(args: ApplyClaimArgs, ctx: ToolContext) -> dict[str, Any]:
+    from enzyme_x.policy.contracts import Principal
     from enzyme_x.research.governance import apply_claim
 
-    experiment = apply_claim(ctx.db, args.claim_id, actor=ctx.actor)
+    experiment = apply_claim(
+        ctx.db,
+        args.claim_id,
+        actor=ctx.actor,
+        principal=Principal.agent("harness", session_id=ctx.session_id),
+    )
     return {
         "claim_id": args.claim_id,
         "experiment_id": experiment.id,

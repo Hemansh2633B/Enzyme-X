@@ -817,6 +817,53 @@ class Settings(BaseSettings):
         default=True, description="A workflow needs a named human approval before it executes"
     )
 
+    # -- Central policy & security layer (Milestone 11) --------------------
+    policy_enforce: bool = Field(
+        default=True,
+        description=(
+            "Enforce the central policy engine at tool and service boundaries. "
+            "Turning this off is an operator debugging action, never something a prompt "
+            "or a document can influence."
+        ),
+    )
+    policy_project: str = Field(
+        default="", description="Deployment project scope (empty = any project)"
+    )
+    policy_allowed_domains: str = Field(
+        default="",
+        description=(
+            "Comma-separated egress allowlist for fetch/browser/remote-MCP tools "
+            "(empty = the built-in public literature and structure hosts)"
+        ),
+    )
+    policy_allowed_models: str = Field(
+        default="", description="Comma-separated model allowlist (empty = configured providers)"
+    )
+    policy_allowed_providers: str = Field(
+        default="", description="Comma-separated provider allowlist (empty = no provider gate)"
+    )
+    policy_max_cost_usd: float = Field(
+        default=5.0, description="Per-action spend cap enforced by the policy engine"
+    )
+    policy_max_tokens: int = Field(
+        default=200_000, description="Per-action token cap enforced by the policy engine"
+    )
+    policy_max_compute_minutes: float = Field(
+        default=240.0, description="Per-action compute-minute cap enforced by the policy engine"
+    )
+    policy_allow_remote_mcp_writes: bool = Field(
+        default=False, description="Allow writes from remote MCP servers (denied by default)"
+    )
+    policy_require_authenticated_writes: bool = Field(
+        default=True, description="Writes require an authenticated principal"
+    )
+    policy_audit_path: Path | None = Field(
+        default=None,
+        description=(
+            "Append-only policy decision log (default: <data_dir>/derived/policy/decisions.jsonl)"
+        ),
+    )
+
     # Optional local LLM (OpenAI-compatible). Leave blank to disable.
     llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
     llm_model: str | None = Field(default=None, description="Model identifier")
@@ -1045,6 +1092,22 @@ class Settings(BaseSettings):
     @property
     def resolved_mcp_audit_path(self) -> Path:
         return self.mcp_audit_path or (self.data_dir / "derived" / "mcp" / "audit.jsonl")
+
+    @property
+    def resolved_policy_audit_path(self) -> Path:
+        return self.policy_audit_path or (self.data_dir / "derived" / "policy" / "decisions.jsonl")
+
+    @property
+    def policy_allowed_domain_list(self) -> list[str]:
+        return [item.strip() for item in self.policy_allowed_domains.split(",") if item.strip()]
+
+    @property
+    def policy_allowed_model_list(self) -> list[str]:
+        return [item.strip() for item in self.policy_allowed_models.split(",") if item.strip()]
+
+    @property
+    def policy_allowed_provider_list(self) -> list[str]:
+        return [item.strip() for item in self.policy_allowed_providers.split(",") if item.strip()]
 
     @property
     def mcp_http_allowed_host_list(self) -> list[str]:

@@ -31,6 +31,23 @@ def load_fixture(name: str):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
+@pytest.fixture(autouse=True)
+def policy_memory_engine():
+    """Keep the central policy engine in-process and out of the real data directory.
+
+    Production builds the engine from settings and appends to a JSONL decision log; a test run
+    must neither grow that log nor depend on it.
+    """
+
+    from enzyme_x.policy.audit import MemoryPolicyAuditSink
+    from enzyme_x.policy.engine import PolicyEngine, set_default_engine
+
+    engine = PolicyEngine(audit=MemoryPolicyAuditSink())
+    set_default_engine(engine)
+    yield engine
+    set_default_engine(None)
+
+
 @pytest.fixture()
 def settings(tmp_path: Path) -> Settings:
     return Settings(

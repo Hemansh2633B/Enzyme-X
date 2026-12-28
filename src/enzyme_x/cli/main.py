@@ -5426,3 +5426,175 @@ def research_iterations_cmd(session_id: str = typer.Argument(...)) -> None:
         table.add_row(str(it["number"]), str(it["state"]), str(it["result"]), it["id"])
     console.print(table)
     console.print_json(data={"plateau": status["plateau"]})
+
+
+# ---------------------------------------------------------------------------
+# Policy & security layer (Milestone 11)
+# ---------------------------------------------------------------------------
+policy_app = typer.Typer(
+    help="Central policy layer: the rule table, decisions and the audit chain."
+)
+app.add_typer(policy_app, name="policy")
+
+
+def _policy_engine():  # type: ignore[no-untyped-def]
+    from enzyme_x.policy.audit import JsonlPolicyAuditSink
+    from enzyme_x.policy.engine import PolicyEngine
+
+    settings = _settings()
+    return PolicyEngine.from_settings(
+        settings, audit=JsonlPolicyAuditSink(settings.resolved_policy_audit_path)
+    )
+
+
+@policy_app.command("rules")
+@_guard_research
+def policy_rules(as_json: bool = typer.Option(False, "--json", help="Raw JSON.")) -> None:
+    """Print the permission table that is in force (the only thing that grants anything)."""
+    from enzyme_x.policy.defaults import PolicyConfig, describe_defaults
+
+    payload = describe_defaults(PolicyConfig.from_settings(_settings()))
+    if as_json:
+        console.print_json(data=payload)
+        return
+    table = Table(title="Enzyme-X policy rules")
+    for column in ("Action", "Capability", "Principals", "Ceiling", "Gate"):
+        table.add_column(column)
+    for rule in payload["rules"]:
+        gate = []
+        if rule["requires_approval"]:
+            gate.append("approval")
+        if rule["trusted_write"]:
+            gate.append("human-only")
+        if rule["requires_registered_runner"]:
+            gate.append("runner")
+        if rule["requires_service"]:
+            gate.append("service")
+        if rule["network"]:
+            gate.append("network")
+        table.add_row(
+            rule["action"],
+            rule["capability"],
+            ",".join(rule["kinds"]),
+            rule["max_sensitivity"],
+            ", ".join(gate) or "-",
+        )
+    console.print(table)
+    console.print_json(data={"config": payload["config"], "notes": payload["notes"]})
+
+
+@policy_app.command("decisions")
+@_guard_research
+def policy_decisions(
+    limit: int = typer.Option(20, "--limit", help="How many recent decisions to print."),
+    decision: str | None = typer.Option(
+        None, "--decision", help="Filter on allow | require_approval | deny."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Show recent policy decisions (append-only; secrets already redacted)."""
+    engine = _policy_engine()
+    items = engine.decisions(limit=limit, decision=decision)
+    if as_json:
+        console.print_json(data={"count": len(items), "items": items})
+        return
+    table = Table(title="Recent policy decisions")
+    for column in ("When", "Principal", "Action", "Decision", "Reason", "Decision id"):
+        table.add_column(column)
+    for item in items:
+        table.add_row(
+            item["timestamp"][:19],
+            f"{item['principal_id']} ({item['principal_kind']})",
+            item["action"],
+            item["decision"],
+            item["reason"],
+            item["decision_id"],
+        )
+    console.print(table)
+
+
+@policy_app.command("verify")
+@_guard_research
+def policy_verify(as_json: bool = typer.Option(False, "--json", help="Raw JSON.")) -> None:
+    """Verify the hash chain of the decision log (tamper detection, not repair)."""
+    result = _policy_engine().verify_audit()
+    if as_json:
+        console.print_json(data=result)
+        return
+    if result.get("ok"):
+        console.print(
+            f"[green]policy audit chain intact[/green] ({result.get('count', 0)} records)"
+        )
+    else:
+        console.print(f"[red]policy audit chain broken[/red] {result}")
+        raise typer.Exit(code=1)
+
+
+@policy_app.command("check")
+@_guard_research
+def policy_check(
+    action: str = typer.Argument(
+        ..., help="Rule name, e.g. evidence.promote (`enzyme-x policy rules` lists them)."
+    ),
+    kind: str = typer.Option("agent", "--kind", help="human | agent | service | anonymous."),
+    role: str = typer.Option("worker", "--role", help="Principal role."),
+    destination: str | None = typer.Option(None, "--destination", help="URL to evaluate."),
+    capability: str | None = typer.Option(None, "--capability", help="Override the capability."),
+    sensitivity: str = typer.Option("internal", "--sensitivity", help="Data classification."),
+    approval: str | None = typer.Option(None, "--approval", help="Approval reference held."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Ask the engine what it would decide, and record the answer.
+
+    This is a deployment check for an operator: it evaluates and logs a decision, it never
+    performs the action. It cannot mint an approval — a reference passed with ``--approval``
+    still has to be one the principal holds.
+    """
+    from dataclasses import replace
+
+    from enzyme_x.policy.contracts import PolicyRequest, Principal, Resource
+    from enzyme_x.policy.semantics import Capability, PrincipalKind, Sensitivity
+
+    engine = _policy_engine()
+    kinds = {item.value: item for item in PrincipalKind}
+    if kind not in kinds:
+        _fail(f"unknown principal kind {kind!r}; choose from {sorted(kinds)}")
+    caps = {item.value: item for item in Capability}
+    sensitivities = {item.name.lower(): item for item in Sensitivity}
+    principal_kind = kinds[kind]
+    if principal_kind is PrincipalKind.AGENT:
+        principal = Principal.agent(role)
+    elif principal_kind is PrincipalKind.ANONYMOUS:
+        principal = Principal.anonymous()
+    else:
+        principal = Principal(
+            principal_id=f"{kind}:{role}",
+            kind=principal_kind,
+            role=role,
+            authenticated=principal_kind is PrincipalKind.HUMAN,
+        )
+    if approval:
+        reference = approval if ":" in approval else f"{action}:{approval}"
+        principal = replace(principal, approvals=principal.approvals | {reference})
+    capability_value = caps.get(capability) if capability else None
+    request = PolicyRequest(
+        action=action,
+        principal=principal,
+        resource=Resource(
+            kind="cli",
+            name=action,
+            capability=capability_value or Capability.READ,
+            sensitivity=sensitivities.get(sensitivity, Sensitivity.INTERNAL),
+            destination=destination,
+        ),
+    )
+    verdict = engine.evaluate(request)
+    payload = {
+        "action": action,
+        "principal": principal.to_dict(),
+        "verdict": verdict.to_dict(),
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print_json(data=payload["verdict"])
