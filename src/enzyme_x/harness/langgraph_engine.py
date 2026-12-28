@@ -159,7 +159,8 @@ class LangGraphEngine:
         )
         graph.add_edge("finalize", END)
 
-        with _checkpointer(run) as checkpointer:
+        durable = _checkpointer(run)
+        with durable as checkpointer:
             compiled = graph.compile(checkpointer=checkpointer, name="enzyme_x_harness")
             config: Any = {
                 "configurable": {"thread_id": run.thread_id or run.run_id},
@@ -191,8 +192,23 @@ class LangGraphEngine:
                 if state_value is HarnessRunState.COMPLETED
                 else None
             ),
-            limitations=machine.limitations(),
+            limitations=[
+                *machine.limitations(),
+                *_checkpoint_limitations(durable.store_kind),
+            ],
         )
+
+
+def _checkpoint_limitations(store_kind: str) -> list[str]:
+    """Say out loud when a run cannot be resumed, instead of falling back silently."""
+
+    if store_kind == "sqlite":
+        return []
+    return [
+        "LangGraph checkpoints for this run are in memory only: "
+        "langgraph-checkpoint-sqlite is not installed, so the run cannot be resumed after this "
+        'process exits (install the harness extra: pip install "enzyme-x[harness]").',
+    ]
 
 
 class _checkpointer:  # noqa: N801 - context-manager helper

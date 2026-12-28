@@ -18,6 +18,9 @@
 #     FULL_PYTEST=1         run the whole pytest suite, not just unit + integration
 #     SKIP_TESTS=1          GPU stages only
 #     SKIP_INSTALL=1        already installed (keeps Kaggle's torch untouched)
+#     WITH_HARNESS_EXTRA=1  also install langgraph + langgraph-checkpoint-sqlite (durable
+#                           checkpoints). Kaggle ships langgraph without the sqlite plugin, so
+#                           the checkpoint-durability test skips unless you ask for this.
 #     CODE=<path>           use this checkout instead of cloning
 #
 # Nothing here fabricates a result: every stage logs its own exit code, a GPU check
@@ -57,6 +60,15 @@ note() { printf '\033[0;90m%s\033[0m\n' "$*"; }
 pass() { PASSED+=("$*"); printf '\033[1;32m  PASS\033[0m %s\n' "$*"; }
 fail() { FAILED+=("$*"); printf '\033[1;31m  FAIL\033[0m %s\n' "$*"; }
 skip() { SKIPPED+=("$*"); printf '\033[1;33m  SKIP\033[0m %s\n' "$*"; }
+
+# what the optional extras actually provide on this box (the suites skip on absence)
+optional_engines() {
+  local lg plugin mcp
+  lg=$($PY -c 'import importlib.util as u; print("present" if u.find_spec("langgraph") else "absent")' 2>/dev/null || echo unknown)
+  plugin=$($PY -c 'import langgraph.checkpoint.sqlite' >/dev/null 2>&1 && echo present || echo absent)
+  mcp=$($PY -c 'import importlib.util as u; print("present" if u.find_spec("mcp") else "absent")' 2>/dev/null || echo unknown)
+  printf 'langgraph=%s sqlite_checkpointer=%s mcp=%s' "$lg" "$plugin" "$mcp"
+}
 
 # step NAME command...  → logs to logs/NAME.log, PASS/FAIL from the exit code
 step() {
@@ -120,6 +132,10 @@ if [ "${SKIP_INSTALL:-0}" != "1" ]; then
     fastapi typer rich httpx biopython networkx pyyaml pandas scipy python-dateutil \
     scikit-learn matplotlib transformers safetensors
   step pip_install_test $PIP install -q pytest pytest-asyncio respx
+  if [ "${WITH_HARNESS_EXTRA:-0}" = "1" ]; then
+    step pip_install_harness_extra $PIP install -q \
+      "langgraph>=1.3,<2.0" "langgraph-checkpoint-sqlite>=3.2,<4.0"
+  fi
 fi
 # `pip install -e .` puts the console script in the interpreter's bin; make sure children see it.
 PY_BIN=$(dirname "$(command -v "$PY" 2>/dev/null || echo "$PY")")
@@ -138,6 +154,7 @@ step harness_tui ex harness tui --once
 step harness_tools ex harness tools --json
 step harness_models ex harness models --json
 step api_import $PY -c "import enzyme_x.api.main as m; print('api import ok')"
+note "optional engines: $(optional_engines)"
 
 # Measure this box for the manifest. Exit 2 means "no GPU evidence": that is a
 # finding, not a crash, so it is recorded rather than treated as a failure here.
