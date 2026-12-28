@@ -4,6 +4,29 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — WP1 reproducibility
+
+### Added
+- **Versioned dataset bundles** (`enzyme_x.reproducibility.artifacts`, `enzyme-x prediction data
+  export-artifacts|verify-artifacts`, `make repro-artifacts`): `dataset.npz` (float/int/unicode
+  arrays only, `allow_pickle=False`), `observations.parquet` (CSV fallback, declared in the
+  manifest), `manifest.json` with sha256 for every file, and a Gebru-style `datasheet.md` whose
+  first line marks synthetic bundles. Verified: round trip, checksum tamper detection, pickle
+  refusal. Protocol: `docs/science/PROTOCOL_reproducibility_artifacts.md`.
+- **Embedding-model revision pinning** (`configs/model_pins.json`,
+  `enzyme_x.protein_intelligence.embeddings.pinning`, `enzyme-x models pins|pin`): `latest`/branch
+  names are rejected as pins, an unpinned run carries a limitation string, and
+  `ENZYME_X_PROTEIN_REQUIRE_PINNED_REVISION=1` makes a strict config refuse to embed. The three
+  ESM-2 pins ship as `null` (no hub access here) — deliberately empty rather than invented.
+- **UniProt failure triage** (`enzyme-x sources uniprot-diagnose <accession>`): three fixed probes,
+  verdicts `reachable|upstream_5xx|rate_limited|request_rejected|invalid_accession|blocked_network|
+  inconclusive`, and paste-ready `curl` commands. Run here it reported `blocked_network` — a local
+  egress block, explicitly *not* evidence about UniProt.
+
+### Notes
+- Report: `docs/science/WP1_REPRODUCIBILITY_REPORT.md` (what ran, what is blocked, no new claims).
+- Deps: `artifacts` extra (`pyarrow`) is optional; without it the table is CSV and the manifest says so.
+
 ## [Unreleased] — `enzyme-x smoke`
 
 ### Added

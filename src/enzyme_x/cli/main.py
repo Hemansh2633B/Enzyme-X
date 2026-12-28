@@ -353,6 +353,25 @@ def sources_status() -> None:
     sources_list()
 
 
+@sources_app.command("uniprot-diagnose")
+def sources_uniprot_diagnose(
+    accession: str = typer.Argument(..., help="UniProt accession to probe, e.g. Q6A0I4."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON report."),
+) -> None:
+    """Probe UniProt and classify a failure: upstream 5xx, throttling, or blocked network."""
+    import asyncio
+
+    from enzyme_x.sources.uniprot.diagnose import diagnose, render
+
+    report = asyncio.run(diagnose(accession))
+    if as_json:
+        console.print_json(data=report)
+    else:
+        typer.echo(render(report))
+    if report["conclusion"] == "blocked_network":
+        raise typer.Exit(code=3)
+
+
 # -- sync ------------------------------------------------------------------------
 @sync_app.command("pazy")
 def sync_pazy(
@@ -1833,6 +1852,51 @@ def models_list(
     console.print(table)
 
 
+@models_app.command("pins")
+def models_pins(
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Show which embedding models have a pinned revision (WP1)."""
+    from enzyme_x.protein_intelligence.embeddings.pinning import pin_status
+
+    rows = pin_status()
+    if as_json:
+        console.print_json(data={"models": rows})
+        return
+    table = Table(title="Embedding model pins")
+    table.add_column("Model")
+    table.add_column("Pinned")
+    table.add_column("Revision")
+    table.add_column("Note", overflow="fold")
+    for row in rows:
+        table.add_row(
+            row["model_id"],
+            "[green]yes[/green]" if row["pinned"] else "[yellow]no[/yellow]",
+            row["revision"] or "—",
+            row["problem"] or row["note"] or "",
+        )
+    console.print(table)
+    console.print(f"pin file: {rows[0]['pin_file'] if rows else 'configs/model_pins.json'}")
+
+
+@models_app.command("pin")
+def models_pin(
+    model_id: str = typer.Argument(..., help="Hub model id, e.g. facebook/esm2_t30_150M_UR50D."),
+    revision: str = typer.Option(
+        ..., "--revision", help="Commit hash actually used (7–40 hex chars)."
+    ),
+    source: str = typer.Option(
+        "manual", "--source", help="Where the hash came from (huggingface-cli, hub UI, run log)."
+    ),
+    note: str | None = typer.Option(None, "--note"),
+) -> None:
+    """Record a pinned revision in configs/model_pins.json."""
+    from enzyme_x.protein_intelligence.embeddings.pinning import record_pin
+
+    payload = record_pin(model_id, revision, source=source, note=note)
+    console.print_json(data=payload["models"][model_id])
+
+
 @models_app.command("show")
 def models_show(
     key: str = typer.Argument(..., help="Model key (see `models list`)."),
@@ -3181,6 +3245,72 @@ def prediction_data_build(
             target, aggregation=aggregation, embedding_model_name=embedding_model
         )
     console.print_json(data=summary)
+
+
+@prediction_data_app.command("export-artifacts")
+@_guard_prediction
+def prediction_data_export_artifacts(
+    dataset_id: str = typer.Argument(..., help="PredictionDataset id."),
+    out: str = typer.Option(..., "--out", help="Directory for the bundle."),
+    table_format: str = typer.Option("parquet", "--table-format", help="parquet | csv."),
+    include_embeddings: bool = typer.Option(
+        True, "--include-embeddings/--no-embeddings", help="Export the embedding block."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the manifest as JSON."),
+) -> None:
+    """Export a dataset as versioned, checksummed files (WP1 protocol)."""
+    from enzyme_x.reproducibility.artifacts import export_dataset_artifacts
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        manifest = export_dataset_artifacts(
+            session,
+            settings,
+            dataset_id,
+            Path(out),
+            table_format=table_format,
+            include_embeddings=include_embeddings,
+        )
+    if as_json:
+        console.print_json(data=manifest)
+        return
+    console.print(
+        f"[green]exported[/green] {manifest['dataset']['target_key']} "
+        f"v{manifest['dataset']['version']} -> {out} "
+        f"({manifest['counts']['observations']} observations, {manifest['table_format']})"
+    )
+    for entry in manifest["files"]:
+        console.print(
+            f"  {entry['name']:<24} {entry['bytes']:>9} B  sha256 {entry['sha256'][:16]}…"
+        )
+    console.print(
+        f"  manifest.json            checksums of the above; git {manifest['git_commit'][:12]}"
+    )
+
+
+@prediction_data_app.command("verify-artifacts")
+def prediction_data_verify_artifacts(
+    path: str = typer.Argument(..., help="Bundle directory."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Re-check every checksum in an artifact bundle. Never repairs."""
+    from enzyme_x.reproducibility.artifacts import verify_artifacts
+
+    report = verify_artifacts(Path(path))
+    if as_json:
+        console.print_json(data=report)
+    else:
+        for entry in report["files"]:
+            mark = "[green]ok[/green]" if entry["sha256_matches"] else "[red]MISMATCH[/red]"
+            console.print(f"{mark:<18} {entry['name']:<24} {entry['bytes']:>9} B")
+        for issue in report["issues"]:
+            console.print(f"[red]{issue}[/red]")
+        console.print(
+            "[green]bundle verified[/green]" if report["ok"] else "[red]bundle failed[/red]"
+        )
+    if not report["ok"]:
+        raise typer.Exit(code=1)
 
 
 @prediction_data_app.command("list")

@@ -88,6 +88,13 @@ class Settings(BaseSettings):
     protein_model_revision: str | None = Field(
         default=None, description="Pinned model revision (commit hash); None = resolve latest"
     )
+    protein_require_pinned_revision: bool = Field(
+        default=False,
+        description=(
+            "Refuse to embed with an unpinned revision ('latest'). Turn on for any run that "
+            "writes an artifact or export; see configs/model_pins.json."
+        ),
+    )
     protein_device: str = Field(default="auto", description="auto | cpu | cuda | cuda:N")
     protein_dtype: str = Field(default="auto", description="auto | float32 | float16 | bfloat16")
     protein_batch_size: int = Field(default=4, description="Inference batch size")

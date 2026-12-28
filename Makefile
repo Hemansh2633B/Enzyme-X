@@ -14,7 +14,7 @@ VENV ?= .venv
 
 .DEFAULT_GOAL := help
 .PHONY: help install init doctor demo serve tui smoke test test-fast lint format typecheck frontend \
-        check wheel package-deb package-rpm clean clean-data
+        check wheel package-deb package-rpm clean clean-data repro-artifacts repro-pins
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -44,6 +44,19 @@ tui: ## Live terminal board for the harness
 smoke: ## Prove the install works; writes smoke-report.txt
 	$(PY) -m enzyme_x smoke --out smoke-report.txt
 	@cat smoke-report.txt
+
+# WP1: a dataset as versioned, checksummed files (docs/science/PROTOCOL_reproducibility_artifacts.md).
+# Needs a built dataset: `make repro-artifacts DATASET_ID=<id> [OUT=<dir>]`. On a fresh clone with
+# an empty database this fails with "unknown dataset id" — that is the honest answer, and
+# `docs/science/WP1_REPRODUCIBILITY_REPORT.md` lists the commands that build the dataset first.
+OUT ?= artifacts/$(DATASET_ID)
+repro-artifacts: ## Export + verify one dataset bundle (DATASET_ID=..., OUT=...)
+	@test -n "$(DATASET_ID)" || (echo "set DATASET_ID=<prediction dataset id> (enzyme-x prediction data list)"; exit 2)
+	$(PY) -m enzyme_x prediction data export-artifacts $(DATASET_ID) --out $(OUT)
+	$(PY) -m enzyme_x prediction data verify-artifacts $(OUT)
+
+repro-pins: ## Show embedding-model revision pins (WP1)
+	$(PY) -m enzyme_x models pins
 
 # -------------------------------------------------------------------------------- checks
 

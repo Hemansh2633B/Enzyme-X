@@ -1,0 +1,29 @@
+{
+  "schema": "enzyme-x.model-pins/1",
+  "_README": [
+    "Pinned embedding-model revisions: the commit hash of the checkpoint actually used.",
+    "A null revision means UNPINNED: reproducible exports refuse to run and the embedding",
+    "provenance records a limitation instead. Do not paste 'latest' or a branch name here;",
+    "record a real commit hash from the model hub on a networked host:",
+    "  enzyme-x models pin facebook/esm2_t33_650M_UR50D",
+    "Filled on 2026-12-28? No: the environment where this file was created has no network",
+    "access to the model hub, and a fabricated hash would be worse than an empty pin."
+  ],
+  "models": {
+    "facebook/esm2_t33_650M_UR50D": {
+      "revision": null,
+      "source": null,
+      "note": "Unpinned. 317 historical 650M vectors were produced at revision 'latest' (see ENZYME_X_EVIDENCE_STATUS.md §3) and cannot be re-derived bit-for-bit until this is filled."
+    },
+    "facebook/esm2_t30_150M_UR50D": {
+      "revision": null,
+      "source": null,
+      "note": "Unpinned. CPU-friendly arm (T2 experiment)."
+    },
+    "facebook/esm2_t12_35M_UR50D": {
+      "revision": null,
+      "source": null,
+      "note": "Unpinned. CPU-friendly arm (fast smoke + T2 experiment)."
+    }
+  }
+}
