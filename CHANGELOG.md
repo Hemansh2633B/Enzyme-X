@@ -4,6 +4,70 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 13: operations board
+
+### Added
+- **Operations board for humans** (`GET /api/v1/operations/summary`,
+  `GET /api/v1/operations/evaluation`; `enzyme_x.services.operations_board`).
+  One read-only payload answers "where is this project and what needs
+  attention?", assembled from the evaluation run store, the policy decision log,
+  the relational database and the settings that bound a run — no hand-maintained
+  status file anywhere in it.
+  - **Readiness checklist computed from evidence**: database (row counts),
+    evaluation (latest stored run's completion and violations), reference review
+    (signed `ReviewProvenance` records, so a withheld ranking is visible as
+    `blocked`), policy (hash-chain verification). Vocabulary is `ready`,
+    `partial`, `missing`, `attention`, `blocked`; a pipeline that has never run
+    is `missing` with the command that creates the first run, never a zero.
+  - **Evaluation progress**: suite identity (version, digest, signed coverage,
+    rubric, difficulty mix, full task list), the latest run's KPIs with Wilson
+    intervals, the regression gate between the two most recent stored runs using
+    the packaged thresholds (`pass`/`fail`/`skipped` across digests/
+    `inconclusive` below `min_tasks`/`not_enough_runs`), per-metric
+    previous/latest/Δ/verdict, the gate's disclosure lines and any recorded
+    override, a trend over stored runs (a single point is stated, not drawn), and
+    **task detail for every task of the run** — the exact check that did not hold
+    with its missed/spurious items, per-task rates, cost, difficulty breakdown,
+    the run's own limitations, and the blinded review queue.
+  - **Policy posture**: decision counts by outcome and reason, chain
+    verification, and the most recent decisions. **Database snapshot**: counting
+    rows, not claims, with an uninitialised database reported as one readable
+    line plus the command that fixes it.
+  - Corrupt or half-written runs are named in `unreadable_runs`; a broken audit
+    log or an uninitialised database degrades the section instead of failing the
+    request.
+- **Dashboard: new default "Operations" tab** (`frontend/src/Operations.tsx`)
+  rendering that payload — readiness cards with next actions, KPI row, gate
+  table, trend with metric/window selectors, full task disclosure, policy and
+  database panels. Empty states name the command that produces the missing data.
+  `frontend/src/useApi.ts` now holds the shared `useFetch` hook (moved out of
+  `App.tsx`); `Sparkline` joins the component library and refuses to draw from a
+  single point.
+
+### Changed
+- `evaluation.runner._git_commit` is now the public `git_commit()`, so the
+  operations board can report the commit a build was produced from.
+- The dashboard opens on Operations; the other ten tabs and their data sources
+  are unchanged.
+
+### Verification
+- 17 unit tests over the aggregation (ordering by run time, gate outcomes for
+  identical/degraded/cross-digest/too-small runs, corrupt runs, review packets,
+  audit chain, uninitialised database, readiness vocabulary) and 4 API tests
+  over the endpoints (payload shape, validation of `history_limit`, a stored run
+  appearing after a controlled POST, consistency between the two endpoints).
+- `ruff check src tests`, `ruff format --check`, `mypy src/enzyme_x` and the
+  full `pytest` suite; `npx tsc -b` and `npm run build` for the frontend.
+- Exercised against a real store: two deterministic-baseline runs (18/21 tasks,
+  gate `pass`, 10 threshold outcomes), six policy decisions with an intact chain.
+
+### Non-claims
+- The board reports the evaluation programme's state; it does not make a
+  scientific claim. Where the suite has no signed references the page says the
+  ranking is withheld and why, and the scores remain a self-comparison over time.
+- Readiness is a checklist of *evidence present*, not a certification: `ready`
+  means "the artefact exists and verifies", nothing more.
+
 ## [Unreleased] — Milestone 12: evaluation programme
 
 ### Added

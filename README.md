@@ -411,7 +411,8 @@ and corpus-scale SQL aggregations for dashboard statistics.
   compatibility, data quality, real-data baseline, limitations).
 - Feature docs: `docs/protein-intelligence/`, `docs/prediction/`,
   `docs/autonomous-research/`, `docs/knowledge-graph/`,
-  `docs/dashboard/`, `docs/active-learning/`,
+  `docs/dashboard/` (including `09-operations.md`, the operations board),
+  `docs/active-learning/`,
   `docs/evidence-integration/`.
 - Execution harness (Milestone H1): `docs/harness/` (design note,
   architecture, tools & policy, engines, checkpoints/resume, MCP, operations).

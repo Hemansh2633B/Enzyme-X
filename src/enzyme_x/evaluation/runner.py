@@ -47,7 +47,9 @@ def package_version() -> str:
         return "0.0.0+unknown"
 
 
-def _git_commit() -> str | None:
+def git_commit() -> str | None:
+    """The commit the run was produced from, when the tree is a git checkout."""
+
     import shutil
     import subprocess
 
@@ -167,7 +169,7 @@ class EvaluationRunner:
             access_signatures={task.id: task.access_signature() for task in tasks},
             task_ids=[task.id for task in tasks],
             package_version=package_version(),
-            git_commit=_git_commit(),
+            git_commit=git_commit(),
             policy_enforced=True,
             notes=list(spec.notes),
             comparisons_allowed=True,
@@ -284,5 +286,6 @@ __all__ = [
     "RunOutput",
     "RunSpec",
     "budget_check",
+    "git_commit",
     "package_version",
 ]

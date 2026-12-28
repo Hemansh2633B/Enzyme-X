@@ -23,6 +23,12 @@ under `/api/v1`, return validated Pydantic schemas, and support
 | `POST /api/v1/evidence/{claim_id}/review` | Human review: `{"status": "accepted|rejected|requires_clarification", "note": "..."}` |
 | `GET /api/v1/ingestion-runs` | Ingestion run traces |
 | `GET /api/v1/datasets` | Imported versioned datasets (PAZy assays) |
+| `GET /api/v1/operations/summary` | Operations board: product facts, computed readiness checklist, evaluation progress (suite, latest run, trend, regression gate, task detail, review queue), policy posture, database snapshot. `history_limit` 1–50, default 12 |
+| `GET /api/v1/operations/evaluation` | The evaluation section of the board alone; same payload shape as `summary.evaluation` |
+
+The operations endpoints are read-only and degrade to stated reasons: an
+uninitialised database, a missing run or an unreadable audit log is reported in
+the payload (with the command that fixes it) rather than raised as a 500.
 
 The API is read-focused in Phase 1 (plus evidence review). It never exposes
 arbitrary queries; database access goes through repositories/services with
