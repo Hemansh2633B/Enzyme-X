@@ -432,6 +432,12 @@ and corpus-scale SQL aggregations for dashboard statistics.
   (the rule table, the boundaries that consult it, prompt-injection handling, SSRF
   and workspace confinement, registered runners, the append-only decision log, and
   the operating commands `enzyme-x policy …`).
+- Evaluation programme (Milestone 12): `docs/evaluation/EVALUATION_PROGRAMME.md`
+  (the fifteen capability categories, the versioned reviewed suite and its digest, how
+  claims/spans/refusals/budgets are graded, metrics with Wilson intervals and paired
+  bootstrap, regression gates and recorded overrides, ablations that refuse to rank,
+  blinded human review with Cohen's kappa, and the `enzyme-x eval …` / `benchmark`
+  commands).
 
 ## Contributing
 

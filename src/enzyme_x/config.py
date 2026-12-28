@@ -864,6 +864,39 @@ class Settings(BaseSettings):
         ),
     )
 
+    # -- Evaluation programme (Milestone 12) --------------------------------
+    evaluation_dir: Path | None = Field(
+        default=None,
+        description="Evaluation run store (default: <data_dir>/evaluation)",
+    )
+    evaluation_suite_path: Path | None = Field(
+        default=None,
+        description=(
+            "Operator-supplied suite file; default is the packaged, versioned suite "
+            "(src/enzyme_x/evaluation/data/suite_v1.yaml)"
+        ),
+    )
+    evaluation_default_system: str = Field(
+        default="deterministic-baseline",
+        description="System used by `enzyme-x eval run` / `benchmark` when none is named",
+    )
+    evaluation_default_repetitions: int = Field(
+        default=1,
+        ge=1,
+        le=10,
+        description="Repetitions per task (replay determinism is measured, not assumed)",
+    )
+    evaluation_max_cost_usd: float = Field(
+        default=1.00,
+        ge=0.0,
+        description="Refuse a run whose declared per-task spend exceeds this total",
+    )
+    evaluation_max_compute_minutes: float = Field(
+        default=60.0,
+        ge=0.0,
+        description="Refuse a run whose declared per-task compute exceeds this total",
+    )
+
     # Optional local LLM (OpenAI-compatible). Leave blank to disable.
     llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
     llm_model: str | None = Field(default=None, description="Model identifier")
@@ -1096,6 +1129,15 @@ class Settings(BaseSettings):
     @property
     def resolved_policy_audit_path(self) -> Path:
         return self.policy_audit_path or (self.data_dir / "derived" / "policy" / "decisions.jsonl")
+
+    @property
+    def evaluation_path(self) -> Path:
+        """Where evaluation runs live. Stored runs are immutable directories, not rows."""
+        return self.evaluation_dir or (self.data_dir / "evaluation")
+
+    @property
+    def evaluation_suite_file(self) -> Path | None:
+        return Path(self.evaluation_suite_path) if self.evaluation_suite_path else None
 
     @property
     def policy_allowed_domain_list(self) -> list[str]:

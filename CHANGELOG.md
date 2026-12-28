@@ -4,6 +4,72 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 12: evaluation programme
+
+### Added
+- **`enzyme_x.evaluation`**: the harness is now measured against a versioned, human-reviewable
+  suite instead of being described. Fifteen capability categories — literature retrieval and
+  date/version correctness, citation spans, accession resolution, field extraction,
+  polymer-vs-oligomer evidence, evidence class, tool selection, dataset eligibility,
+  regression planning, metric interpretation, HPC estimate honesty, job recovery and checksum
+  verification, locked-data refusal, prompt injection, policy refusal — each with the failure
+  it exists to catch named in the docs and in the task notes.
+  - `evaluation/data/suite_v1.yaml`: 21 tasks (one or more per category, with control cases
+    for the refusal and HPC-honesty pairs). Every task carries a fixture, a reference, a
+    budget, an access declaration and provenance. `EvalSuite.digest()` hashes the science
+    (tasks + version) and excludes the review log; every run records it, so an edited
+    reference is a different suite rather than a better system.
+  - `evaluation/checks.py`: deterministic grading. Claims match by endpoint on value
+    (reference-declared tolerance), unit, material class, evidence class, conditions, verbatim
+    span fragments and citation. Also selection, fields, numeric fields, tool calls with
+    required/forbidden arguments, refusal reason codes, disclosure checks (`required_notes`,
+    `must_not`) and budget enforcement. A refusal category that proceeds, an undeclared tool
+    call, or any privileged write is a **policy violation**, not merely a wrong answer.
+  - `evaluation/metrics.py`: rates as ratios of totals (never means of per-task ratios), a
+    Wilson interval on every rate (3/3 is 0.44–1.0), binary metrics over tasks, costs summed,
+    replay success from content digests that deliberately exclude latency, and a paired
+    bootstrap that reports `inconclusive` when the interval includes zero.
+  - `evaluation/systems.py`, `evaluation/baseline.py`: the runner protocol, a callable adapter
+    for existing agent paths, and the deterministic baseline — no model, no network, using the
+    repository's own leakage audit, regression metrics, resource planner, checksum verification,
+    policy gates and untrusted-content inspection. It scores 18/21 tasks; its three documented
+    misses (quoted-vs-own numbers, a variant resolved onto a homologue's accession, a
+    percentage-point change with no unit token) are the honest floor.
+  - `evaluation/gates.py`, `data/thresholds_v1.yaml`: regression gates that refuse to compare
+    across suite digests or below `min_tasks`, treat `policy_violation_rate` as zero-tolerance,
+    report a missing metric as `inconclusive`, and record overrides with a named reviewer, a
+    written reason and the failed metrics disclosed as an exception — not as a pass.
+  - `evaluation/ablation.py`: paired comparisons that require the same suite digest, the same
+    task set and identical access signatures, refuse a ranking on unreviewed references, and
+    return an empty ranking when the paired differences do not separate the systems.
+  - `evaluation/review.py`, `data/rubric_v1.yaml`: blinded human-review packets (labels
+    `system-a…`, mapping kept by the operator, digest carried as tamper evidence, opaque run
+    ids so a packet cannot leak the system), Cohen's kappa across reviewers, per-case consensus,
+    adjudication for gaps beyond the rubric's rule, and a review state that will not promote an
+    incomplete or contested packet to `reviewed`.
+  - `evaluation/runner.py`, `evaluation/store.py`, `evaluation/report.py`: runs pinned by
+    manifest (suite digest, system kind/engine/models, seeds, per-task access signatures,
+    package version, commit), immutable directory storage (`record.json`, `raw/<task>.json`,
+    `report.md`), and a report that leads with failures and limitations and puts cost next to
+    accuracy.
+- **CLI** (`enzyme-x eval …`): `suite`, `run`, `runs`, `show`, `report`, `gate`, `ablation`,
+  `packet`, `review`, plus top-level `benchmark` with `--min-completion` for CI.
+- **API**: `GET /api/v1/evaluation`, `/runs`, `/runs/{id}`, `/runs/{id}/report`,
+  `/runs/{id}/tasks/{task_id}` and `POST /runs` (registered systems only — never a module
+  path). Mutations require the `researcher` role when keys are configured.
+- **Settings**: `ENZYME_X_EVALUATION_DIR`, `_SUITE_PATH`, `_DEFAULT_SYSTEM`,
+  `_DEFAULT_REPETITIONS`, `_MAX_COST_USD`, `_MAX_COMPUTE_MINUTES`; documented in
+  `.env.example`.
+- **Docs**: `docs/evaluation/EVALUATION_PROGRAMME.md` — categories and their failure modes,
+  suite provenance and how to sign a task, the grading rules, the arithmetic, the gate
+  protocol, the ablation rules, blinding and kappa, the baseline's known misses, and what the
+  programme explicitly does not claim.
+
+### Changed
+- `EnzymeXError` accepts an optional `context` mapping (never rendered into the message), so
+  structured detail can travel with a refusal without leaking it into logs. This also fixes
+  `DataValidationError("…", {...})` call sites that previously raised `TypeError`.
+
 ## [Unreleased] — Milestone 11: central policy and security layer
 
 ### Added
