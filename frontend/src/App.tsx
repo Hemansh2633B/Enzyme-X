@@ -1,14 +1,18 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import { apiGet, apiPost, asItems, asTotal, fileToBase64, fmt, qs } from "./api";
 import {
   BarChart, ComponentBars, ComputationalBadge, ErrorBox, Kv, Loading, Pager, StatCard, StatusBadge,
 } from "./components";
+import { useFetch } from "./useApi";
+
 const GraphExplorer = lazy(() => import("./GraphExplorer"));
+const OperationsView = lazy(() => import("./Operations"));
 const ModelsHpcView = lazy(() => import("./ModelsHpc"));
 
 type AnyRec = Record<string, any>;
 
 const TABS = [
+  ["operations", "Operations"],
   ["overview", "Overview"],
   ["proteins", "Protein Explorer"],
   ["graph", "Knowledge Graph"],
@@ -24,7 +28,7 @@ const TABS = [
 type TabId = (typeof TABS)[number][0];
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>("overview");
+  const [tab, setTab] = useState<TabId>("operations");
   const [theme, setTheme] = useState<string>(document.documentElement.dataset.theme ?? "light");
 
   const toggleTheme = () => {
@@ -62,6 +66,11 @@ export default function App() {
         ))}
       </nav>
       <main role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        {tab === "operations" && (
+          <Suspense fallback={<Loading label="Loading the operations board…" />}>
+            <OperationsView />
+          </Suspense>
+        )}
         {tab === "overview" && <OverviewView />}
         {tab === "proteins" && <ProteinsView />}
         {tab === "graph" && (
@@ -88,27 +97,6 @@ export default function App() {
       </footer>
     </div>
   );
-}
-
-function useFetch<T>(path: string | null, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const reload = useCallback(async () => {
-    if (!path) return;
-    setLoading(true);
-    setError(null);
-    try {
-      setData(await apiGet<T>(path));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, ...deps]);
-  useEffect(() => { void reload(); }, [reload]);
-  return { data, error, loading, reload };
 }
 
 /* ------------------------------- Overview ------------------------------- */

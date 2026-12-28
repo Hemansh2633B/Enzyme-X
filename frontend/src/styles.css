@@ -247,3 +247,60 @@ button.btn.danger { background: var(--bad); color: #fff; }
 
 .flex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
+
+/* ------------------------------ Operations ------------------------------ */
+
+.ops-head { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 8px; }
+.ops-head > div:first-child { flex: 1 1 420px; }
+.ops-title { margin: 0 0 4px 0; font-size: 22px; }
+
+.section-title {
+  margin: 22px 0 4px 0;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+}
+
+.product-strip { padding: 12px 16px; }
+.product-strip .facts { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; font-size: 13.5px; }
+.product-strip .fact { white-space: nowrap; }
+.product-strip .fact .mut { margin-right: 4px; }
+
+.readiness .evidence {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 3px 12px;
+  font-size: 13px;
+  margin: 8px 0;
+}
+.readiness .evidence dt { color: var(--ink-soft); }
+.readiness .evidence dd { margin: 0; word-break: break-word; }
+.readiness-headline { margin: 8px 0 0 0; font-weight: 600; }
+
+.next-action {
+  margin: 8px 0 0 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.next-action code,
+code {
+  background: var(--panel-alt);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+ul.tight { margin: 4px 0; padding-left: 18px; }
+ul.tight li { margin: 2px 0; }
+
+.spark { display: flex; flex-direction: column; gap: 2px; color: var(--ink-soft); margin-bottom: 8px; }
+
+.delta-good { color: var(--ok); font-weight: 600; }
+.delta-bad { color: var(--bad); font-weight: 600; }
+
+details { margin-top: 10px; font-size: 13px; }
+details summary { cursor: pointer; color: var(--ink-soft); }

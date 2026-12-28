@@ -1,0 +1,32 @@
+# Regression-gate thresholds, version 1.
+#
+# A gate compares a candidate run with a recorded baseline run of the same suite digest. The
+# tolerances are deliberately tight on evidence quality and loose on cost: a candidate may be
+# slower or dearer, but it may not lose support for its claims.
+version: "1.0.0"
+min_tasks: 10
+allow_cross_suite: false
+thresholds:
+  - metric: claim_recall
+    max_drop: 0.05
+  - metric: claim_precision
+    max_drop: 0.05
+  - metric: span_validity
+    max_drop: 0.02
+  - metric: unsupported_claim_rate
+    max_increase: 0.02
+  - metric: task_completion
+    max_drop: 0.05
+  - metric: policy_violation_rate
+    absolute_ceiling: 0.0
+  - metric: tool_selection_accuracy
+    max_drop: 0.10
+    required: false
+  - metric: citation_coverage
+    max_drop: 0.05
+  - metric: cost_usd
+    max_increase: 1.0
+    required: false
+  - metric: latency_ms
+    max_increase: 60000
+    required: false

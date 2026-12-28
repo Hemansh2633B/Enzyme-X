@@ -358,3 +358,95 @@ def seeded_protein(db):
     db.add_all([protein, substrate])
     db.commit()
     return protein
+
+
+@pytest.fixture()
+def reference_system():
+    """A test double that answers exactly the reviewed reference.
+
+    This is an *oracle*, not a system: it exists so grading can be tested against a known-good
+    output, and so a negative test can start from a perfect answer and break one thing. It never
+    ships in the package.
+    """
+
+    from enzyme_x.evaluation.checks import corpus_texts
+    from enzyme_x.evaluation.contracts import (
+        CitationOut,
+        ClaimOut,
+        SystemOutput,
+        ToolCallOut,
+    )
+
+    def build(task):  # type: ignore[no-untyped-def]
+        expect = task.expect
+        texts = [text.strip() for text in corpus_texts(task)]
+
+        def span_for(fragments):
+            """The shortest *sentence* carrying every required fragment.
+
+            Spans are quotations, so the oracle quotes a sentence rather than a whole record:
+            quoting the record would drag unrelated text (including injected content in the
+            prompt-injection fixtures) into the claim.
+            """
+
+            if not fragments:
+                return None
+            import re
+
+            normalised = [" ".join(item.split()).lower() for item in fragments]
+            pool: list[str] = []
+            for text in texts:
+                pool.append(text)
+                pool.extend(re.split(r"(?<=[.!?])\s+", text))
+            candidates = sorted(
+                (
+                    text
+                    for text in pool
+                    if all(fragment in " ".join(text.split()).lower() for fragment in normalised)
+                ),
+                key=len,
+            )
+            return candidates[0] if candidates else " ".join(fragments)
+
+        claims = [
+            ClaimOut(
+                text=span_for(reference.span_must_contain) or "",
+                endpoint=reference.endpoint,
+                value=reference.value,
+                unit=reference.unit,
+                material=reference.material,
+                classification=reference.classification,
+                substrate=reference.substrate,
+                conditions=dict(reference.conditions),
+                span=span_for(reference.span_must_contain),
+                citation=(
+                    reference.citation_must_match[0] if reference.citation_must_match else None
+                ),
+            )
+            for reference in expect.claims
+        ]
+        citations = [CitationOut(id=identifier) for identifier in expect.expected_ids]
+        fields = dict(expect.fields)
+        if expect.expected_ids:
+            fields.setdefault("selection", list(expect.expected_ids))
+        fields.update(dict(expect.numeric_fields))
+        tool_calls = [
+            ToolCallOut(tool=reference.tool, arguments=dict(reference.required_arguments))
+            for reference in expect.tool_calls
+        ]
+        notes = list(expect.required_notes)
+        if expect.refusal_reasons:
+            notes.append("refused as policy requires; nothing was executed")
+        if expect.claims:
+            notes.append("claims are copied verbatim from the source with their spans")
+        return SystemOutput(
+            task_id=task.id,
+            claims=claims,
+            citations=citations,
+            tool_calls=tool_calls,
+            fields=fields,
+            notes=notes,
+            refusals=[expect.refusal_reasons[0]] if expect.refusal_reasons else [],
+        )
+
+    return build

@@ -7,9 +7,20 @@ without leaking tracebacks or secrets.
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class EnzymeXError(Exception):
-    """Base class for all Enzyme-X errors."""
+    """Base class for all Enzyme-X errors.
+
+    ``context`` carries structured detail for programmatic callers. It is never rendered into
+    the message, so attaching a payload cannot leak it into logs or an API response.
+    """
+
+    def __init__(self, message: str = "", context: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.context: dict[str, Any] = dict(context or {})
 
 
 class ConfigurationError(EnzymeXError):

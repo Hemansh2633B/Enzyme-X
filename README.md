@@ -411,7 +411,8 @@ and corpus-scale SQL aggregations for dashboard statistics.
   compatibility, data quality, real-data baseline, limitations).
 - Feature docs: `docs/protein-intelligence/`, `docs/prediction/`,
   `docs/autonomous-research/`, `docs/knowledge-graph/`,
-  `docs/dashboard/`, `docs/active-learning/`,
+  `docs/dashboard/` (including `09-operations.md`, the operations board),
+  `docs/active-learning/`,
   `docs/evidence-integration/`.
 - Execution harness (Milestone H1): `docs/harness/` (design note,
   architecture, tools & policy, engines, checkpoints/resume, MCP, operations).
@@ -432,6 +433,12 @@ and corpus-scale SQL aggregations for dashboard statistics.
   (the rule table, the boundaries that consult it, prompt-injection handling, SSRF
   and workspace confinement, registered runners, the append-only decision log, and
   the operating commands `enzyme-x policy …`).
+- Evaluation programme (Milestone 12): `docs/evaluation/EVALUATION_PROGRAMME.md`
+  (the fifteen capability categories, the versioned reviewed suite and its digest, how
+  claims/spans/refusals/budgets are graded, metrics with Wilson intervals and paired
+  bootstrap, regression gates and recorded overrides, ablations that refuse to rank,
+  blinded human review with Cohen's kappa, and the `enzyme-x eval …` / `benchmark`
+  commands).
 
 ## Contributing
 

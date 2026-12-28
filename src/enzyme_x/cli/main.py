@@ -5598,3 +5598,485 @@ def policy_check(
         console.print_json(data=payload)
         return
     console.print_json(data=payload["verdict"])
+
+
+# ---------------------------------------------------------------------------
+# Evaluation programme (Milestone 12)
+# ---------------------------------------------------------------------------
+eval_app = typer.Typer(
+    help="Evaluation programme: reviewed suite, runs, gates, ablations and human review."
+)
+app.add_typer(eval_app, name="eval")
+
+
+def _evaluation_suite(suite_path: str | None = None):  # type: ignore[no-untyped-def]
+    from enzyme_x.evaluation.suite import load_suite
+
+    settings = _settings()
+    chosen = suite_path or settings.evaluation_suite_file
+    return load_suite(chosen)
+
+
+def _evaluation_store():  # type: ignore[no-untyped-def]
+    from enzyme_x.evaluation.store import EvaluationStore
+
+    return EvaluationStore(_settings().evaluation_path)
+
+
+def _evaluation_system(name: str):  # type: ignore[no-untyped-def]
+    """Resolve ``--system``: a registered system, or ``module:function`` wrapped as a system."""
+
+    import importlib
+
+    from enzyme_x.evaluation.contracts import SystemConfig
+    from enzyme_x.evaluation.semantics import SystemKind
+    from enzyme_x.evaluation.systems import CallableSystem, build_system
+
+    if ":" not in name:
+        return build_system(name)
+    module_name, _, attribute = name.partition(":")
+    module = importlib.import_module(module_name)
+    fn = getattr(module, attribute, None)
+    if not callable(fn):
+        _fail(f"{name!r} does not resolve to a callable")
+    return CallableSystem(
+        SystemConfig(
+            id=f"callable-{attribute}", kind=SystemKind.HARNESS, engine=f"callable:{name}"
+        ),
+        fn,
+    )
+
+
+def _evaluation_budget(loaded) -> None:  # type: ignore[no-untyped-def]
+    """Refuse a run whose declared budgets are beyond the configured ceiling."""
+
+    settings = _settings()
+    total_cost = sum(task.budget.cost_usd for task in loaded.suite.tasks)
+    total_compute = sum(task.budget.compute_minutes for task in loaded.suite.tasks)
+    if total_cost > settings.evaluation_max_cost_usd + 1e-9:
+        _fail(
+            f"declared suite spend ${total_cost:.2f} exceeds ENZYME_X_EVALUATION_MAX_COST_USD "
+            f"({settings.evaluation_max_cost_usd:.2f}); nothing was run"
+        )
+    if total_compute > settings.evaluation_max_compute_minutes + 1e-9:
+        _fail(
+            f"declared suite compute {total_compute:.1f} min exceeds "
+            f"ENZYME_X_EVALUATION_MAX_COMPUTE_MINUTES "
+            f"({settings.evaluation_max_compute_minutes:.1f}); nothing was run"
+        )
+
+
+def _print_metrics_block(block) -> None:  # type: ignore[no-untyped-def]
+    table = Table(title=block.label)
+    for column in ("Metric", "Value", "95% interval", "n"):
+        table.add_column(column)
+    for item in block.metrics:
+        interval = (
+            f"{item.low:.3f}–{item.high:.3f}"
+            if item.low is not None and item.high is not None
+            else "-"
+        )
+        table.add_row(item.metric.value, f"{item.value:.4f}", interval, str(item.n))
+    console.print(table)
+
+
+@eval_app.command("suite")
+@_guard_research
+def eval_suite(
+    suite_path: str | None = typer.Option(None, "--suite", help="Suite file (default: packaged)."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Show the loaded suite: version, digest, coverage and review state."""
+    loaded = _evaluation_suite(suite_path)
+    manifest = loaded.manifest()
+    if as_json:
+        console.print_json(data=manifest)
+        return
+    table = Table(title=f"{loaded.suite.suite} v{loaded.version}")
+    for column in ("Category", "Tasks"):
+        table.add_column(column)
+    for name, count in manifest["coverage"].items():
+        table.add_row(name, str(count))
+    console.print(table)
+    console.print_json(
+        data={
+            "digest": loaded.digest,
+            "source": loaded.source,
+            "n_tasks": manifest["n_tasks"],
+            "missing_categories": manifest["missing_categories"],
+            "review_status": loaded.review_status,
+        }
+    )
+    from enzyme_x.evaluation.suite import review_gate
+
+    allowed, reasons = review_gate(loaded.suite)
+    if not allowed:
+        console.print("[yellow]comparative labels withheld:[/yellow] " + "; ".join(reasons))
+
+
+@eval_app.command("run")
+@_guard_research
+def eval_run(
+    system: str | None = typer.Option(None, "--system", help="System id, or module:function."),
+    suite_path: str | None = typer.Option(None, "--suite", help="Suite file (default: packaged)."),
+    task: list[str] = typer.Option([], "--task", help="Restrict to task ids (repeatable)."),
+    seed: int = typer.Option(0, "--seed", help="Seed recorded in the manifest."),
+    repetitions: int | None = typer.Option(
+        None, "--repetitions", help="Runs per task (default: setting)."
+    ),
+    store: bool = typer.Option(True, "--store/--no-store", help="Persist the run."),
+    report_path: str | None = typer.Option(
+        None, "--report", help="Write the markdown report here."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON summary."),
+) -> None:
+    """Run a suite against a system, score it, and store the run."""
+    from pathlib import Path
+
+    from enzyme_x.evaluation.report import render_markdown, report_json
+    from enzyme_x.evaluation.runner import EvaluationRunner, RunSpec
+
+    settings = _settings()
+    loaded = _evaluation_suite(suite_path)
+    _evaluation_budget(loaded)
+    runner_system = _evaluation_system(system or settings.evaluation_default_system)
+    runner = EvaluationRunner(loaded, workspace=settings.evaluation_path / "scratch")
+    output = runner.execute(
+        RunSpec(
+            system=runner_system,
+            task_ids=list(task) or None,
+            repetitions=repetitions or settings.evaluation_default_repetitions,
+            seed=seed,
+        )
+    )
+    report = render_markdown(output.record, suite_source=loaded.source)
+    if store:
+        _evaluation_store().save(output.record, raw=output.raw, report=report)
+    if report_path:
+        Path(report_path).expanduser().write_text(report, encoding="utf-8")
+    if as_json:
+        console.print_json(data=report_json(output.record))
+        return
+    console.print(report)
+
+
+@eval_app.command("runs")
+@_guard_research
+def eval_runs(
+    limit: int = typer.Option(20, "--limit", help="How many runs to list."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """List stored runs, newest first."""
+    items = _evaluation_store().list_runs(limit=limit)
+    if as_json:
+        console.print_json(data={"count": len(items), "items": items})
+        return
+    if not items:
+        console.print("[yellow]no stored runs[/yellow]")
+        return
+    table = Table(title="Stored evaluation runs")
+    for column in ("Run", "System", "Suite", "Tasks", "Completion", "Started"):
+        table.add_column(column)
+    for item in items:
+        table.add_row(
+            item["run_id"],
+            f"{item['system_id']} ({item['system_kind']})",
+            str(item.get("suite_version")),
+            str(item.get("n_tasks")),
+            "-" if item.get("task_completion") is None else f"{item['task_completion']:.3f}",
+            str(item.get("started_at", ""))[:19],
+        )
+    console.print(table)
+
+
+@eval_app.command("show")
+@_guard_research
+def eval_show(
+    run_id: str = typer.Argument(..., help="Stored run id."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Show one stored run's metrics and limitations."""
+    from enzyme_x.evaluation.report import report_json
+
+    record = _evaluation_store().load(run_id)
+    if as_json:
+        console.print_json(data=report_json(record))
+        return
+    if record.metrics is not None:
+        _print_metrics_block(record.metrics)
+    for limitation in record.limitations:
+        console.print(f"[dim]- {limitation}[/dim]")
+
+
+@eval_app.command("report")
+@_guard_research
+def eval_report(
+    run_id: str = typer.Argument(..., help="Stored run id."),
+    output_path: str | None = typer.Option(None, "--output", help="Write to this file."),
+) -> None:
+    """Render (or re-render) the markdown report for a stored run."""
+    from pathlib import Path
+
+    from enzyme_x.evaluation.report import render_markdown
+
+    store = _evaluation_store()
+    record = store.load(run_id)
+    report = render_markdown(record)
+    if output_path:
+        Path(output_path).expanduser().write_text(report, encoding="utf-8")
+        console.print(f"[green]report written[/green] {output_path}")
+    else:
+        store.write_report(run_id, report)
+        console.print(report)
+
+
+@eval_app.command("gate")
+@_guard_research
+def eval_gate(
+    baseline: str = typer.Option(..., "--baseline", help="Baseline run id."),
+    candidate: str = typer.Option(..., "--candidate", help="Candidate run id."),
+    thresholds: str | None = typer.Option(None, "--thresholds", help="Threshold file."),
+    override_reviewer: str | None = typer.Option(
+        None, "--override-reviewer", help="Named human recording an override."
+    ),
+    override_reason: str | None = typer.Option(
+        None, "--override-reason", help="Why the failed thresholds are accepted (>= 20 chars)."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Compare two stored runs against the regression thresholds."""
+    from enzyme_x.evaluation.contracts import GateOverride
+    from enzyme_x.evaluation.gates import evaluate_gates, load_thresholds
+
+    store = _evaluation_store()
+    baseline_record = store.load(baseline)
+    candidate_record = store.load(candidate)
+    override = None
+    if (override_reviewer is None) != (override_reason is None):
+        _fail("an override needs both --override-reviewer and --override-reason")
+    if override_reviewer is not None and override_reason is not None:
+        override = GateOverride(
+            reviewer=override_reviewer,
+            reason=override_reason,
+            baseline_run=baseline,
+            candidate_run=candidate,
+            failed_metrics=[],
+        )
+    report = evaluate_gates(
+        baseline_record,
+        candidate_record,
+        load_thresholds(thresholds),
+        override=override,
+    )
+    if as_json:
+        console.print_json(data=report.model_dump(mode="json"))
+    else:
+        table = Table(title=f"Gate: {baseline} → {candidate}")
+        for column in ("Metric", "Baseline", "Candidate", "Delta", "Verdict", "Why"):
+            table.add_column(column)
+        for item in report.outcomes:
+            table.add_row(
+                item.metric.value,
+                "-" if item.baseline is None else f"{item.baseline:.4f}",
+                "-" if item.candidate is None else f"{item.candidate:.4f}",
+                "-" if item.delta is None else f"{item.delta:+.4f}",
+                item.verdict.value,
+                item.rationale,
+            )
+        console.print(table)
+        for line in report.disclosed:
+            console.print(f"[dim]{line}[/dim]")
+        console.print(f"decision: [bold]{report.decision.value}[/bold] ({report.n_failed} failed)")
+    if report.decision.value == "fail":
+        raise typer.Exit(code=1)
+
+
+@eval_app.command("ablation")
+@_guard_research
+def eval_ablation(
+    systems: str = typer.Option(..., "--systems", help="Comma-separated system ids."),
+    suite_path: str | None = typer.Option(None, "--suite", help="Suite file (default: packaged)."),
+    task: list[str] = typer.Option([], "--task", help="Restrict to task ids (repeatable)."),
+    iterations: int = typer.Option(1000, "--iterations", help="Bootstrap resamples."),
+    repetitions: int = typer.Option(1, "--repetitions", help="Runs per task per system."),
+    seed: int = typer.Option(0, "--seed", help="Bootstrap and run seed."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Run several systems on the same tasks and compare them pairwise."""
+    from enzyme_x.evaluation.ablation import AblationRunner, ablation_request
+    from enzyme_x.evaluation.runner import EvaluationRunner
+
+    settings = _settings()
+    loaded = _evaluation_suite(suite_path)
+    _evaluation_budget(loaded)
+    ids = [item.strip() for item in systems.split(",") if item.strip()]
+    if len(ids) < 2:
+        _fail("an ablation needs at least two systems")
+    resolved = {identifier: _evaluation_system(identifier) for identifier in ids}
+    runner = EvaluationRunner(loaded, workspace=settings.evaluation_path / "scratch")
+    request = ablation_request(
+        loaded.version,
+        [resolved[identifier].config for identifier in ids],
+        task_ids=list(task) or None,
+        repetitions=repetitions,
+        bootstrap_iterations=iterations,
+        seed=seed,
+    )
+    outcome = AblationRunner(loaded, runner=runner).run(request, systems=resolved)
+    store = _evaluation_store()
+    for system_id, record in outcome.runs.items():
+        if not store.exists(record.manifest.run_id):
+            store.save(record, raw=outcome.raws.get(system_id))
+    result = outcome.result
+    if as_json:
+        console.print_json(data=result.model_dump(mode="json"))
+    else:
+        table = Table(title="Paired comparisons")
+        for column in (
+            "Metric",
+            "A",
+            "B",
+            "A value",
+            "B value",
+            "Difference",
+            "95% interval",
+            "Verdict",
+        ):
+            table.add_column(column)
+        for item in result.comparisons:
+            table.add_row(
+                item.metric.value,
+                item.a_system,
+                item.b_system,
+                f"{item.a_value:.4f}",
+                f"{item.b_value:.4f}",
+                f"{item.difference:+.4f}",
+                "-" if item.low is None else f"{item.low:+.4f} to {item.high:+.4f}",
+                item.verdict.value,
+            )
+        console.print(table)
+        for line in result.disclosure:
+            console.print(f"[dim]{line}[/dim]")
+        if result.ranking:
+            console.print(f"ranking: [bold]{' > '.join(result.ranking)}[/bold]")
+        else:
+            console.print(
+                "[yellow]no ranking:[/yellow] the comparisons do not separate the systems"
+            )
+        console.print(f"best: {result.best or '-'} | verdict: {result.verdict.value}")
+
+
+@eval_app.command("packet")
+@_guard_research
+def eval_packet(
+    run_id: str = typer.Argument(..., help="Stored run id."),
+    output_path: str | None = typer.Option(None, "--output", help="Where to write the packet."),
+    max_cases: int = typer.Option(40, "--max-cases", help="Maximum cases in the packet."),
+    seed: int = typer.Option(0, "--seed", help="Sampling seed."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Build a blinded human-review packet from a stored run."""
+    from pathlib import Path
+
+    from enzyme_x.evaluation.review import build_packet, save_packet
+
+    store = _evaluation_store()
+    record = store.load(run_id)
+    raw = {
+        score.task_id: store.load_raw(run_id, score.task_id)
+        for score in record.results
+        if (store._path_for(run_id) / "raw" / f"{score.task_id}.json").is_file()
+    }
+    packet, mapping = build_packet(record, raw, seed=seed, max_cases=max_cases)
+    destination = Path(output_path or (store.root / run_id / "review_packet.json"))
+    save_packet(packet, destination)
+    if as_json:
+        console.print_json(data=packet.model_dump(mode="json"))
+    else:
+        console.print(
+            f"[green]packet written[/green] {destination} ({len(packet.cases)} cases, "
+            f"{len(mapping)} system label(s))"
+        )
+        console.print(
+            "[yellow]keep the label mapping safe[/yellow]: the packet carries only its digest "
+            f"({packet.blind_map_digest[:12]}…) so reviewers cannot tell systems apart"
+        )
+
+
+@eval_app.command("review")
+@_guard_research
+def eval_review(
+    packet: str = typer.Option(..., "--packet", help="Packet JSON file."),
+    reviews: str = typer.Option(..., "--reviews", help="Reviews JSON (list of HumanReview)."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Ingest human reviews: coverage, Cohen's kappa and adjudication state."""
+    import json
+    from pathlib import Path
+
+    from enzyme_x.evaluation.contracts import HumanReview
+    from enzyme_x.evaluation.review import ingest_reviews, load_packet
+
+    loaded_packet = load_packet(packet)
+    payload = json.loads(Path(reviews).expanduser().read_text(encoding="utf-8"))
+    entries = payload["reviews"] if isinstance(payload, dict) else payload
+    ingestion = ingest_reviews(
+        loaded_packet, [HumanReview.model_validate(item) for item in entries]
+    )
+    if as_json:
+        console.print_json(data=ingestion.model_dump(mode="json"))
+        return
+    console.print_json(
+        data={
+            "packet": ingestion.packet_id,
+            "coverage": ingestion.coverage,
+            "kappa": ingestion.kappa,
+            "kappa_interpretation": ingestion.kappa_interpretation,
+            "needs_adjudication": ingestion.needs_adjudication,
+            "unblinded": ingestion.unblinded,
+        }
+    )
+
+
+@app.command("benchmark")
+@_guard_research
+def benchmark(
+    system: str | None = typer.Option(None, "--system", help="System id, or module:function."),
+    repetitions: int | None = typer.Option(None, "--repetitions", help="Runs per task."),
+    min_completion: float | None = typer.Option(
+        None, "--min-completion", help="Exit non-zero if task completion is below this."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON summary."),
+) -> None:
+    """Run the packaged suite end to end and store the run (the CI benchmark)."""
+    from enzyme_x.evaluation.report import render_markdown, report_json
+    from enzyme_x.evaluation.runner import EvaluationRunner, RunSpec
+    from enzyme_x.evaluation.semantics import MetricName
+
+    settings = _settings()
+    loaded = _evaluation_suite(None)
+    _evaluation_budget(loaded)
+    runner_system = _evaluation_system(system or settings.evaluation_default_system)
+    runner = EvaluationRunner(loaded, workspace=settings.evaluation_path / "scratch")
+    output = runner.execute(
+        RunSpec(
+            system=runner_system,
+            repetitions=repetitions or settings.evaluation_default_repetitions,
+            seed=0,
+        )
+    )
+    report = render_markdown(output.record, suite_source=loaded.source)
+    _evaluation_store().save(output.record, raw=output.raw, report=report)
+    if as_json:
+        console.print_json(data=report_json(output.record))
+    else:
+        console.print(report)
+    if min_completion is not None:
+        metrics = output.record.metrics
+        completion = metrics.get(MetricName.TASK_COMPLETION) if metrics else None
+        if completion is None or completion < min_completion:
+            console.print(
+                f"[red]task completion {completion} is below "
+                f"--min-completion {min_completion}[/red]"
+            )
+            raise typer.Exit(code=1)

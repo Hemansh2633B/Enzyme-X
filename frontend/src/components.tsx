@@ -105,6 +105,51 @@ export function Pager({
   );
 }
 
+/**
+ * A trend line over stored runs. Two points are the minimum a line can honestly show, so
+ * anything shorter says so instead of drawing a flat lie.
+ */
+export function Sparkline({
+  values, width = 260, height = 56, label, digits = 3, unit = "",
+}: { values: number[]; width?: number; height?: number; label: string; digits?: number; unit?: string }) {
+  const clean = values.filter((value) => Number.isFinite(value));
+  if (clean.length < 2) {
+    return <p className="mut">Needs at least two stored runs to plot a trend ({clean.length} available).</p>;
+  }
+  const min = Math.min(...clean);
+  const max = Math.max(...clean);
+  const span = max - min || 1;
+  const step = (width - 10) / (clean.length - 1);
+  const points = clean.map((value, index) => {
+    const x = 5 + index * step;
+    const y = height - 6 - ((value - min) / span) * (height - 14);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const last = clean[clean.length - 1];
+  const first = clean[0];
+  return (
+    <div className="spark">
+      <svg
+        width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img"
+        aria-label={`${label}: ${clean.length} runs, from ${fmt(first, digits)}${unit} to ${fmt(last, digits)}${unit}`}
+      >
+        <line x1="4" y1={height - 5} x2={width - 4} y2={height - 5} stroke="currentColor" strokeOpacity="0.25" />
+        <polyline
+          points={points.join(" ")} fill="none" stroke="var(--accent)" strokeWidth="2"
+          strokeLinejoin="round" strokeLinecap="round"
+        />
+        {points.map((point, index) => {
+          const [x, y] = point.split(",");
+          return <circle key={index} cx={x} cy={y} r={index === points.length - 1 ? 3.5 : 2.2} fill="var(--accent)" />;
+        })}
+      </svg>
+      <div className="mut mono">
+        {fmt(min, digits)}{unit} … {fmt(max, digits)}{unit} over {clean.length} runs
+      </div>
+    </div>
+  );
+}
+
 export function Kv({ rows }: { rows: Array<[string, ReactNode]> }) {
   return (
     <dl className="kv">
