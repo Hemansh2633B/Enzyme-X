@@ -4,6 +4,53 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 2: MCP integration layer (servers, transports, trust)
+
+### Added
+- **Optional package `enzyme_x.mcp`** (extra `mcp`): one shared registry that
+  exposes canonical Enzyme-X services as MCP tools, resources and prompts.
+  Every exposure declares name/version, description, input **and** output
+  schema, the dotted path of the service it calls, permission class
+  (read/write/compute/network), resource intensity, timeout, data
+  classification, provenance level, approval requirement and allowed agent
+  roles. Importing the package pulls in no MCP SDK code (blocker-tested).
+- **Seven first-party servers** — `literature`, `web`, `protein`, `models`,
+  `ml`, `hpc`, `evidence` — with eleven read-only smoke tools, seven resource
+  templates (`enzyme-x://protein/{identifier}`, publications, experiments,
+  dataset versions, model runs, artifacts, research sessions) and five prompt
+  templates (research planning, literature review, protein assessment, model
+  critique, report generation).
+- **One implementation rule**: the native typed wrapper and the MCP handler both
+  call `ToolExecutor`, which resolves the registry's `service` path at call
+  time. A test asserts the native and MCP results are equal for the same
+  fixture; no science is duplicated in a server module.
+- **Transports**: local `stdio` (`python -m enzyme_x.mcp <server>`,
+  read-only by default) and **authenticated Streamable HTTP** with OAuth 2.1
+  resource-server settings (issuer, resource URL, required scopes, static bearer
+  verifier). The HTTP transport refuses to build without a verifier, and the
+  SDK's Host/Origin allowlist is configured explicitly.
+- **Discovery & operations**: `enzyme-x mcp list|doctor|inspect|describe|call|
+  serve|audit|external`, plus a JSON manifest per server for docs and tooling.
+- **External MCP client**: disabled by default, allowlisted
+  (`ENZYME_X_MCP_EXTERNAL_SERVERS`), per-tool grants required, https-only for
+  remote URLs, secret scoping for stdio env and HTTP headers, and every remote
+  description/result marked and wrapped as untrusted data.
+- **Security envelope**: SSRF guard (private/loopback/link-local/metadata/CGNAT/
+  documentation ranges, DNS re-checked), per-caller rate limits, concurrency
+  caps, circuit breakers, per-call timeouts, output byte/item caps with explicit
+  truncation metadata, secret redaction, and an append-only JSONL audit record
+  (tool + version, redacted arguments, permission decision, execution id,
+  status, timing, output checksum).
+- **Central authorisation**: role allowlists per exposure, explicit
+  `tool:<name>` grants, `mcp:write`/`mcp:network` scopes, authenticated-caller
+  requirement for non-read calls, and the existing `HarnessPolicy` gate (writes,
+  compute, submissions) applied through each exposure's declared risk class.
+- **Docs** `docs/mcp/` (design note, architecture, tools/permissions,
+  resources/prompts, transports/auth, external servers, operations) and tests:
+  registry metadata, executor guards, in-memory server, real stdio subprocess,
+  HTTP 401/403/421/200 matrix, untrusted remote data, permission-denied writes,
+  schema-validation failures, native↔MCP equivalence, SDK-free import.
+
 ## [Unreleased] — Milestone 1: agent-harness foundation (roles, routing, runtime)
 
 ### Added

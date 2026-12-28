@@ -90,12 +90,17 @@ jobs:
         run: uv run pytest tests/integration/test_harness_api_cli.py -q
       - name: Agent harness unit tests (SDK + fake adapters)
         run: uv run pytest tests/unit/test_agent_harness_*.py -q
+      - name: MCP layer unit tests (servers, transports, untrusted client)
+        run: uv run pytest tests/unit/test_mcp_*.py -q
       - name: CLI smoke (capabilities + tools)
         run: |
           export ENZYME_X_DATA_DIR=/tmp/enzymex-harness-data
           uv run enzyme-x init
           uv run enzyme-x harness capabilities --json > /dev/null
           uv run enzyme-x harness tools --json > /dev/null
+          uv run enzyme-x mcp list --json > /dev/null
+          uv run enzyme-x mcp doctor --json > /dev/null
+          uv run enzyme-x mcp inspect protein --json > /dev/null
 
   frontend:
     name: Frontend build (TypeScript + Vite)

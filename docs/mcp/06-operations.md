@@ -1,0 +1,110 @@
+# 06 — Operations
+
+## Install
+
+```bash
+pip install "enzyme-x[mcp]"        # the only extra this layer needs
+```
+
+Core installs without it: importing `enzyme_x.mcp` pulls no SDK code, and
+`enzyme-x mcp list` still works (it reports `sdk: fail` in `doctor`).
+
+## CLI
+
+| Command | Purpose |
+|---|---|
+| `enzyme-x mcp list [--json]` | servers, transports, tool/resource/prompt counts, network/database flags |
+| `enzyme-x mcp doctor [--json]` | SDK, service bindings, write/network exposure, HTTP auth, audit path, external servers |
+| `enzyme-x mcp inspect <server> [--no-schemas]` | full manifest of one server |
+| `enzyme-x mcp describe <tool>` | one tool: schema, service, permission, roles, timeout |
+| `enzyme-x mcp call <tool> --args '{…}' [--role] [--actor]` | native execution path (same code as MCP) |
+| `enzyme-x mcp serve <server> --transport stdio\|streamable-http` | run a server |
+| `enzyme-x mcp audit [--limit] [--json]` | recent audit records |
+| `enzyme-x mcp external [--probe NAME]` | allowlist; `--probe` lists one enabled server's tools |
+
+`doctor` exits non-zero only on `fail` checks; `warn` (e.g. "remote transport
+disabled: set …") is informational.
+
+## Settings
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ENZYME_X_MCP_NETWORK_ENABLED` | `false` | registers `web.fetch_metadata`; still needs a grant + `mcp:network` |
+| `ENZYME_X_MCP_ENABLE_WRITE_TOOLS` | `false` | registers write/compute tools (none ship yet) |
+| `ENZYME_X_MCP_DEFAULT_ROLE` | `worker` | role for stdio sessions |
+| `ENZYME_X_MCP_TOOL_TIMEOUT_SECONDS` | `30` | global cap under each tool's own timeout |
+| `ENZYME_X_MCP_MAX_OUTPUT_BYTES` | `128000` | normalised result cap (truncation is reported) |
+| `ENZYME_X_MCP_MAX_ITEMS` | `100` | list items per result |
+| `ENZYME_X_MCP_RATE_LIMIT_PER_MINUTE` | `120` | per caller+tool (0 disables) |
+| `ENZYME_X_MCP_MAX_CONCURRENCY` | `4` | per tool; over the cap is a refusal, not a queue |
+| `ENZYME_X_MCP_CIRCUIT_FAILURE_THRESHOLD` | `5` | consecutive failures before a tool fails fast |
+| `ENZYME_X_MCP_CIRCUIT_COOLDOWN_SECONDS` | `30` | how long the breaker stays open |
+| `ENZYME_X_MCP_AUDIT_PATH` | `<data>/derived/mcp/audit.jsonl` | append-only JSONL |
+| `ENZYME_X_MCP_HTTP_*` | loopback, port 8000, `/mcp` | remote transport (see 04) |
+| `ENZYME_X_MCP_EXTERNAL_SERVERS` | empty | external allowlist (see 05) |
+
+## Audit record
+
+```json
+{
+  "execution_id": "…", "tool": "protein.profile", "tool_version": "1.0.0",
+  "server": "protein", "transport": "streamable-http", "actor": "alice",
+  "role": "worker", "permission": "read", "decision": "allow",
+  "decision_reason": "read-only exposure", "status": "ok", "duration_ms": 12,
+  "arguments_summary": "{'identifier': 'P0DTD1'}", "output_checksum": "…",
+  "requirements": [], "timestamp": "2026-12-28T…"
+}
+```
+
+Denied, invalid, timed-out and rate-limited calls are recorded too — with
+`decision`, `status` and `error_class`, and with arguments passed through the
+project redactor.
+
+## Runbook
+
+**Start a local server for a desktop host**
+
+```bash
+ENZYME_X_DATA_DIR=/srv/enzyme-x python -m enzyme_x.mcp protein
+```
+
+**Expose a server to a trusted network**
+
+1. `enzyme-x mcp doctor` — fix every `fail`.
+2. Configure tokens, issuer, resource URL, required scopes and allowed hosts.
+3. Put TLS in front (the SDK never terminates TLS).
+4. Start `enzyme-x mcp serve evidence --transport streamable-http`.
+5. Verify: an unauthenticated request must be `401`; a token missing a required
+   scope must be `403`; a wrong Host must be `421`.
+
+**Roll out a new tool** — `doctor` must show `service_bindings: ok`, the audit
+log must record it on first use, and a worker role must not be able to call it if
+it is a write.
+
+## Triage
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `doctor: sdk fail` | `mcp` extra not installed | `pip install "enzyme-x[mcp]"` |
+| `doctor: service_bindings fail` | a spec points at a renamed function | fix the dotted path; run `pytest tests/unit/test_mcp_registry.py` |
+| `401` on every remote request | tokens not configured / wrong token | check `ENZYME_X_MCP_HTTP_TOKENS` (32+ chars, JSON) |
+| `403` with a valid token | token lacks a required scope | add the scope to the token entry or drop it from `MCP_HTTP_SCOPES` |
+| `421 Misdirected Request` | Host not allowlisted | set `ENZYME_X_MCP_HTTP_ALLOWED_HOSTS` |
+| `status: denied` in a tool result | role/grant/authentication missing, or the policy engine refused | read `decision_reason`; grants are `tool:<name>` |
+| `status: approval_required` | compute/submission risk | use the CLI/API where an EGIR approval is recorded |
+| `status: rate_limited` / `circuit_open` | caller burst / repeated failures | back off; inspect the audit log for the failure class |
+| `truncation.truncated = true` | output or item cap | narrow the query, or raise the caps deliberately |
+| `web.fetch_metadata` unknown | network tools disabled | `ENZYME_X_MCP_NETWORK_ENABLED=true` plus a grant and `mcp:network` |
+
+## Tests worth running after a change
+
+```bash
+pytest tests/unit/test_mcp_registry.py \
+       tests/unit/test_mcp_executor.py \
+       tests/unit/test_mcp_transport.py \
+       tests/unit/test_mcp_isolation.py -q
+```
+
+The transport file starts a real stdio subprocess and exercises the HTTP
+401/403/421/200 matrix; the isolation file proves the core install still works
+with the SDK blocked.

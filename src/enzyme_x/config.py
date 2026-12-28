@@ -338,6 +338,79 @@ class Settings(BaseSettings):
         default="", description="Operator-supplied additional system instructions"
     )
 
+    # -- MCP integration layer (Milestone 2) ---------------------------------
+    # The layer is importable without the optional `mcp` extra; these settings
+    # only matter once a server or client is actually built.
+    mcp_network_enabled: bool = Field(
+        default=False,
+        description="Expose network-class MCP tools (SSRF-guarded). Off by default.",
+    )
+    mcp_enable_write_tools: bool = Field(
+        default=False,
+        description="Register write/compute MCP tools. Off by default; they still need grants.",
+    )
+    mcp_default_role: str = Field(
+        default="worker", description="Agent role assumed by a local stdio session."
+    )
+    mcp_tool_timeout_seconds: float = Field(
+        default=30.0, description="Upper bound on any single MCP call (seconds)."
+    )
+    mcp_max_output_bytes: int = Field(
+        default=128_000, description="Cap on a normalised MCP tool result payload."
+    )
+    mcp_max_items: int = Field(
+        default=100, description="Cap on list items returned by one MCP call."
+    )
+    mcp_rate_limit_per_minute: int = Field(
+        default=120, description="Per-caller rate limit for MCP calls (0 disables)."
+    )
+    mcp_max_concurrency: int = Field(
+        default=4, description="Maximum concurrent MCP calls for one tool (0 disables)."
+    )
+    mcp_circuit_failure_threshold: int = Field(
+        default=5, description="Consecutive failures before a tool's breaker opens."
+    )
+    mcp_circuit_cooldown_seconds: float = Field(
+        default=30.0, description="How long an open breaker stays open (seconds)."
+    )
+    mcp_audit_path: Path | None = Field(
+        default=None,
+        description="Append-only JSONL audit log (default: derived/mcp/audit.jsonl).",
+    )
+    mcp_http_host: str = Field(default="127.0.0.1", description="Streamable HTTP bind host.")
+    mcp_http_port: int = Field(default=8000, description="Streamable HTTP bind port.")
+    mcp_http_path: str = Field(default="/mcp", description="Streamable HTTP endpoint path.")
+    mcp_http_issuer_url: str | None = Field(
+        default=None, description="OAuth 2.1 authorization server URL (token issuer)."
+    )
+    mcp_http_resource_url: str | None = Field(
+        default=None, description="Public URL of this MCP endpoint (token audience)."
+    )
+    mcp_http_scopes: str = Field(
+        default="", description="Comma-separated scopes every bearer token must carry."
+    )
+    mcp_http_tokens: str | None = Field(
+        default=None,
+        description=(
+            "JSON map of bearer token -> {subject, role, scopes, grants}. Secret values; "
+            "never logged. Empty means the remote transport cannot start."
+        ),
+    )
+    mcp_http_allowed_hosts: str = Field(
+        default="",
+        description="Comma-separated Host header allowlist (empty: loopback only).",
+    )
+    mcp_http_allowed_origins: str = Field(
+        default="", description="Comma-separated Origin allowlist for the HTTP transport."
+    )
+    mcp_external_servers: str | None = Field(
+        default=None,
+        description=(
+            "JSON allowlist of external MCP servers. Disabled by default; each enabled "
+            "entry must grant explicit tool names."
+        ),
+    )
+
     prediction_min_observations: int = Field(
         default=30, description="Min aggregated observations to consider training eligible"
     )
@@ -555,6 +628,18 @@ class Settings(BaseSettings):
     @property
     def resolved_agent_harness_checkpoint_dir(self) -> Path:
         return self.agent_harness_checkpoint_dir or self.agent_harness_dir
+
+    @property
+    def resolved_mcp_audit_path(self) -> Path:
+        return self.mcp_audit_path or (self.data_dir / "derived" / "mcp" / "audit.jsonl")
+
+    @property
+    def mcp_http_allowed_host_list(self) -> list[str]:
+        return [item.strip() for item in self.mcp_http_allowed_hosts.split(",") if item.strip()]
+
+    @property
+    def mcp_http_allowed_origin_list(self) -> list[str]:
+        return [item.strip() for item in self.mcp_http_allowed_origins.split(",") if item.strip()]
 
     @property
     def llm_enabled(self) -> bool:

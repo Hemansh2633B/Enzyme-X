@@ -97,6 +97,9 @@ app.add_typer(harness_app, name="harness")
 interactions_app = typer.Typer(help="Protein interaction hypotheses via Boltz-2 (Phase 7+).")
 app.add_typer(interactions_app, name="interactions")
 
+mcp_app = typer.Typer(help="MCP integration layer: servers, transports, permissions (Milestone 2).")
+app.add_typer(mcp_app, name="mcp")
+
 
 def _root_version_callback(value: bool) -> None:
     if value:
@@ -2900,6 +2903,299 @@ def agents_explain(role: str = typer.Argument(...)) -> None:
     except Exception as exc:  # noqa: BLE001
         _fail(str(exc))
     console.print(f"[bold]{role}[/bold] (v{version})\n{text}")
+
+
+# -- MCP integration layer (Milestone 2) ------------------------------------------------
+def _mcp_registry():  # type: ignore[no-untyped-def]
+    from enzyme_x.mcp.discovery import registry_for
+
+    return registry_for(_settings())
+
+
+def _mcp_executor(registry, *, actor: str = "cli", role: str = "worker", transport: str = "native"):  # type: ignore[no-untyped-def]
+    from enzyme_x.mcp.executor import ToolExecutor
+    from enzyme_x.mcp.policy import AccessContext
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    executor = ToolExecutor.from_settings(registry, settings, session_factory=factory)
+    access = AccessContext(
+        actor=actor,
+        role=role,
+        authenticated=transport == "streamable-http",
+        scopes=frozenset({"mcp:write", "mcp:network"}) if transport != "stdio" else frozenset(),
+        transport=transport,
+    )
+    return executor, access
+
+
+@mcp_app.command("list")
+@_guard_research
+def mcp_list(as_json: bool = typer.Option(False, "--json", help="Raw JSON.")) -> None:
+    """List first-party MCP servers and what each one exposes."""
+    from enzyme_x.mcp.discovery import list_servers
+
+    servers = list_servers(_settings())
+    if as_json:
+        console.print_json(data=servers)
+        return
+    table = Table(title="Enzyme-X MCP servers")
+    for column in ("Server", "Tools", "Resources", "Prompts", "Transports", "Notes"):
+        table.add_column(column)
+    for server in servers:
+        notes = []
+        if server["network"]:
+            notes.append("network")
+        if server["record_dependent"]:
+            notes.append("database")
+        table.add_row(
+            server["name"],
+            str(server["tools"]),
+            str(server["resources"]),
+            str(server["prompts"]),
+            ", ".join(server["transports"]),
+            ", ".join(notes) or "-",
+        )
+    console.print(table)
+
+
+@mcp_app.command("doctor")
+@_guard_research
+def mcp_doctor(as_json: bool = typer.Option(False, "--json", help="Raw JSON.")) -> None:
+    """Check MCP readiness: SDK, bindings, auth, audit, external servers."""
+    from enzyme_x.mcp.discovery import doctor
+
+    report = doctor(_settings())
+    if as_json:
+        console.print_json(data=report)
+    else:
+        table = Table(title="MCP doctor")
+        for column in ("Check", "Status", "Detail"):
+            table.add_column(column)
+        for check in report["checks"]:
+            table.add_row(check["name"], check["status"], check["detail"])
+        console.print(table)
+        console.print("OK" if report["ok"] else "FAILED: resolve the 'fail' checks above")
+    if not report["ok"]:
+        raise typer.Exit(code=1)
+
+
+@mcp_app.command("inspect")
+@_guard_research
+def mcp_inspect(
+    server: str = typer.Argument(..., help="Server name (see 'enzyme-x mcp list')."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+    schemas: bool = typer.Option(True, "--schemas/--no-schemas", help="Include JSON schemas."),
+) -> None:
+    """Show one server's tools, resources, prompts and their metadata."""
+    from enzyme_x.mcp.discovery import inspect_server
+
+    manifest = inspect_server(server, _settings(), include_schemas=schemas)
+    if as_json:
+        console.print_json(data=manifest)
+        return
+    console.print(f"[bold]{manifest['server']['title']}[/bold] ({server})")
+    console.print(manifest["server"]["description"])
+    table = Table(title=f"{server} tools")
+    for column in ("Tool", "Permission", "Roles", "Intensity", "Service"):
+        table.add_column(column)
+    for tool in manifest["tools"]:
+        table.add_row(
+            tool["name"],
+            tool["permission"],
+            ", ".join(tool["allowed_roles"]),
+            tool["intensity"],
+            tool["service"],
+        )
+    console.print(table)
+    for resource in manifest["resources"]:
+        console.print(
+            f"resource: {resource['uri_template']} (visible: "
+            f"{', '.join(resource['visible_fields']) or 'projection'})"
+        )
+    for prompt in manifest["prompts"]:
+        args = ", ".join(arg["name"] for arg in prompt["arguments"])
+        console.print(f"prompt: {prompt['name']} ({args or 'no arguments'})")
+
+
+@mcp_app.command("describe")
+@_guard_research
+def mcp_describe(
+    tool: str = typer.Argument(..., help="Tool name, e.g. literature.search."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Describe one tool: schema, service binding, permissions and limits."""
+    from enzyme_x.mcp.discovery import describe_tool
+
+    manifest = describe_tool(tool, _settings())
+    if as_json:
+        console.print_json(data=manifest)
+        return
+    console.print(f"[bold]{manifest['name']}[/bold] v{manifest['tool_version']}")
+    console.print(manifest["description"])
+    console.print(f"service: {manifest['service']}")
+    console.print(f"permission: {manifest['permission']} | risk: {manifest['harness_risk']}")
+    console.print(f"roles: {', '.join(manifest['allowed_roles'])}")
+    console.print(
+        f"timeout: {manifest['timeout_seconds']}s | approval: {manifest['approval_required']}"
+    )
+    console.print_json(data=manifest["input_schema"])
+
+
+@mcp_app.command("call")
+@_guard_research
+def mcp_call(
+    tool: str = typer.Argument(..., help="Tool name, e.g. protein.list."),
+    arguments: str = typer.Option("{}", "--args", help="JSON object of arguments."),
+    role: str = typer.Option("worker", "--role", help="Agent role for the call."),
+    actor: str = typer.Option("cli", "--actor", help="Actor recorded in the audit log."),
+) -> None:
+    """Call a tool through the native execution path (same code as MCP)."""
+    try:
+        parsed = json.loads(arguments)
+    except json.JSONDecodeError as exc:
+        _fail(f"--args is not valid JSON: {exc}")
+    if not isinstance(parsed, dict):
+        _fail("--args must be a JSON object")
+    registry = _mcp_registry()
+    executor, access = _mcp_executor(registry, actor=actor, role=role)
+    result = executor.execute_tool(tool, parsed, access)
+    console.print_json(data=result.to_payload())
+    if not result.ok:
+        raise typer.Exit(code=1)
+
+
+@mcp_app.command("serve")
+@_guard_research
+def mcp_serve(
+    server: str = typer.Argument(..., help="Server name (see 'enzyme-x mcp list')."),
+    transport: str = typer.Option(
+        "stdio", "--transport", help="stdio (local) or streamable-http (authenticated)."
+    ),
+    host: str | None = typer.Option(None, "--host", help="HTTP bind host."),
+    port: int | None = typer.Option(None, "--port", help="HTTP bind port."),
+    role: str = typer.Option("worker", "--role", help="Role for a local stdio session."),
+) -> None:
+    """Serve one MCP server over stdio or authenticated Streamable HTTP."""
+    from enzyme_x.mcp.auth import auth_settings_from_settings, verifier_from_settings
+    from enzyme_x.mcp.schemas import McpTransport
+    from enzyme_x.mcp.transport import HttpTransportConfig, serve
+
+    settings = _settings()
+    try:
+        chosen = McpTransport(transport)
+    except ValueError:
+        _fail(f"unknown transport {transport!r}; use 'stdio' or 'streamable-http'")
+    registry = _mcp_registry()
+    executor, access = _mcp_executor(registry, role=role, transport=transport)
+    config = HttpTransportConfig(
+        host=host or settings.mcp_http_host,
+        port=port or settings.mcp_http_port,
+        path=settings.mcp_http_path,
+        allowed_hosts=tuple(settings.mcp_http_allowed_host_list),
+        allowed_origins=tuple(settings.mcp_http_allowed_origin_list),
+    )
+    if chosen is McpTransport.STDIO:
+        console.print(f"Serving {server} over stdio (role={role}, read-only unless granted)")
+        serve(server, registry=registry, executor=executor, transport=chosen, config=config)
+        return
+    verifier = verifier_from_settings(settings)
+    if verifier is None:
+        _fail(
+            "remote MCP requires authentication: set ENZYME_X_MCP_HTTP_TOKENS, "
+            "ENZYME_X_MCP_HTTP_ISSUER_URL and ENZYME_X_MCP_HTTP_RESOURCE_URL"
+        )
+    auth_settings = auth_settings_from_settings(settings)
+    console.print(
+        f"Serving {server} over streamable-http on "
+        f"http://{config.host}:{config.port}{config.path} (bearer auth required)"
+    )
+    serve(
+        server,
+        registry=registry,
+        executor=executor,
+        transport=chosen,
+        config=config,
+        verifier=verifier,
+        auth_settings=auth_settings,
+    )
+
+
+@mcp_app.command("audit")
+@_guard_research
+def mcp_audit(
+    limit: int = typer.Option(20, "--limit", min=1, max=500, help="Records to show."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Show recent MCP audit records (redacted, newest last)."""
+    from enzyme_x.mcp.audit import JsonlAuditLog
+
+    path = _settings().resolved_mcp_audit_path
+    records = JsonlAuditLog(path).tail(limit=limit)
+    if as_json:
+        console.print_json(data=records)
+        return
+    if not records:
+        console.print(f"No MCP audit records at {path}")
+        return
+    table = Table(title=f"MCP audit ({len(records)} records)")
+    for column in ("When", "Tool", "Actor", "Decision", "Status", "ms"):
+        table.add_column(column)
+    for record in records:
+        table.add_row(
+            str(record["timestamp"])[:19],
+            str(record["tool"]),
+            str(record["actor"]),
+            str(record["decision"]),
+            str(record["status"]),
+            str(record["duration_ms"]),
+        )
+    console.print(table)
+
+
+@mcp_app.command("external")
+@_guard_research
+def mcp_external(
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+    probe: str | None = typer.Option(
+        None, "--probe", help="List tools of one configured server (it must be enabled)."
+    ),
+) -> None:
+    """Show the external-server allowlist; nothing connects unless enabled."""
+    from enzyme_x.mcp.client import (
+        describe_remote,
+        list_remote_tools,
+        load_external_servers,
+        run_sync,
+    )
+
+    servers = load_external_servers(_settings().mcp_external_servers)
+    if probe:
+        if probe not in servers:
+            _fail(f"external server {probe!r} is not configured")
+        infos = run_sync(list_remote_tools(servers[probe]))
+        payload: Any = [info.manifest() for info in infos]
+        console.print_json(data=payload if as_json else {"server": probe, "tools": payload})
+        return
+    described = [describe_remote(config) for config in servers.values()]
+    if as_json:
+        console.print_json(data=described)
+        return
+    if not described:
+        console.print("No external MCP servers configured (the default).")
+        return
+    table = Table(title="External MCP servers (untrusted)")
+    for column in ("Name", "Enabled", "Transport", "Granted tools", "Secret scope"):
+        table.add_column(column)
+    for entry in described:
+        table.add_row(
+            str(entry["name"]),
+            "yes" if entry["enabled"] else "no",
+            str(entry["transport"]),
+            ", ".join(entry["granted_tools"]) or "none",
+            ", ".join(entry["secret_scope"]) or "none",
+        )
+    console.print(table)
 
 
 # -- execution harness (Milestone H1) ---------------------------------------------------
