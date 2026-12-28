@@ -1,0 +1,75 @@
+Name:           enzyme-x
+Version:        @VERSION@
+Release:        @RELEASE@%{?dist}
+Summary:        Evidence-guided research platform for plastic-degrading enzymes
+License:        Apache-2.0
+URL:            https://github.com/Hemansh2633B/Enzyme-X
+Source0:        enzyme-x-payload-%{version}.tar.gz
+BuildArch:      %{_arch}
+
+Requires:       python3 >= 3.11
+Requires:       ca-certificates
+Requires(post): /usr/sbin/useradd, /usr/sbin/groupadd
+Requires:       systemd
+%{?systemd_requires}
+
+%description
+Enzyme-X discovers and audits evidence about plastic-degrading enzymes: literature
+ingestion with cited claims, protein intelligence, leakage-safe prediction, a knowledge
+graph, an evaluation programme, and a governed agent harness whose every write goes
+through an approval that names a human.
+
+The package installs a private interpreter under /opt/enzyme-x (the system Python is
+untouched), the enzyme-x CLI and a terminal board, a systemd unit bound to loopback by
+default, and a configuration file at /etc/enzyme-x/enzyme-x.env.
+
+Model providers, MCP servers, GPUs and Slurm are optional; the deterministic engine runs
+fully offline, so `enzyme-x harness demo` works on a machine with no network.
+
+%prep
+# The payload is produced by packaging/build-payload.sh; nothing to unpack here.
+
+%build
+# Nothing to compile: the payload already contains built wheels for this architecture.
+
+%install
+rm -rf %{buildroot}
+mkdir -p %{buildroot}
+tar -xzf %{SOURCE0} -C %{buildroot}
+
+%pre
+getent group enzyme-x >/dev/null || /usr/sbin/groupadd -r enzyme-x
+getent passwd enzyme-x >/dev/null || /usr/sbin/useradd -r -g enzyme-x -d /var/lib/enzyme-x \
+    -s /sbin/nologin -c "Enzyme-X service account" enzyme-x
+install -d -o enzyme-x -g enzyme-x -m 0750 /var/lib/enzyme-x
+
+%post
+%systemd_post enzyme-x.service
+cat <<'MESSAGE'
+
+Enzyme-X is installed but not started.
+
+  1. review /etc/enzyme-x/enzyme-x.env   (bind address, data dir, API keys by name)
+  2. systemctl enable --now enzyme-x     (runs `enzyme-x init` first, then uvicorn)
+  3. enzyme-x harness doctor             (readiness, with a remediation per check)
+  4. enzyme-x harness demo               (offline; proves the install end to end)
+
+Data, checkpoints and the policy log live in /var/lib/enzyme-x.
+MESSAGE
+
+%preun
+%systemd_preun enzyme-x.service
+
+%postun
+%systemd_postun_with_restart enzyme-x.service
+
+%files
+%attr(0755,root,root) /opt/enzyme-x
+%attr(0755,root,root) /usr/bin/enzyme-x
+%config(noreplace) %attr(0640,root,root) /etc/enzyme-x/enzyme-x.env
+%attr(0644,root,root) %{_unitdir}/enzyme-x.service
+%attr(0644,root,root) /usr/share/bash-completion/completions/enzyme-x
+%doc /usr/share/doc/enzyme-x
+
+%changelog
+@CHANGELOG@

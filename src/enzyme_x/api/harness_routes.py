@@ -7,9 +7,11 @@ actor and are recorded as EGIR ``research_decisions``.
 
 from __future__ import annotations
 
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -24,6 +26,9 @@ from enzyme_x.harness.errors import (
 )
 
 router = APIRouter(prefix="/harness", tags=["harness"])
+
+#: Artifacts larger than this are refused over HTTP; download them from the data directory.
+MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
 
 
 def _service(db: Session, settings: Settings):  # type: ignore[no-untyped-def]
@@ -66,6 +71,19 @@ class HarnessApprovalRequest(BaseModel):
 
 class HarnessCancelRequest(BaseModel):
     reason: str = Field(default="", max_length=2000)
+
+
+class HarnessPauseRequest(BaseModel):
+    reason: str = Field(default="", max_length=2000)
+    actor: str = Field(default="api", max_length=100)
+
+
+class HarnessDecisionRequest(BaseModel):
+    """A human decision on one approval-gated step. The API never decides on its own behalf."""
+
+    actor: str = Field(min_length=1, max_length=100)
+    decision: Literal["approve", "reject"] = "approve"
+    rationale: str = Field(default="", max_length=2000)
 
 
 @router.get("/capabilities")
@@ -186,3 +204,195 @@ def harness_approve_step(
         )
     except Exception as exc:  # noqa: BLE001
         raise _error(exc) from exc
+
+
+# ---------------------------------------------------------------------------
+# Production surface (Milestone 13): health, models, timeline, approvals,
+# artefacts, report and MCP status. Reads are safe; the two mutations (pause,
+# decision) name their actor and land in the EGIR event log.
+# ---------------------------------------------------------------------------
+
+
+@router.get("/health")
+def harness_health(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings_dep),
+) -> dict[str, Any]:
+    """Harness readiness: engines, checkpoints, policy, MCP and provider configuration."""
+
+    from enzyme_x.harness import production
+
+    return production.harness_health(db, settings, service=_service(db, settings))
+
+
+@router.get("/models")
+def harness_models(settings: Settings = Depends(get_settings_dep)) -> dict[str, Any]:
+    """Provider and role routing. Environment-variable names only, never values."""
+
+    from enzyme_x.harness import production
+
+    return production.model_catalogue(settings)
+
+
+@router.get("/requirements")
+def harness_requirements(settings: Settings = Depends(get_settings_dep)) -> dict[str, Any]:
+    """Which optional extras are actually installed in this deployment."""
+
+    from enzyme_x.harness import production
+
+    return production.requirements_for(settings)
+
+
+@router.get("/runs/{run_id}/events")
+def harness_run_events(
+    run_id: str,
+    limit: int = Query(default=400, ge=1, le=2000),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """The persisted event stream for one run plus its step and tool-call view."""
+
+    from enzyme_x.harness import production
+
+    try:
+        return production.run_timeline(db, run_id, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        raise _error(exc) from exc
+
+
+@router.post("/runs/{run_id}/pause")
+def harness_pause_run(
+    run_id: str,
+    payload: HarnessPauseRequest | None = None,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings_dep),
+) -> dict[str, Any]:
+    """Pause a live run. Resuming is ``POST /runs/{id}/resume``."""
+
+    from enzyme_x.harness import production
+
+    pause_request = payload or HarnessPauseRequest()
+    try:
+        view = production.pause(
+            _service(db, settings),
+            run_id,
+            reason=pause_request.reason,
+            actor=pause_request.actor,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _error(exc) from exc
+    return view.model_dump(mode="json")
+
+
+@router.get("/runs/{run_id}/report")
+def harness_run_report(
+    run_id: str,
+    download: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings_dep),
+) -> PlainTextResponse:
+    """A reproducible Markdown report for one run (rendered from the stored rows)."""
+
+    from enzyme_x.harness import production
+
+    try:
+        text = production.render_run_report(db, settings, run_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _error(exc) from exc
+    headers = (
+        {"Content-Disposition": f'attachment; filename="harness-run-{run_id}.md"'}
+        if download
+        else None
+    )
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers=headers)
+
+
+@router.get("/runs/{run_id}/artifacts")
+def harness_run_artifacts(
+    run_id: str,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings_dep),
+) -> dict[str, Any]:
+    """Metadata for every artefact the run produced (contents are a separate download)."""
+
+    from enzyme_x.harness import production
+
+    try:
+        return production.artefact_index(db, settings, run_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _error(exc) from exc
+
+
+@router.get("/runs/{run_id}/artifacts/{name}")
+def harness_run_artifact_download(
+    run_id: str,
+    name: str,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings_dep),
+) -> FileResponse:
+    """Download one artefact. The path is resolved under the data directory, never trusted."""
+
+    from enzyme_x.harness import production
+
+    try:
+        path: Path = production.resolve_artefact(db, settings, run_id, name)
+    except Exception as exc:  # noqa: BLE001
+        raise _error(exc) from exc
+    if path.stat().st_size > MAX_ARTIFACT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="artefact is larger than the 64 MiB HTTP limit; read it from the data directory",
+        )
+    return FileResponse(
+        path,
+        media_type="application/octet-stream",
+        filename=path.name,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/approvals")
+def harness_approvals(
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """The approval queue: runs and steps waiting for a named human."""
+
+    from enzyme_x.harness import production
+
+    return production.approval_queue(db, limit=limit)
+
+
+@router.post("/approvals/{run_id}/{step_key}")
+def harness_decide(
+    run_id: str,
+    step_key: str,
+    payload: HarnessDecisionRequest,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings_dep),
+) -> dict[str, Any]:
+    """Approve or reject one gated step as a named actor, recorded as an EGIR decision."""
+
+    from enzyme_x.harness import production
+
+    service = _service(db, settings)
+    try:
+        if payload.decision == "approve":
+            view = service.approve_step(
+                run_id, step_key, actor=payload.actor, rationale=payload.rationale
+            )
+        else:
+            view = production.reject_step(
+                service, run_id, step_key, actor=payload.actor, rationale=payload.rationale
+            )
+    except Exception as exc:  # noqa: BLE001
+        raise _error(exc) from exc
+    return view.model_dump(mode="json")
+
+
+@router.get("/mcp/servers")
+def harness_mcp_servers(settings: Settings = Depends(get_settings_dep)) -> dict[str, Any]:
+    """Registered MCP servers, transports and tool counts. No credential value is returned."""
+
+    from enzyme_x.harness import production
+
+    return production.mcp_status(settings)

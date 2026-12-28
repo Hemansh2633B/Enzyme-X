@@ -102,3 +102,19 @@ Rules the gateway enforces:
 - Gateway NIMs keep code licence, weight licence and service terms separate, block
   on conflicting/unresolved terms, and never label hosted inference as free
   (see the NIM table above and `docs/models/NIM_GATEWAY.md`).
+
+## Harness and agent model choices
+
+The execution harness ships **no model weights**. An operator selects a provider (or a local
+checkpoint) and remains responsible for its licence and terms. The harness records which alias a role
+used, so a run's report can be tied back to this register.
+
+| Route | Licence position | Notes |
+|---|---|---|
+| `deterministic` engine (no model) | Apache-2.0 (this repository) | the only route that needs no licence review |
+| Provider APIs (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `NVIDIA_NIM_API_KEY`, …) | the provider's terms | credentials are referenced by variable name and never stored; usage is billed to the operator |
+| Local open-weight checkpoints | per checkpoint — see the tables above | several are non-commercial or gated; the harness does not redistribute weights |
+| `deep_agent` engine | the selected provider's terms | optional extra; not installed in any default profile |
+
+`enzyme-x harness models` reports the configured routes and whether each credential name is present.
+It does not claim a model is licensed for a purpose.

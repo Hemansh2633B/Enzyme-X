@@ -25,6 +25,21 @@ from enzyme_x.logging import get_logger
 _LOG = get_logger("enzyme_x.api")
 
 
+def _default_factory(app: FastAPI) -> Any:
+    """Lazily build (and cache) the session factory the probes and metrics use."""
+
+    factory = getattr(app.state, "session_factory", None)
+    if factory is not None:
+        return factory
+    cached = getattr(app.state, "_default_session_factory", None)
+    if cached is None:
+        from enzyme_x.database.session import create_engine_and_sessionmaker
+
+        _, cached = create_engine_and_sessionmaker(app.state.settings)
+        app.state._default_session_factory = cached
+    return cached
+
+
 def _database_ready(app: FastAPI) -> bool:
     """True when a trivial DB round-trip succeeds (readiness probe)."""
     factory = getattr(app.state, "session_factory", None)
@@ -130,8 +145,22 @@ def create_app(
 
     @app.get("/metrics", include_in_schema=False)
     def metrics() -> PlainTextResponse:
-        """Prometheus-compatible counters (in-process; resets on restart)."""
-        return PlainTextResponse(render_metrics(app.state.metrics))
+        """Prometheus-compatible counters.
+
+        HTTP counters are in-process (they reset on restart); harness counters are read from the
+        database so a restart does not hide a stuck approval queue. Only counts are exported —
+        never an objective, a tool argument or a paper passage.
+        """
+        text = render_metrics(app.state.metrics)
+        try:
+            from enzyme_x.harness.production import prometheus_lines
+
+            factory = app.state.session_factory or _default_factory(app)
+            with factory() as session:
+                text += "\n".join(prometheus_lines(session)) + "\n"
+        except Exception as exc:  # noqa: BLE001 - an exporter must not fail
+            _LOG.warning("harness metrics unavailable: %s", exc)
+        return PlainTextResponse(text)
 
     @app.get("/api/v1/meta/version", include_in_schema=False)
     def meta_version() -> dict:

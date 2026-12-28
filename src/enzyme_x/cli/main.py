@@ -4805,6 +4805,382 @@ def harness_cancel(
     _print_harness_run(run)
 
 
+@harness_app.command("doctor")
+@_guard_research
+def harness_doctor(as_json: bool = typer.Option(False, "--json", help="Raw JSON.")) -> None:
+    """Readiness of this deployment: engines, checkpoints, policy, MCP, providers."""
+    from enzyme_x.harness import production
+
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _harness_service(session)
+        health = production.harness_health(session, _settings(), service=service)
+        health["requirements"] = production.requirements_for(_settings())
+    if as_json:
+        console.print_json(data=health)
+        return
+    style = {"ready": "green", "degraded": "yellow", "unavailable": "red"}.get(
+        health["status"], "white"
+    )
+    console.print(f"[bold]harness[/bold] [{style}]{health['status']}[/{style}]")
+    table = Table(title="Checks")
+    for col in ("Check", "Status", "Detail", "Remediation"):
+        table.add_column(col)
+    for check in health["checks"]:
+        table.add_row(check["name"], check["status"], check["detail"], check["remediation"] or "")
+    console.print(table)
+    missing = [
+        engine["engine"] for engine in health["requirements"]["engines"] if not engine["available"]
+    ]
+    if missing:
+        console.print(f"optional engines not installed: {', '.join(missing)}")
+
+
+@harness_app.command("models")
+@_guard_research
+def harness_models(as_json: bool = typer.Option(False, "--json", help="Raw JSON.")) -> None:
+    """Configured providers and role routing (environment-variable names only)."""
+    from enzyme_x.harness import production
+
+    catalogue = production.model_catalogue(_settings())
+    if as_json:
+        console.print_json(data=catalogue)
+        return
+    if catalogue["offline"]:
+        console.print(
+            "[yellow]offline[/yellow]: no provider is configured; the deterministic engine "
+            "needs none and makes no network call."
+        )
+    table = Table(title="Providers")
+    for col in ("Provider", "Kind", "API key env", "Key present", "Base URL set", "Enabled"):
+        table.add_column(col)
+    for provider in catalogue["providers"]:
+        table.add_row(
+            provider.get("name", ""),
+            provider.get("kind", ""),
+            provider.get("api_key_env") or "—",
+            "yes" if provider.get("api_key_present") else "no",
+            "yes" if provider.get("base_url_configured") else "no",
+            "yes" if provider.get("enabled") else "no",
+        )
+    console.print(table)
+    if catalogue["routes"]:
+        routes = Table(title="Role routes")
+        for col in ("Role", "Provider", "Model", "Temperature"):
+            routes.add_column(col)
+        for route in catalogue["routes"]:
+            routes.add_row(
+                route["role"],
+                route["provider"] or "—",
+                route["model"] or "—",
+                str(route["temperature"]) if route["temperature"] is not None else "—",
+            )
+        console.print(routes)
+    for note in catalogue["notes"]:
+        console.print(f"  - {note}")
+
+
+@harness_app.command("events")
+@_guard_research
+def harness_events(
+    run_id: str = typer.Argument(...),
+    limit: int = typer.Option(200, "--limit", min=1, max=2000),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """The persisted event stream for a run, with steps and tool calls."""
+    from enzyme_x.harness import production
+
+    _, factory = _session_factory()
+    with factory() as session:
+        timeline = production.run_timeline(session, run_id, limit=limit)
+    if as_json:
+        console.print_json(data=timeline)
+        return
+    console.print(
+        f"[bold]run[/bold] {timeline['run_id']} state={timeline['state']} "
+        f"resumable={'yes' if timeline['resumable'] else 'no'} "
+        f"checkpoints={timeline['checkpoint_sequence']}"
+    )
+    events = Table(title="Events")
+    for col in ("When", "Event", "Transition"):
+        events.add_column(col)
+    for event in timeline["events"]:
+        transition = (
+            f"{event['state_from']} -> {event['state_to']}"
+            if event["state_from"] or event["state_to"]
+            else ""
+        )
+        events.add_row(event["at"] or "", event["event_type"], transition)
+    console.print(events)
+    calls = Table(title="Tool calls")
+    for col in ("Tool", "Status", "Gate", "Evidence class", "Duration (ms)"):
+        calls.add_column(col)
+    for call in timeline["tool_calls"]:
+        calls.add_row(
+            call["tool"],
+            call["status"],
+            call["gate"] or "—",
+            call["evidence_class"] or "unknown",
+            str(call["duration_ms"] or 0),
+        )
+    console.print(calls)
+
+
+@harness_app.command("pause")
+@_guard_research
+def harness_pause(
+    run_id: str = typer.Argument(...),
+    reason: str = typer.Option("", "--reason"),
+    actor: str = typer.Option("cli", "--actor"),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Pause a live run so it can be resumed (or cancelled) later."""
+    from enzyme_x.harness import production
+
+    _, factory = _session_factory()
+    with factory() as session:
+        run = production.pause(_harness_service(session), run_id, reason=reason, actor=actor)
+    if as_json:
+        console.print_json(data=run.model_dump(mode="json"))
+        return
+    _print_harness_run(run)
+    console.print(f"resume with: enzyme-x harness resume {run_id}")
+
+
+@harness_app.command("reject")
+@_guard_research
+def harness_reject(
+    run_id: str = typer.Argument(...),
+    step_key: str = typer.Argument(..., help="Step key shown as pending."),
+    actor: str = typer.Option(..., "--actor", help="Accountable reviewer (required)."),
+    rationale: str = typer.Option("", "--rationale"),
+) -> None:
+    """Refuse a pending step: recorded as an EGIR decision, the step is marked blocked."""
+    from enzyme_x.harness import production
+
+    _, factory = _session_factory()
+    with factory() as session:
+        run = production.reject_step(
+            _harness_service(session), run_id, step_key, actor=actor, rationale=rationale
+        )
+    _print_harness_run(run)
+
+
+@harness_app.command("approvals")
+@_guard_research
+def harness_approvals(
+    limit: int = typer.Option(50, "--limit", min=1, max=500),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """What is waiting for a named human, and the risk that stopped it."""
+    from enzyme_x.harness import production
+
+    _, factory = _session_factory()
+    with factory() as session:
+        queue = production.approval_queue(session, limit=limit)
+    if as_json:
+        console.print_json(data=queue)
+        return
+    if not queue["count"]:
+        console.print("No step is awaiting approval.")
+        return
+    table = Table(title="Approval queue")
+    for col in ("Run", "Step", "Tool", "Risk", "Requested"):
+        table.add_column(col)
+    for item in queue["items"]:
+        table.add_row(
+            item["run_id"][:8],
+            item["step_key"] or "—",
+            item["tool"] or "—",
+            item["risk"] or "—",
+            item["requested_at"] or "—",
+        )
+    console.print(table)
+    console.print(
+        "Approve with: enzyme-x harness approve <run> <step> --actor <name> "
+        "| refuse with: enzyme-x harness reject <run> <step> --actor <name>"
+    )
+
+
+@harness_app.command("report")
+@_guard_research
+def harness_report(
+    run_id: str = typer.Argument(...),
+    out: str = typer.Option(None, "--out", help="Write the Markdown report to this path."),
+) -> None:
+    """A reproducible Markdown report for one run (provenance, checksums, limitations)."""
+    from enzyme_x.harness import production
+
+    _, factory = _session_factory()
+    with factory() as session:
+        text = production.render_run_report(session, _settings(), run_id)
+    if out:
+        from pathlib import Path as _Path
+
+        target = _Path(out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        console.print(f"report written to {target}")
+        return
+    typer.echo(text)
+
+
+@harness_app.command("artifacts")
+@_guard_research
+def harness_artifacts(
+    run_id: str = typer.Argument(...),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Artefact metadata produced by a run (stored under the data directory)."""
+    from enzyme_x.harness import production
+
+    _, factory = _session_factory()
+    with factory() as session:
+        index = production.artefact_index(session, _settings(), run_id)
+    if as_json:
+        console.print_json(data=index)
+        return
+    if not index["count"]:
+        console.print("This run produced no artefact.")
+        return
+    table = Table(title="Artefacts")
+    for col in ("Name", "Bytes", "SHA-256", "Stored"):
+        table.add_column(col)
+    for item in index["items"]:
+        table.add_row(
+            item["name"],
+            str(item["bytes"]) if item["bytes"] is not None else "—",
+            (item["sha256"] or "—")[:16],
+            "yes" if item["downloadable"] else "metadata only",
+        )
+    console.print(table)
+
+
+@harness_app.command("mcp")
+@_guard_research
+def harness_mcp(as_json: bool = typer.Option(False, "--json", help="Raw JSON.")) -> None:
+    """MCP servers reachable by the harness (names, transports, tool counts; no secrets)."""
+    from enzyme_x.harness import production
+
+    status = production.mcp_status(_settings())
+    if as_json:
+        console.print_json(data=status)
+        return
+    if not status["servers"]:
+        console.print("No MCP server is registered.")
+        return
+    table = Table(title="MCP servers")
+    for col in ("Server", "Transports", "Tools", "Limitations"):
+        table.add_column(col)
+    for server in status["servers"]:
+        table.add_row(
+            server["name"],
+            ", ".join(server["transports"]),
+            str(server["tools"]),
+            "; ".join(server["limitations"])[:80] or "—",
+        )
+    console.print(table)
+    console.print(f"`mcp` package installed: {'yes' if status['available'] else 'no'}")
+
+
+@harness_app.command("tui")
+@_guard_research
+def harness_tui(
+    run_id: str = typer.Option(None, "--run", help="Focus one run."),
+    session_id: str = typer.Option(None, "--session", help="Limit the board to one EGIR session."),
+    limit: int = typer.Option(10, "--limit", min=1, max=100, help="Runs to show."),
+    interval: float = typer.Option(
+        3.0, "--interval", min=0.5, max=60.0, help="Seconds between refreshes."
+    ),
+    once: bool = typer.Option(
+        False, "--once", help="Render one frame and exit (no live loop, no cursor tricks)."
+    ),
+) -> None:
+    """Live terminal board: readiness, runs, approvals and provenance.
+
+    Read-only on purpose: decisions stay in `harness approve/reject` because they must name an
+    accountable person. Every empty panel says which command fills it.
+    """
+    import time
+
+    from rich.live import Live
+
+    from enzyme_x.harness.tui import HarnessTui, TuiState
+
+    settings = _settings()
+    _, factory = _session_factory()
+    board = HarnessTui(
+        factory,
+        settings,
+        state=TuiState(run_id=run_id, session_id=session_id, limit=limit, interval=interval),
+    )
+    if once or not sys.stdout.isatty():
+        console.print(board.render())
+        return
+    try:
+        with Live(board.render(), console=console, refresh_per_second=4) as live:
+            while True:
+                time.sleep(interval)
+                live.update(board.render(), refresh=True)
+    except KeyboardInterrupt:
+        console.print("[dim]harness board closed[/dim]")
+
+
+@harness_app.command("demo")
+@_guard_research
+def harness_demo(
+    objective: str = typer.Option(
+        "Characterise a PETase candidate with offline tools",
+        "--objective",
+        help="Demo objective recorded on the EGIR session.",
+    ),
+    report: bool = typer.Option(True, "--report/--no-report", help="Print the run report."),
+    out: str = typer.Option(None, "--out", help="Write the report to this path."),
+) -> None:
+    """Offline deterministic demo: an EGIR session, three read-only tools, a report.
+
+    No network, no model, no GPU. This is the fastest way to prove an installation
+    works end to end.
+    """
+    from enzyme_x.harness import production
+    from enzyme_x.research.orchestrator import ResearchOrchestrator
+
+    settings = _settings()
+    _, factory = _session_factory()
+    with factory() as session:
+        egir = ResearchOrchestrator(session, settings).create_session(objective)
+        service = _harness_service(session)
+        run = service.create_run(
+            objective,
+            session_id=egir.id,
+            actor="demo",
+            steps=[
+                {"step_key": "overview", "tool": "research.session_overview", "arguments": {}},
+                {
+                    "step_key": "indicators",
+                    "tool": "research.knowledge_indicators",
+                    "arguments": {},
+                },
+                {"step_key": "gaps", "tool": "research.list_open_gaps", "arguments": {"limit": 5}},
+            ],
+        )
+        executed = service.execute(run.run_id)
+        text = production.render_run_report(session, settings, executed.run_id)
+    console.print(
+        f"[bold]demo[/bold] session={egir.id} run={executed.run_id} state={executed.state.value}"
+    )
+    _print_harness_run(executed)
+    if out:
+        from pathlib import Path as _Path
+
+        target = _Path(out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        console.print(f"report written to {target}")
+    elif report:
+        typer.echo(text)
+
+
 # -- knowledge graph / dashboard / active learning / evidence (Phase 5+6) --------------
 graph_app = typer.Typer(help="Scientific knowledge graph (Phase 5).")
 app.add_typer(graph_app, name="graph")

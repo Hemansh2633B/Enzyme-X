@@ -1,4 +1,9 @@
-# Installation
+# Install from a checkout (uv / pip)
+
+The development and evaluation path. For a host you operate, prefer the
+[Debian package](debian.md) or the [RPM package](rpm.md); for the API and dashboard without
+touching the host Python, use [Docker](../production/docker.md).
+
 
 ## Requirements
 
@@ -41,3 +46,25 @@ Ollama `http://localhost:11434/v1`, vLLM, llama.cpp) and set
 ## Ports for the API demo
 
 `enzyme-x serve --host 127.0.0.1 --port 8000` (FastAPI docs at `/docs`).
+
+## Optional extras
+
+| Extra | What it adds | Needed for |
+|---|---|---|
+| `dev` | ruff, mypy, pytest | contributing |
+| `harness` | LangGraph engine | the durable-graph engine (the deterministic one needs nothing) |
+| `mcp` | MCP server/sdk | `enzyme-x mcp serve`, MCP tooling |
+| `prediction` | scikit-learn, matplotlib | prediction datasets/models |
+| `protein`, `structure` | torch, transformers, biopython | embeddings, structure work |
+
+```bash
+uv sync --extra dev --extra harness --extra mcp
+uv run enzyme-x harness doctor
+uv run enzyme-x harness tui --once
+```
+
+## Packaging this checkout
+
+[`packaging/README.md`](../../packaging/README.md) turns a checkout into a `.deb` or `.rpm` with
+the same verified payload; the build scripts refuse to guess at a Python version and check their
+own output before declaring success.

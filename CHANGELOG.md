@@ -4,7 +4,121 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — Milestone 13: operations board
+## [Unreleased] — Packaging, terminal board, documentation map
+
+### Added
+- **Terminal board** (`enzyme-x harness tui`, `src/enzyme_x/harness/tui.py`). One frame answers
+  readiness → runs → provenance → approvals: a health strip with a remediation per failing check,
+  a runs table (`completed/total` steps, engine, state), run detail with the plan, per-call evidence
+  labels, durations and output checksums, the checkpoint count and resumability, the last events,
+  and the approval queue with the copy-pasteable `harness approve/reject` command. `--run`,
+  `--session`, `--limit`, `--interval` and `--once` (also the automatic behaviour when stdout is not
+  a TTY). Read-only on purpose: a decision must name an accountable human, so the board points at
+  the command instead of performing it. Each frame opens its own short database session, so the
+  board never shows stale identity-mapped rows. Nine unit tests render frames into a string console
+  and assert on the text, including that a run created after the first frame appears in the second.
+- **Native packaging** (`packaging/`): one payload, two formats.
+  - `build-payload.sh` builds the wheel, creates a private interpreter at `/opt/enzyme-x/venv`
+    (system Python untouched), installs the console script and completion, then **rewrites the venv
+    shebangs** for the installed prefix, trims byte-code and vendored test suites (roughly halves the
+    payload), and ships `/etc/enzyme-x/enzyme-x.env` as a conffile. `--wheel`, `--wheelhouse`
+    (air-gapped) and `--extras` are supported.
+  - `deb/build-deb.sh` produces `enzyme-x_<ver>-<rev>_<arch>.deb` with a real control file,
+    `conffiles`, and `postinst`/`prerm`/`postrm` scriptlets (system user, data dir, purge semantics).
+    PEP 440 pre-releases become Debian `~rc` versions so they sort before the release. The script
+    checks its own output: `dpkg-deb --info`, extract, and import `enzyme_x` from the extracted tree.
+  - `rpm/build-rpm.sh` + `enzyme-x.spec.in` produce the same layout with `%systemd_post` macros,
+    `%config(noreplace)`, and `%pre` user/directory creation. **Not executed here** — `rpmbuild` is
+    unavailable in this environment, and `docs/install/rpm.md` says so with the verification
+    checklist.
+  - `systemd/enzyme-x.service`: loopback bind, `ExecStartPre=enzyme-x init` (idempotent migrations),
+    `StateDirectory=`, and hardening (`ProtectSystem=strict`, `PrivateTmp`, `NoNewPrivileges`, …).
+  - `completions.py`: emits a bash completion from the installed command tree (click 8.5 removed the
+    `bash_source` dump; Typer also vendors its own click, so the generator duck-types the group).
+- **`python -m enzyme_x`** (`src/enzyme_x/__main__.py`) — the packaged launcher runs the module, so
+  it does not depend on a rewritten shebang.
+- **Docs**: `docs/install/` (Debian, RPM, checkout, index), `docs/harness/13-terminal-board.md`,
+  and `docs/README.md` — a documentation map organised by question, with the three status
+  vocabularies (deployment, project artefact, evaluation gate) kept distinct.
+- **`Makefile`**: `install`, `init`, `doctor`, `demo`, `serve`, `tui`, `lint`, `format`,
+  `typecheck`, `test`, `frontend`, `check`, `wheel`, `package-deb`, `package-rpm`, `clean`,
+  `clean-data`.
+
+### Changed
+- `docs/installation.md` moved to `docs/install/python.md` alongside the two package guides; the
+  README's install section now leads with the native packages.
+- `packaging/build/` and `*.deb`/`*.rpm` are git-ignored; build outputs never enter the repository.
+
+## [Unreleased] — Milestone 13: production harness integration
+
+### Added
+- **Harness production surface** (`src/enzyme_x/harness/production.py`). One module answers the
+  operator's questions from the database instead of from process memory:
+  - `harness_health` — readiness across the database, the deterministic engine, the checkpoint store,
+    the policy block and optional providers/MCP, each check carrying a `remediation` string naming the
+    command or variable that fixes it. A stock offline install reports `degraded` (no provider, MCP
+    extra absent) rather than pretending to be `ready`.
+  - `run_timeline` — persisted events plus the step and tool-call view (`service`, `evidence_class`,
+    `gate`, `duration_ms`, `output_checksum`), sorted by `step_index`.
+  - `approval_queue` — only *outstanding* work: a run whose step is no longer `awaiting_approval` is
+    excluded, so a declined step does not linger as a phantom decision.
+  - `reject_step` — records the refusal as an EGIR decision, marks the step `blocked` and moves the
+    run to `paused` (inspectable and cancellable), instead of leaving it "awaiting approval" with
+    nothing left to approve.
+  - `render_run_report` — reproducible Markdown: objective, plan, state, budget usage, checkpoints,
+    per-step status, tool calls with provenance and checksums, artefacts, timeline, pending step,
+    limitations, and the sentence that a tool result is not a scientific claim.
+  - `model_catalogue` — provider/role routing rendered from `HarnessConfig.describe()`; credentials
+    are reported as **environment-variable names** and presence booleans, never values.
+  - `mcp_status`, `package_requirements`, `prometheus_lines` — MCP server catalogue without secrets,
+    installed-extras report, and database-backed counters for `/metrics`.
+- **Versioned API** (`/api/v1/harness`): `GET /health`, `/models`, `/requirements`,
+  `/runs/{id}/events`, `/runs/{id}/report` (`?download=true`), `/runs/{id}/artifacts`,
+  `/runs/{id}/artifacts/{name}` (path-confined, 64 MiB cap), `/approvals`,
+  `/mcp/servers`; `POST /runs/{id}/pause`, `POST /approvals/{run_id}/{step_key}`
+  (`approve`/`reject` with a named actor; an empty actor is a `422`).
+- **CLI** (`enzyme-x harness …`): `doctor`, `models`, `events`, `pause`, `reject`, `approvals`,
+  `report`, `artifacts`, `mcp`, and `demo` (offline: EGIR session → three read-only tools → report).
+  The requested `agents harness …` spellings map onto these; the mapping is documented in
+  `docs/harness/07-production-surface.md` rather than duplicated as a second command tree.
+- **Dashboard: "Research Harness" tab** (`frontend/src/Harness.tsx`). Readiness strip with
+  remediations, model routes (env-var names only, offline badge), approval queue with approve/reject,
+  run list filtered by EGIR session, run header with pause/resume/cancel, plan and step status, tool
+  calls with evidence labels, duration and output checksums, persisted event timeline, checkpoints and
+  resumability, artefact metadata with downloads, the rendered Markdown report, MCP servers and HPC
+  jobs, plus a provenance legend. Token/cost shows **not metered** for the deterministic engine instead
+  of a fabricated zero.
+- **Observability**: `/metrics` now merges database-backed harness counters
+  (`enzyme_x_harness_runs{state=…}`, `enzyme_x_harness_tool_calls_total`,
+  `enzyme_x_harness_approvals_pending`, `enzyme_x_harness_ready`); on a database failure it emits a
+  comment line and `enzyme_x_harness_ready 0`. Counts only — no objective, arguments or paper text.
+- **Deployment**: `docker/Dockerfile.api` gains `ARG INSTALL_HARNESS_EXTRAS`; compose gains a
+  `harness` profile (one-off shell with the extras) and an `offline` profile
+  (`network_mode: "none"`, deterministic engine, dedicated volume), and the API service now declares
+  the harness/MCP environment variables.
+- **Tests**: `tests/unit/test_harness_production.py` (23) and
+  `tests/integration/test_harness_production_api_cli.py` (7) cover health/readiness, model and MCP
+  catalogues without secrets, run lifecycle over HTTP and CLI, the approval queue's
+  approve **and** reject paths, artefact download confinement, and report rendering.
+
+### Changed
+- `approval_queue` and the dashboard's step list read the persisted `HarnessStep` rows rather than
+  the run's in-memory plan, so both survive a restart and agree with `run_timeline`.
+- Run reports print plain state values (`completed`, `allow`) instead of enum reprs.
+
+### Fixed
+- Rejecting a gated step no longer leaves the run in `awaiting_approval`; it becomes `paused` with
+  the step recorded as `blocked`.
+
+### Documentation
+- `docs/harness/07-production-surface.md` (CLI/API/dashboard map, provenance labels),
+  `08-deployment-profiles.md` (profiles, env vars by name, TLS/auth, egress, storage, backups),
+  `09-operations-runbook.md` (start-of-day checks, approvals, failure modes, upgrade),
+  `10-tool-and-mcp-catalogue.md` (15 tools, 9 MCP servers, engines, licences),
+  `11-unsupported-and-unverified.md` (what was not run), and
+  `docs/examples/petase-harness-workflow.md` (end-to-end offline example).
+
+## [Unreleased] — Dashboard: operations board
 
 ### Added
 - **Operations board for humans** (`GET /api/v1/operations/summary`,

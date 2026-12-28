@@ -22,11 +22,15 @@ WORKDIR /app
 # (torch/transformers) is opt-in via --build-arg INSTALL_PROTEIN_EXTRA=1.
 ARG INSTALL_PROTEIN_EXTRA=0
 ARG INSTALL_POSTGRES_EXTRA=0
+# Harness profiles: LangGraph engine + MCP servers. Off by default so the core
+# image stays small and CPU-only.
+ARG INSTALL_HARNESS_EXTRAS=0
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN pip install ".[structure,prediction]" \
  && if [ "$INSTALL_PROTEIN_EXTRA" = "1" ]; then pip install ".[protein]"; fi \
- && if [ "$INSTALL_POSTGRES_EXTRA" = "1" ]; then pip install ".[postgres]"; fi
+ && if [ "$INSTALL_POSTGRES_EXTRA" = "1" ]; then pip install ".[postgres]"; fi \
+ && if [ "$INSTALL_HARNESS_EXTRAS" = "1" ]; then pip install ".[harness,mcp]"; fi
 
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh

@@ -29,6 +29,8 @@ services:
       args:
         # Set to 1 when ENZYME_X_DATABASE_URL points at PostgreSQL.
         INSTALL_POSTGRES_EXTRA: "${INSTALL_POSTGRES_EXTRA:-0}"
+        # Set to 1 to install the optional harness (LangGraph) + MCP extras.
+        INSTALL_HARNESS_EXTRAS: "${INSTALL_HARNESS_EXTRAS:-0}"
     environment:
       ENZYME_X_DATA_DIR: /data
       ENZYME_X_ENVIRONMENT: production
@@ -36,6 +38,18 @@ services:
       ENZYME_X_CORS_ORIGINS: ${ENZYME_X_CORS_ORIGINS:-}
       ENZYME_X_TRUSTED_PROXIES: ${ENZYME_X_TRUSTED_PROXIES:-}
       ENZYME_X_DATABASE_URL: ${ENZYME_X_DATABASE_URL:-sqlite:////data/enzyme_x.db}
+      # Execution harness. The API is read/execute only: approvals always name a human.
+      ENZYME_X_HARNESS_ENABLED: ${ENZYME_X_HARNESS_ENABLED:-true}
+      ENZYME_X_HARNESS_DEFAULT_ENGINE: ${ENZYME_X_HARNESS_DEFAULT_ENGINE:-deterministic}
+      # Agent harness providers: JSON lists of declarations; credentials are
+      # environment-variable *names* referenced from these, never values.
+      ENZYME_X_AGENT_HARNESS_PROVIDERS: ${ENZYME_X_AGENT_HARNESS_PROVIDERS:-}
+      ENZYME_X_AGENT_HARNESS_MODELS: ${ENZYME_X_AGENT_HARNESS_MODELS:-}
+      ENZYME_X_AGENT_HARNESS_ROLES: ${ENZYME_X_AGENT_HARNESS_ROLES:-}
+      ENZYME_X_AGENT_HARNESS_TELEMETRY: ${ENZYME_X_AGENT_HARNESS_TELEMETRY:-events}
+      # MCP: network and write tools stay off unless an operator turns them on.
+      ENZYME_X_MCP_NETWORK_ENABLED: ${ENZYME_X_MCP_NETWORK_ENABLED:-false}
+      ENZYME_X_MCP_ENABLE_WRITE_TOOLS: ${ENZYME_X_MCP_ENABLE_WRITE_TOOLS:-false}
     ports:
       - "8000:8000"
     volumes:
@@ -83,7 +97,55 @@ services:
     command: ["sleep", "infinity"]
     profiles: ["worker"]
 
+  # One-off governed harness shell (Milestone 13). Nothing runs until you ask:
+  #   docker compose -f compose/compose.yaml --profile harness run --rm harness \
+  #     enzyme-x harness demo
+  #   docker compose -f compose/compose.yaml --profile harness run --rm harness \
+  #     enzyme-x harness doctor --json
+  harness:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+      args:
+        INSTALL_HARNESS_EXTRAS: "1"
+    environment:
+      ENZYME_X_DATA_DIR: /data
+      ENZYME_X_DATABASE_URL: ${ENZYME_X_DATABASE_URL:-sqlite:////data/enzyme_x.db}
+      ENZYME_X_HARNESS_ENABLED: "true"
+      ENZYME_X_HARNESS_DEFAULT_ENGINE: ${ENZYME_X_HARNESS_DEFAULT_ENGINE:-deterministic}
+      ENZYME_X_AGENT_HARNESS_PROVIDERS: ${ENZYME_X_AGENT_HARNESS_PROVIDERS:-}
+      ENZYME_X_AGENT_HARNESS_MODELS: ${ENZYME_X_AGENT_HARNESS_MODELS:-}
+      ENZYME_X_API_KEYS_JSON: ${ENZYME_X_API_KEYS_JSON:-}
+    volumes:
+      - enzyme_data:/data
+      - enzyme_artifacts:/data/derived
+    entrypoint: ["/entrypoint.sh"]
+    command: ["enzyme-x", "harness", "doctor"]
+    profiles: ["harness"]
+
+  # Offline profile: no network at all, deterministic engine, no provider.
+  # It exists to prove the harness works without egress; a model-backed run will
+  # fail here by design, and `harness doctor` says why.
+  offline:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    network_mode: "none"
+    environment:
+      ENZYME_X_DATA_DIR: /data
+      ENZYME_X_DATABASE_URL: sqlite:////data/enzyme_x.db
+      ENZYME_X_HARNESS_ENABLED: "true"
+      ENZYME_X_HARNESS_DEFAULT_ENGINE: deterministic
+      ENZYME_X_MCP_NETWORK_ENABLED: "false"
+      ENZYME_X_MCP_ENABLE_WRITE_TOOLS: "false"
+    volumes:
+      - enzyme_offline_data:/data
+    entrypoint: ["/entrypoint.sh"]
+    command: ["enzyme-x", "harness", "demo"]
+    profiles: ["offline"]
+
 volumes:
   enzyme_data:
   enzyme_artifacts:
   postgres_data:
+  enzyme_offline_data:

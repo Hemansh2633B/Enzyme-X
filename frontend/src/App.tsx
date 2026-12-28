@@ -7,6 +7,7 @@ import { useFetch } from "./useApi";
 
 const GraphExplorer = lazy(() => import("./GraphExplorer"));
 const OperationsView = lazy(() => import("./Operations"));
+const HarnessView = lazy(() => import("./Harness"));
 const ModelsHpcView = lazy(() => import("./ModelsHpc"));
 
 type AnyRec = Record<string, any>;
@@ -14,6 +15,7 @@ type AnyRec = Record<string, any>;
 const TABS = [
   ["operations", "Operations"],
   ["overview", "Overview"],
+  ["harness", "Research Harness"],
   ["proteins", "Protein Explorer"],
   ["graph", "Knowledge Graph"],
   ["publications", "Publications"],
@@ -72,6 +74,11 @@ export default function App() {
           </Suspense>
         )}
         {tab === "overview" && <OverviewView />}
+        {tab === "harness" && (
+          <Suspense fallback={<Loading label="Loading the research harness…" />}>
+            <HarnessView />
+          </Suspense>
+        )}
         {tab === "proteins" && <ProteinsView />}
         {tab === "graph" && (
           <Suspense fallback={<Loading label="Loading graph explorer…" />}>
