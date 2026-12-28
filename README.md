@@ -260,9 +260,15 @@ pip install "enzyme-x[harness]"        # LangGraph engine (optional)
 pip install "enzyme-x[deepagents]"     # Deep Agents exploration (optional, heavy)
 pip install "enzyme-x[mcp]"            # MCP server surface (optional)
 
+enzyme-x harness doctor                # readiness with a remediation per check
+enzyme-x harness demo                  # offline: EGIR session → 3 tools → report
 enzyme-x harness capabilities          # engines/extras actually available
+enzyme-x harness models                # provider routes, env-var NAMES only
 enzyme-x harness run <session-id>      # deterministic, checkpointed, bounded
 enzyme-x harness status <run-id>       # steps, budgets, provenance, pending approval
+enzyme-x harness approvals             # what a human owes the system
+enzyme-x harness approve <run> <step> --actor alice --rationale "..."
+enzyme-x harness report <run> --out report.md
 ```
 
 Three engines share one tool registry and one step machine: `deterministic`
@@ -416,6 +422,11 @@ and corpus-scale SQL aggregations for dashboard statistics.
   `docs/evidence-integration/`.
 - Execution harness (Milestone H1): `docs/harness/` (design note,
   architecture, tools & policy, engines, checkpoints/resume, MCP, operations).
+- Harness production integration (Milestone 13): `docs/harness/07-production-surface.md`
+  (CLI/API/dashboard map, provenance labels), `08-deployment-profiles.md`,
+  `09-operations-runbook.md`, `10-tool-and-mcp-catalogue.md`,
+  `11-unsupported-and-unverified.md`, and the worked example
+  `docs/examples/petase-harness-workflow.md`.
 - Agent runtime (Milestone 1): `docs/agent-harness/` (runtime architecture,
   model roles & capability-aware routing).
 - MCP integration layer (Milestone 2): `docs/mcp/` (design note, architecture,

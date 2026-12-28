@@ -304,3 +304,21 @@ ul.tight li { margin: 2px 0; }
 
 details { margin-top: 10px; font-size: 13px; }
 details summary { cursor: pointer; color: var(--ink-soft); }
+
+/* --------------------------- Research Harness --------------------------- */
+
+.inline-field { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink-soft); }
+.inline-field input { width: 150px; }
+
+pre.report {
+  background: var(--panel-alt);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  max-height: 520px;
+  overflow: auto;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
