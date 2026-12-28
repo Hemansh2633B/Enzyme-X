@@ -27,14 +27,15 @@ import abc
 import shlex
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from enzyme_x.core.exceptions import EnzymeXError
 from enzyme_x.hpc.executor import RetryPolicy, TaskExecutor
 from enzyme_x.hpc.hardware import discover_hardware
-from enzyme_x.hpc.jobs import JobRecord, JobStore, new_job_id
+from enzyme_x.hpc.jobs import JobRecord, JobStore, apply_metadata, new_job_id
 from enzyme_x.hpc.tasks import PermanentTaskError, ResourceRequest, TaskSpec
 
 CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
@@ -51,7 +52,12 @@ class Scheduler(abc.ABC):
 
     @abc.abstractmethod
     def submit(
-        self, task: TaskSpec, runner: TaskRunner | None = None, *, wait: bool = True
+        self,
+        task: TaskSpec,
+        runner: TaskRunner | None = None,
+        *,
+        wait: bool = True,
+        metadata: Mapping[str, Any] | None = None,
     ) -> JobRecord: ...
 
     @abc.abstractmethod
@@ -97,7 +103,12 @@ class LocalScheduler(Scheduler):
                 )
 
     def submit(
-        self, task: TaskSpec, runner: TaskRunner | None = None, *, wait: bool = True
+        self,
+        task: TaskSpec,
+        runner: TaskRunner | None = None,
+        *,
+        wait: bool = True,
+        metadata: Mapping[str, Any] | None = None,
     ) -> JobRecord:
         self._require_hardware(task)
         record = JobRecord(
@@ -109,6 +120,7 @@ class LocalScheduler(Scheduler):
             task_summary=task.summary(),
             workflow_id=task.workflow_id,
         )
+        apply_metadata(record, metadata)
         self.store.save(record)
         if wait:
             self._execute(record, task, runner)
@@ -128,6 +140,8 @@ class LocalScheduler(Scheduler):
             return
         fresh.status = "running"
         fresh.started_at = _now()
+        if fresh.timeout_seconds is None:
+            fresh.timeout_seconds = task.timeout_seconds
         self.store.save(fresh)
         try:
             outcome = self.executor.execute(task, runner)
@@ -144,6 +158,9 @@ class LocalScheduler(Scheduler):
         fresh.status = "completed" if outcome.status in {"completed", "reused"} else "failed"
         fresh.error = outcome.error
         fresh.ended_at = _now()
+        fresh.resource_usage = _usage_from_state(outcome.work_dir, fresh.runtime_seconds)
+        if outcome.manifest:
+            fresh.software_versions = (outcome.manifest or {}).get("software_versions")
         self.store.save(fresh)
 
     def status(self, job_id: str) -> JobRecord | None:
@@ -167,6 +184,24 @@ def _now() -> str:
     from datetime import UTC, datetime
 
     return datetime.now(UTC).isoformat()
+
+
+def _usage_from_state(work_dir: Path, runtime_seconds: float | None) -> dict[str, object] | None:
+    """Measured usage for a finished local job (never an estimate)."""
+    usage: dict[str, object] = {"source": "local_executor"}
+    if runtime_seconds is not None:
+        usage["runtime_seconds"] = round(float(runtime_seconds), 4)
+    state_path = Path(work_dir) / "state.json"
+    try:
+        import json
+
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return usage
+    if state.get("peak_rss_bytes") is not None:
+        usage["peak_rss_bytes"] = state["peak_rss_bytes"]
+    usage["attempts"] = len(state.get("attempts") or [])
+    return usage
 
 
 def render_sbatch(
@@ -249,10 +284,16 @@ class SlurmScheduler(Scheduler):
             status="queued",
             task_summary=task.summary(),
             workflow_id=task.workflow_id,
+            timeout_seconds=task.timeout_seconds,
         )
 
     def submit(
-        self, task: TaskSpec, runner: TaskRunner | None = None, *, wait: bool = True
+        self,
+        task: TaskSpec,
+        runner: TaskRunner | None = None,
+        *,
+        wait: bool = True,
+        metadata: Mapping[str, Any] | None = None,
     ) -> JobRecord:
         _ = runner, wait  # Slurm is asynchronous by nature; records track progress
         record = self._record(task)
@@ -265,6 +306,7 @@ class SlurmScheduler(Scheduler):
         script_path = self.script_dir / f"{record.job_id}.sbatch"
         script_path.write_text(script, encoding="utf-8")
         record.task_summary["sbatch_path"] = str(script_path)
+        apply_metadata(record, metadata)
         completed = self._run(["sbatch", "--parsable", str(script_path)])
         if completed.returncode != 0:
             record.status = "failed"
@@ -277,7 +319,9 @@ class SlurmScheduler(Scheduler):
         self.store.save(record)
         return record
 
-    def submit_array(self, tasks: list[TaskSpec]) -> list[JobRecord]:
+    def submit_array(
+        self, tasks: list[TaskSpec], *, metadata: Mapping[str, Any] | None = None
+    ) -> list[JobRecord]:
         """Submit one Slurm job array; commands are read per array index."""
         if not tasks:
             return []
@@ -325,6 +369,7 @@ class SlurmScheduler(Scheduler):
             record.array_index = index
             record.task_summary["sbatch_path"] = str(script_path)
             record.task_summary["array_commands_path"] = str(commands_path)
+            apply_metadata(record, metadata)
             self.store.save(record)
             records.append(record)
         return records
@@ -338,16 +383,41 @@ class SlurmScheduler(Scheduler):
         query_target = record.scheduler_job_id
         completed = self._run(["squeue", "--job", query_target, "--noheader", "--format=%T"])
         state = completed.stdout.strip().splitlines()[0].strip() if completed.stdout.strip() else ""
-        if not state:
-            # Job left the queue: ask accounting for the final state.
+        usage: dict[str, object] = {"source": "squeue"}
+        terminal_state = state.upper().split()[0] if state else ""
+        if not state or terminal_state in {
+            "COMPLETED",
+            "FAILED",
+            "CANCELLED",
+            "TIMEOUT",
+            "OUT_OF_MEMORY",
+        }:
+            # Job left the queue (or is finishing): ask accounting for the final state and,
+            # when the accounting database provides them, the measured elapsed time and RSS.
             acct = self._run(
-                ["sacct", "--job", query_target, "--noheader", "--format=State", "--parsable2"]
+                [
+                    "sacct",
+                    "--job",
+                    query_target,
+                    "--noheader",
+                    "--format=State,Elapsed,MaxRSS",
+                    "--parsable2",
+                ]
             )
-            state = acct.stdout.strip().splitlines()[0].strip() if acct.stdout.strip() else ""
+            acct_line = acct.stdout.strip().splitlines()[0].strip() if acct.stdout.strip() else ""
+            fields = [part.strip() for part in acct_line.split("|")]
+            if fields and fields[0]:
+                state = fields[0]
+                usage = {"source": "sacct"}
+                if len(fields) > 1 and fields[1]:
+                    usage["elapsed"] = fields[1]
+                if len(fields) > 2 and fields[2]:
+                    usage["max_rss"] = fields[2]
         if record.array_index is not None and "_" in state:
             state = state.split("_")[0]
         mapped = _SLURM_STATE_MAP.get(state.upper().split()[0] if state else "", "unknown")
         record.status = mapped
+        record.resource_usage = usage
         if mapped in {"completed", "failed", "cancelled"}:
             record.ended_at = record.ended_at or _now()
         self.store.save(record)

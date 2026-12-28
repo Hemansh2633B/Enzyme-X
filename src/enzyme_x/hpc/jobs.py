@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +44,17 @@ class JobRecord:
     error: str | None = None
     log_path: str | None = None
     cancel_requested: bool = False
+    # Agent-operations metadata (Milestone 8). Optional with defaults so job
+    # records written by earlier milestones still load unchanged.
+    workload_key: str | None = None
+    approval: dict[str, Any] | None = None
+    resource_request: dict[str, Any] | None = None
+    resource_usage: dict[str, Any] | None = None
+    software_versions: dict[str, str] | None = None
+    checkpoint_supported: bool = False
+    resumed_from: str | None = None
+    timeout_seconds: float | None = None
+    session_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -51,6 +63,21 @@ class JobRecord:
     def from_dict(cls, payload: dict[str, Any]) -> JobRecord:
         known = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
         return cls(**{k: v for k, v in payload.items() if k in known})
+
+
+def apply_metadata(record: JobRecord, metadata: Mapping[str, Any] | None) -> JobRecord:
+    """Attach agent-operations metadata to a record before it is stored.
+
+    Only known record fields are set, and the special key ``task_summary`` is merged into
+    the summary rather than replacing it. Unknown keys are ignored so a caller cannot
+    invent columns in the job store.
+    """
+    for key, value in (metadata or {}).items():
+        if key == "task_summary" and isinstance(value, Mapping):
+            record.task_summary.update(dict(value))
+        elif key in JobRecord.__dataclass_fields__ and key not in {"job_id", "created_at"}:
+            setattr(record, key, value)
+    return record
 
 
 def new_job_id(prefix: str = "job") -> str:

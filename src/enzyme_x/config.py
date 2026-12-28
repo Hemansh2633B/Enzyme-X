@@ -630,6 +630,90 @@ class Settings(BaseSettings):
         ),
     )
 
+    # -- Agent HPC operations (Milestone 8) ----------------------------------
+    # Agents may inspect, estimate and plan freely. Submitting is gated by a recorded
+    # human approval (expensive or queue-submitting work) and by the budgets below,
+    # which are checked against the job records already on disk. Budgets are enabled
+    # by default: an unbounded autonomous submitter is not a safe default.
+    hpc_agent_require_approval: bool = Field(
+        default=True,
+        description="Require a recorded human approval before an agent may submit a job",
+    )
+    hpc_agent_auto_approve_cpu_hours: float = Field(
+        default=0.5,
+        description="CPU-hours at or below which a small CPU-only run may skip approval",
+    )
+    hpc_agent_auto_approve_gpu_workloads: bool = Field(
+        default=False, description="Allow GPU workloads to skip a human approval (not advised)"
+    )
+    hpc_agent_approve_above_walltime_minutes: int = Field(
+        default=240, description="Wall-clock minutes above which an approval is always required"
+    )
+    hpc_agent_approve_above_storage_gb: int = Field(
+        default=50, description="Expected artifact size (GiB) above which approval is required"
+    )
+    hpc_agent_approve_queue: bool = Field(
+        default=True, description="Require approval for submissions to a real queue (Slurm)"
+    )
+    hpc_agent_refuse_multi_gpu: bool = Field(
+        default=True,
+        description="Refuse multi-GPU requests: the launcher runs one task per GPU slot",
+    )
+    hpc_agent_budget_enforced: bool = Field(
+        default=True, description="Enforce the per-user/per-session compute budgets"
+    )
+    hpc_agent_max_jobs_per_window: int = Field(
+        default=20, description="Max agent-submitted jobs inside the budget window"
+    )
+    hpc_agent_window_hours: float = Field(
+        default=24.0, description="Rolling window in hours for the job-count budget"
+    )
+    hpc_agent_max_jobs_per_session: int = Field(
+        default=10, description="Max agent-submitted jobs for one research session"
+    )
+    hpc_agent_max_concurrent: int = Field(
+        default=4, description="Max queued/running jobs from this deployment"
+    )
+    hpc_agent_max_cpu_hours: float = Field(
+        default=96.0, description="CPU-hour budget inside the window"
+    )
+    hpc_agent_max_gpu_hours: float = Field(
+        default=16.0, description="GPU-hour budget inside the window"
+    )
+    hpc_agent_max_walltime_minutes: int = Field(
+        default=720, description="Per-job wall-clock ceiling for agent submissions"
+    )
+    hpc_agent_max_storage_gb: int = Field(
+        default=200, description="Recorded + planned artifact storage ceiling (GiB)"
+    )
+    hpc_slurm_partition: str | None = Field(
+        default=None, description="Default Slurm partition for agent submissions"
+    )
+    hpc_slurm_account: str | None = Field(
+        default=None, description="Default Slurm account/project for agent submissions"
+    )
+    hpc_env_allowlist: str | None = Field(
+        default=None,
+        description=(
+            "Extra environment variable names a job may inherit, comma-separated. Never put "
+            "secrets here: credentials stay in the operator's own configuration."
+        ),
+    )
+    hpc_remote_executor: str | None = Field(
+        default=None,
+        description=(
+            "Operator-supplied '<module>:<factory>' returning a remote executor. Empty means "
+            "no remote compute; Enzyme-X ships no third-party compute credentials."
+        ),
+    )
+    hpc_operations_dir: Path | None = Field(
+        default=None,
+        description=(
+            "Directory for HPC operation artefacts and reproducibility manifests "
+            "(default: <data_dir>/hpc/operations)"
+        ),
+    )
+
     # Optional local LLM (OpenAI-compatible). Leave blank to disable.
     llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
     llm_model: str | None = Field(default=None, description="Model identifier")
@@ -810,6 +894,12 @@ class Settings(BaseSettings):
     @property
     def prediction_runs_dir(self) -> Path:
         return self.prediction_dir / "runs"
+
+    @property
+    def hpc_operations_path(self) -> Path:
+        if self.hpc_operations_dir:
+            return Path(self.hpc_operations_dir).expanduser().resolve()
+        return self.data_dir / "hpc" / "operations"
 
     @property
     def ml_operations_path(self) -> Path:
