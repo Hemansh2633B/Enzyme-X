@@ -3247,6 +3247,72 @@ def prediction_data_build(
     console.print_json(data=summary)
 
 
+@prediction_app.command("controls")
+def prediction_controls(
+    out: str | None = typer.Option(None, "--out", help="Write the report JSON here."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+    seed: int = typer.Option(42, "--seed"),
+    n_sims: int = typer.Option(10, "--n-sims", help="Simulations per point of the power curve."),
+    proteins: int = typer.Option(41, "--proteins", help="Proteins in the simulated design."),
+    publications: int = typer.Option(31, "--publications"),
+    blocks_per_protein: int = typer.Option(5, "--blocks-per-protein"),
+) -> None:
+    """Positive/negative controls, recovery curve and power analysis (WP5, synthetic)."""
+    from enzyme_x.prediction.evaluation.controls import GroupedDesign, run_control_suite
+
+    design = GroupedDesign(
+        n_proteins=proteins,
+        n_publications=publications,
+        blocks_per_protein=blocks_per_protein,
+    )
+    report = run_control_suite(design=design, seed=seed, n_sims=n_sims)
+    if out:
+        Path(out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        console.print(f"report written to {out}")
+    if as_json:
+        console.print_json(data=report)
+        return
+    positive = report["positive_control"]
+    negative = report["negative_control"]
+    console.print("[bold]WP5 controls[/bold] (synthetic data — pipeline sensitivity, not enzymes)")
+    console.print(
+        f"design  {design.n_proteins} proteins · {design.n_publications} publications · "
+        f"{design.blocks_per_protein} blocks/protein -> {report['design']['n_observations']} obs"
+    )
+    console.print(
+        f"positive control  {'[green]pass[/green]' if positive['passed'] else '[red]FAIL[/red]'} "
+        f"rho={positive['recovered_within_block_spearman']:.3f} "
+        f"p={positive['permutation'].get('p_value')} (planted {positive['planted_signal']})"
+    )
+    console.print(
+        f"negative control  {'[green]pass[/green]' if negative['passed'] else '[red]FAIL[/red]'} "
+        f"rho={negative['metrics']['within_block_spearman']['value']:.3f} "
+        f"R2={negative['metrics']['r2']:.3f}"
+    )
+    table = Table(title="Sensitivity vs feature width (planted signal)")
+    table.add_column("embedding dim")
+    table.add_column("proteins/dim")
+    table.add_column("within-block rho")
+    table.add_column("recovered")
+    for row in report["recovery_by_embedding_dim"]:
+        table.add_row(
+            str(row["embedding_dim"]),
+            str(row["proteins_per_dim"]),
+            f"{row['within_block_spearman']:.3f}",
+            f"{row['recovered_fraction']:.2f}",
+        )
+    console.print(table)
+    power = report["power_analysis"]
+    console.print(
+        "power to detect rho="
+        f"{power['effect']} at {power['target_power']:.0%}: "
+        + ", ".join(f"n={row['n_proteins']}:{row['power']:.2f}" for row in power["curve"])
+    )
+    console.print(f"verdict: {report['verdict']}")
+    if not (positive["passed"] and negative["passed"]):
+        raise typer.Exit(code=1)
+
+
 @prediction_data_app.command("endpoint-audit")
 @_guard_prediction
 def prediction_data_endpoint_audit(

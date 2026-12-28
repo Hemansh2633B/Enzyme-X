@@ -4,6 +4,22 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — WP5 statistics and controls
+
+### Added
+- **`prediction.evaluation.controls`** + `enzyme-x prediction controls`: within-block Spearman /
+  Kendall / top-k hit rate / NDCG@k with MAE/RMSE on the named transform (pooled R² is not a
+  headline metric), cluster bootstrap CIs (proteins, not rows), a grouped label-permutation test,
+  five baselines (publication mean, leave-one-out cluster mean, nearest neighbour by
+  similarity, global mean, shuffled labels), a grouped simulation with a planted signal, positive
+  and negative controls, a width-sensitivity sweep and a simulated power analysis. Protocol:
+  `docs/science/PROTOCOL_statistics_controls.md`; report: `docs/science/WP5_STATISTICS_REPORT.md`.
+- **Executed result (synthetic, seed 42):** positive control passes (within-block ρ = 0.330,
+  permutation p = 0.00498) and the negative control passes (ρ = 0.093, R² = −0.033, p = 0.0995) —
+  but only at small feature width. Recovery falls to ρ = −0.163 at 1280 dimensions with 41
+  proteins, i.e. at the shape of the real corpus. Power to detect ρ = 0.3 at 80 % needs ≈90
+  proteins at a width where the pipeline has power.
+
 ## [Unreleased] — WP2 endpoint recovery
 
 ### Added
