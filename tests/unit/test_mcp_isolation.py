@@ -63,6 +63,7 @@ def test_mcp_layer_imports_and_builds_registry_without_the_sdk() -> None:
             "protein",
             "protein_ops",
             "web",
+            "workforce",
         ]
         report = doctor()
         assert any(check["name"] == "sdk" and check["status"] == "fail"

@@ -17,9 +17,20 @@ from enzyme_x.mcp.servers import (
     protein,
     protein_ops,
     web,
+    workforce,
 )
 
-SERVER_MODULES = (literature, web, protein, protein_ops, models, ml, hpc, evidence)
+SERVER_MODULES = (
+    literature,
+    web,
+    protein,
+    protein_ops,
+    models,
+    ml,
+    hpc,
+    evidence,
+    workforce,
+)
 
 SERVER_NAMES: tuple[str, ...] = tuple(module.SERVER.name for module in SERVER_MODULES)
 

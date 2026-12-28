@@ -714,6 +714,59 @@ class Settings(BaseSettings):
         ),
     )
 
+    # -- Specialist research workforce (Milestone 9) ----------------------
+    workforce_project: str = Field(
+        default="default", description="Project name for the reviewed research memory"
+    )
+    workforce_operations_dir: Path | None = Field(
+        default=None,
+        description=(
+            "Directory for workforce runs, memory, ledger, DAGs and checkpoints "
+            "(default: <data_dir>/workforce)"
+        ),
+    )
+    workforce_max_tasks: int = Field(
+        default=12, description="Hard cap on delegated tasks per run (2-32)"
+    )
+    workforce_max_workers: int = Field(default=4, description="Advisory worker concurrency cap")
+    workforce_parallel_limit: int = Field(
+        default=2, description="Advisory limit on tasks per parallel group"
+    )
+    workforce_context_max_bytes: int = Field(
+        default=24_000, description="Context budget for one worker task, in bytes"
+    )
+    workforce_require_approval_for_run: bool = Field(
+        default=True, description="A workforce run needs a named human approval before executing"
+    )
+    workforce_allow_llm: bool = Field(
+        default=False,
+        description=(
+            "Allow an LLM-backed worker executor. Off by default: the deterministic workers "
+            "need no model and never invent measurements."
+        ),
+    )
+    workforce_memory_allow_delete: bool = Field(
+        default=False,
+        description="Allow deleting memory records. Off by default: supersede instead of erasing",
+    )
+    workforce_memory_require_reason: bool = Field(
+        default=True, description="Require a written reason for a memory deletion"
+    )
+    workforce_memory_retention_days: int | None = Field(
+        default=None,
+        description="Retention window for superseded memory records (empty = keep indefinitely)",
+    )
+    workforce_memory_max_records: int = Field(
+        default=5000, description="Cap on memory records per project before pruning proposals"
+    )
+    workforce_memory_confidence_threshold: float = Field(
+        default=0.5,
+        description=("Below this confidence a model summary cannot be promoted to reviewed memory"),
+    )
+    workforce_checkpoint_records: int = Field(
+        default=50, description="Checkpoint records kept per workforce run"
+    )
+
     # Optional local LLM (OpenAI-compatible). Leave blank to disable.
     llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
     llm_model: str | None = Field(default=None, description="Model identifier")
@@ -906,6 +959,12 @@ class Settings(BaseSettings):
         if self.ml_operations_dir:
             return Path(self.ml_operations_dir).expanduser().resolve()
         return self.data_dir / "artifacts" / "ml_operations"
+
+    @property
+    def workforce_path(self) -> Path:
+        if self.workforce_operations_dir:
+            return Path(self.workforce_operations_dir).expanduser().resolve()
+        return self.data_dir / "workforce"
 
     @property
     def research_dir(self) -> Path:

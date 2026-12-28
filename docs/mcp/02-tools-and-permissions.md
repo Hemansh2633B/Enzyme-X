@@ -104,6 +104,35 @@ staged write that ships (literature candidate claims) is refused unless
 `ServerOptions.include_staged_writes` is on (default) and the caller is authenticated with a
 grant.
 
+## Tool catalogue (Milestone 9, `workforce` server)
+
+| Tool | Permission | Risk | Roles | Service |
+|---|---|---|---|---|
+| `workforce.roles` | read | read_only | all | `services_workforce.workforce_roles` |
+| `workforce.plan` | read | read_only | all | `services_workforce.workforce_plan` |
+| `workforce.status` | read | read_only | all | `services_workforce.workforce_status` |
+| `workforce.runs` | read | read_only | all | `services_workforce.workforce_runs` |
+| `workforce.reports` | read | read_only | all | `services_workforce.workforce_reports` |
+| `workforce.synthesis` | read | read_only | all | `services_workforce.workforce_synthesis` |
+| `workforce.critique` | read | read_only | all | `services_workforce.workforce_critique` |
+| `workforce.memory_search` | read | read_only | all | `services_workforce.workforce_memory_search` |
+| `workforce.contradictions` | read | read_only | all | `services_workforce.workforce_contradictions` |
+| `workforce.skills` | read | read_only | all | `services_workforce.workforce_skills` |
+| `workforce.run` | compute | expensive_compute | all | `services_workforce.workforce_run` |
+| `workforce.resume` | compute | expensive_compute | all | `services_workforce.workforce_resume` |
+| `workforce.cancel` | compute | staged_write | all | `services_workforce.workforce_cancel` |
+| `workforce.propose_memory` | write | staged_write | all | `services_workforce.workforce_propose_memory` |
+| `workforce.approve_memory` | compute | governance_gated | all | `services_workforce.workforce_approve_memory` |
+| `workforce.approve_job` | compute | governance_gated | all | `services_workforce.workforce_approve_job` |
+
+The workforce executes other people's tools, so it is the one server whose *own* calls are a
+permission boundary twice over: the MCP executor authorises, rate-limits and audits each
+worker call, and the worker's gateway refuses any tool outside the role's declared grant and
+beyond its tool-call budget. `workforce.run` needs a named human approver; `approve_memory`
+refuses the record's producer and any low-confidence model summary; `approve_job` records the
+approver and re-opens only the HPC task, which then resubmits under the existing idempotency
+key. See `../workforce/AGENT_WORKFORCE.md`.
+
 ## Authorisation rules
 
 1. **Role.** The caller's role must be listed on the exposure. `worker` and
