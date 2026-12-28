@@ -115,6 +115,29 @@ def model_critique(run_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def experiment_plan_review(target_key: str, hypothesis: str = "") -> list[dict[str, Any]]:
+    """Review a proposed experiment set before anything is executed."""
+    question = _bounded(hypothesis) if hypothesis else "<state the falsifiable question>"
+    return [
+        {
+            "role": "user",
+            "content": (
+                "Review a proposed experiment set for prediction target "
+                f"{_bounded(target_key, 100)}.\n\n"
+                f"Falsifiable question: {question}\n\n"
+                "Call ml.dataset_eligibility, ml.leakage_audit and ml.planner first. Then argue: "
+                "(1) is the question falsifiable, and what result would falsify it; (2) does the "
+                "split design survive the leakage audit; (3) is a baseline run present; (4) does "
+                "every proposal fit the budget, and which needs an approval record; (5) which "
+                "single proposal gives the most information per minute; (6) what the experiment "
+                "still cannot show. Refuse to endorse any plan that changes a target definition, "
+                "an eligibility threshold, or uses the locked test for selection.\n\n"
+                f"{GUARDRAILS}"
+            ),
+        }
+    ]
+
+
 def report_generation(session_id: str, audience: str = "internal") -> list[dict[str, Any]]:
     """Draft a research report from an EGIR session's authoritative records."""
     return [

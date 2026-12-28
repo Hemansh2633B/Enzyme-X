@@ -57,9 +57,17 @@ enzyme-x mcp serve literature --transport streamable-http
 | `web` | `web.fetch_metadata` (only when network is enabled) | — | — |
 | `protein` | `protein.profile`, `protein.list`, `protein.experiments` | `enzyme-x://protein/{identifier}`, `enzyme-x://experiment/{experiment_id}` | `protein_assessment` |
 | `models` | `models.runs` | `enzyme-x://model-run/{run_id}` | — |
-| `ml` | `ml.dataset_versions` | `enzyme-x://dataset-version/{dataset_id}` | `model_critique` |
+| `ml` | `ml.dataset_versions`, `ml.dataset_eligibility`, `ml.dataset_version`, `ml.training_catalogue`, `ml.runs`, `ml.run`, `ml.leakage_audit`, `ml.uncertainty`, `ml.domain`, `ml.compare`, `ml.planner`, `ml.research_loop`, `ml.champion`, `ml.strategy_compare`, `ml.acquisition_history`, `ml.budget` (+9 compute-tier tools: matrix, ablations, training plan/execute, locked-test freeze, replay, report export, AL benchmark, prioritise) | `enzyme-x://dataset-version/{dataset_id}` | `model_critique`, `experiment_plan_review` |
 | `hpc` | `hpc.jobs`, `hpc.job_status` | — | — |
 | `evidence` | `evidence.session_summary`, `evidence.run_bundle` | `enzyme-x://session/{session_id}`, `enzyme-x://artifact/{name}` | `research_planning`, `report_generation` |
+
+The `ml` server's compute tier follows the `protein_ops` tier: it is registered only
+with `ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS` (or write tools) and covers matrix
+construction, ablations, training planning/execution, locked-test protocol freezing,
+replay, report export and the retrospective active-learning tools. Training goes
+through the prediction service — no raw database writes — and cannot change a target
+definition, an eligibility threshold or the locked-test switch. See
+`../ml/AGENT_OPERATIONS.md`.
 
 Everything except `literature.extract_candidate_claims` is **read-only**. That one
 tool is a *staged write*: it lands unverified candidates and their evidence spans,

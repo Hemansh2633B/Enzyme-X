@@ -584,6 +584,52 @@ class Settings(BaseSettings):
         default=None, description="Optional path to an mmseqs2 binary (else greedy fallback)"
     )
 
+    # Agent-controlled scientific ML (Milestone 7). Budgets are enforced per
+    # request; approval_above_runs is the threshold that needs an explicit
+    # approval record. Locked-test evaluation is off unless an operator enables
+    # it deliberately.
+    ml_max_runs_per_request: int = Field(
+        default=12, description="Max training runs a single ML request may execute"
+    )
+    ml_max_models_per_request: int = Field(
+        default=6, description="Max distinct model keys in a single ML request"
+    )
+    ml_max_feature_configs_per_request: int = Field(
+        default=6, description="Max distinct feature configurations in a single ML request"
+    )
+    ml_max_seeds_per_request: int = Field(
+        default=5, description="Max seeds a single ML request may sweep"
+    )
+    ml_max_folds: int = Field(default=5, description="Max cross-validation folds per request")
+    ml_max_planner_experiments: int = Field(
+        default=6, description="Max experiments the planner may propose at once"
+    )
+    ml_max_runtime_minutes: float = Field(
+        default=240.0, description="Estimated runtime ceiling for one ML request"
+    )
+    ml_max_artifact_bytes: int = Field(
+        default=50_000_000, description="Estimated artefact ceiling for one ML request"
+    )
+    ml_require_approval_above_runs: int = Field(
+        default=4, description="Run count above which an approval record is required"
+    )
+    ml_min_seeds_for_selection: int = Field(
+        default=3, description="Seeds required before a selection claim is allowed"
+    )
+    ml_locked_test_enabled: bool = Field(
+        default=False,
+        description=(
+            "Operator switch for locked-test evaluation; off by default and never implied by "
+            "an agent request"
+        ),
+    )
+    ml_operations_dir: Path | None = Field(
+        default=None,
+        description=(
+            "Directory for ML operation artefacts (default: <data_dir>/artifacts/ml_operations)"
+        ),
+    )
+
     # Optional local LLM (OpenAI-compatible). Leave blank to disable.
     llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
     llm_model: str | None = Field(default=None, description="Model identifier")
@@ -764,6 +810,12 @@ class Settings(BaseSettings):
     @property
     def prediction_runs_dir(self) -> Path:
         return self.prediction_dir / "runs"
+
+    @property
+    def ml_operations_path(self) -> Path:
+        if self.ml_operations_dir:
+            return Path(self.ml_operations_dir).expanduser().resolve()
+        return self.data_dir / "artifacts" / "ml_operations"
 
     @property
     def research_dir(self) -> Path:

@@ -31,7 +31,7 @@ disabled: set …") is informational.
 |---|---|---|
 | `ENZYME_X_MCP_NETWORK_ENABLED` | `false` | registers `web.fetch_metadata`; still needs a grant + `mcp:network` |
 | `ENZYME_X_MCP_ENABLE_WRITE_TOOLS` | `false` | registers write tools (and, as a side effect, compute tools) |
-| `ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS` | `false` | registers the heavy/external-tool surface: DSSP, FreeSASA, HMMER, InterProScan, MMseqs2, Foldseek, NIM inference and design planning (`protein_ops` compute tier; see `../protein-intelligence/agent-operations.md`) |
+| `ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS` | `false` | registers the heavy/external-tool surface: DSSP, FreeSASA, HMMER, InterProScan, MMseqs2, Foldseek, NIM inference and design planning (`protein_ops` compute tier; see `../protein-intelligence/agent-operations.md`), plus ML matrix construction, ablations, training plan/execute, locked-test freezing, replay, report export and retrospective active-learning tools (`ml` compute tier; see `../ml/AGENT_OPERATIONS.md`) |
 | `ENZYME_X_MCP_DEFAULT_ROLE` | `worker` | role for stdio sessions |
 | `ENZYME_X_MCP_TOOL_TIMEOUT_SECONDS` | `30` | global cap under each tool's own timeout |
 | `ENZYME_X_MCP_MAX_OUTPUT_BYTES` | `128000` | normalised result cap (truncation is reported) |
@@ -42,6 +42,18 @@ disabled: set …") is informational.
 | `ENZYME_X_MCP_CIRCUIT_COOLDOWN_SECONDS` | `30` | how long the breaker stays open |
 | `ENZYME_X_MCP_AUDIT_PATH` | `<data>/derived/mcp/audit.jsonl` | append-only JSONL |
 | `ENZYME_X_MCP_HTTP_*` | loopback, port 8000, `/mcp` | remote transport (see 04) |
+| `ENZYME_X_ML_MAX_RUNS_PER_REQUEST` | `12` | runs one ML request may execute |
+| `ENZYME_X_ML_MAX_MODELS_PER_REQUEST` | `6` | distinct model keys per ML request |
+| `ENZYME_X_ML_MAX_FEATURE_CONFIGS_PER_REQUEST` | `6` | distinct feature configurations per ML request |
+| `ENZYME_X_ML_MAX_SEEDS_PER_REQUEST` | `5` | seeds per ML request |
+| `ENZYME_X_ML_MAX_FOLDS` | `5` | cross-validation folds per request |
+| `ENZYME_X_ML_MAX_PLANNER_EXPERIMENTS` | `6` | proposals per planner call |
+| `ENZYME_X_ML_MAX_RUNTIME_MINUTES` | `240` | estimated runtime ceiling per request |
+| `ENZYME_X_ML_MAX_ARTIFACT_BYTES` | `50000000` | estimated artefact ceiling per request |
+| `ENZYME_X_ML_REQUIRE_APPROVAL_ABOVE_RUNS` | `4` | run count above which an approval record is required |
+| `ENZYME_X_ML_MIN_SEEDS_FOR_SELECTION` | `3` | seeds required before a selection claim |
+| `ENZYME_X_ML_LOCKED_TEST_ENABLED` | `false` | operator switch for locked-test evaluation (never implied by a request) |
+| `ENZYME_X_ML_OPERATIONS_DIR` | `<data>/artifacts/ml_operations` | ML report/artefact root |
 | `ENZYME_X_MCP_EXTERNAL_SERVERS` | empty | external allowlist (see 05) |
 
 Live literature tools need their own settings (see `.env.example` and

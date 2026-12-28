@@ -722,6 +722,9 @@ class PredictionService:
                 f"({current_checksum} != {recorded_checksum}); refusing to replay "
                 "onto different data"
             )
+        # A replay must reproduce the recorded design, fold count included: fixing
+        # this at 5 silently compared a 5-fold run against a recorded 3-fold one.
+        recorded_n_splits = int((run.split_summary or {}).get("n_splits") or 5)
         result = self.train_runs(
             target_key=run.target_key,
             dataset_id=run.dataset_id,
@@ -730,6 +733,7 @@ class PredictionService:
             split_strategy=run.split_strategy,
             target_transform=run.target_transform,
             seed=run.seed,
+            n_splits=recorded_n_splits,
         )
         return {
             "replayed_run_id": run.id,

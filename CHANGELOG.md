@@ -4,6 +4,77 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 7: agent-controlled scientific ML
+
+### Added
+- **`enzyme_x.ml_operations`**: 13 typed operations over the existing Phase 3
+  services — dataset eligibility audit, dataset-version inspection, feature-matrix
+  construction, feature-block ablations, the training catalogue, a training **plan**,
+  approved training **execution**, run inspection, grouped-CV leakage audit,
+  uncertainty/calibration assessment, applicability-domain assessment, experiment
+  comparison, replay, report/bundle export, retrospective active-learning benchmarks,
+  acquisition-strategy comparison and next-measurement prioritisation. No fitting code
+  is re-implemented: everything routes through `PredictionService`,
+  `enzyme_x.active_learning` and `enzyme_x.reproducibility.bundle`, and returns the
+  shared `OperationOutcome` envelope (status, claim class, artefacts, checksums,
+  parameters, software, warnings, limitations, source ids, provenance).
+- **Guardrails as code** (`ml_operations/semantics.py`): `guard_no_eligibility_override`
+  refuses a request that carries a threshold or target-definition field; a frozen
+  target snapshot is recorded with every run; `DataProvenance` separates
+  `real_experimental` / `synthetic_fixture` / `retrospective_simulation` / `mixed` /
+  `unknown` with a note for each; `SelectionBasis` + `selection_violations` require
+  several seeds, several metrics and a named baseline before a comparison may name a
+  winner, so a single seed or a single metric cannot become a result.
+- **Locked test as a protocol** (`LockedTestProtocol`): the protocol id is a SHA-256 of
+  its canonical content. Evaluation requires *both* a frozen protocol whose checksum
+  still matches and the operator switch `ml_locked_test_enabled`; a modified protocol,
+  a missing checksum or a disabled switch is a `LockedTestDenied` refusal. Locked-test
+  metrics are never consulted by selection.
+- **Budget and approval gate** (`ml_operations/budget.py`): caps for runs, models,
+  feature configurations, seeds, folds, estimated runtime and estimated artefact bytes,
+  plus an approval threshold that requires `Approval(reviewer, reference, rationale)`.
+  A breach is a refusal that names the numbers; nothing is silently downgraded.
+- **Pareto-aware experiment planner** (`ml_operations/planner.py`): proposals for
+  leakage repair, a baseline, representation ablations, model-family sweeps, seed
+  replication, calibration/domain/replay evidence and retrospective simulation, each
+  with information gain, expected cost, feasibility, residual uncertainty and approval
+  requirement. Dominated proposals are dropped and no kind may fill the whole budget.
+  Proposals are suggestions: nothing is trained or scheduled.
+- **Research loop** (`ml_operations/workflow.py`): the 12-step loop as a checklist that
+  reports, per step, the evidence ids that satisfy it and the gaps that block it.
+- **`ml` MCP server** grows to 16 read tools (`ml.budget`, `ml.dataset_eligibility`,
+  `ml.dataset_version`, `ml.training_catalogue`, `ml.runs`, `ml.run`,
+  `ml.leakage_audit`, `ml.uncertainty`, `ml.domain`, `ml.compare`, `ml.planner`,
+  `ml.research_loop`, `ml.champion`, `ml.strategy_compare`,
+  `ml.acquisition_history`) plus 9 compute-tier tools gated by
+  `ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS` (`ml.matrix_build`, `ml.feature_ablations`,
+  `ml.training_plan`, `ml.training_execute`, `ml.locked_test_freeze`,
+  `ml.experiment_replay`, `ml.report_export`, `ml.active_learning_benchmark`,
+  `ml.prioritise`) and an `experiment_plan_review` prompt. The training tool's schema
+  has no threshold, target-definition or eligibility field.
+- **Settings**: `ml_max_{runs,models,feature_configs,seeds}_per_request`, `ml_max_folds`,
+  `ml_max_planner_experiments`, `ml_max_runtime_minutes`, `ml_max_artifact_bytes`,
+  `ml_require_approval_above_runs`, `ml_min_seeds_for_selection`,
+  `ml_locked_test_enabled` (default `false`), `ml_operations_dir`.
+- **Docs**: `docs/ml/AGENT_OPERATIONS.md`, plus the `ml` server rows in
+  `docs/mcp/{README,02-tools-and-permissions,06-operations}.md`.
+
+### Fixed
+- `PredictionService.replay_run` re-ran the recorded configuration with a hard-coded
+  five folds, so replaying a run trained with a different fold count compared two
+  different designs and reported a spurious mismatch. Replay now uses the recorded
+  `n_splits` from the run's split summary.
+
+### Tests
+- `tests/unit/test_ml_operations.py` (26 tests, synthetic fixture data with relaxed
+  gates): eligibility-override refusal, synthetic provenance labelling, block-aware
+  matrices and ablations, predicted-label refusal, budget and approval refusals,
+  seeded execution with per-seed dispersion and a checksummed report, locked-test
+  denial without the operator switch, tampered-protocol detection, leakage-failure
+  surfacing that blocks selection, calibration/domain audits, single-seed comparison
+  refusal, replay reproduction, report export verification, retrospective-simulation
+  labelling, planner bounding, research-loop gaps, and the MCP read/compute tier split.
+
 ## [Unreleased] — Milestone 6: protein-intelligence agent tools
 
 ### Added
