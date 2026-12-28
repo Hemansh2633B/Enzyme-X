@@ -392,7 +392,7 @@ class Settings(BaseSettings):
     mcp_http_tokens: str | None = Field(
         default=None,
         description=(
-            'JSON map of bearer token -> {subject, role, scopes, grants}. Secret values; '
+            "JSON map of bearer token -> {subject, role, scopes, grants}. Secret values; "
             "never logged. Empty means the remote transport cannot start."
         ),
     )
@@ -639,11 +639,7 @@ class Settings(BaseSettings):
 
     @property
     def mcp_http_allowed_origin_list(self) -> list[str]:
-        return [
-            item.strip()
-            for item in self.mcp_http_allowed_origins.split(",")
-            if item.strip()
-        ]
+        return [item.strip() for item in self.mcp_http_allowed_origins.split(",") if item.strip()]
 
     @property
     def llm_enabled(self) -> bool:
