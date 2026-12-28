@@ -45,6 +45,31 @@
 | `literature.extract_candidate_claims` | write | staged_write | supervisor, worker | `services_literature.extract_candidate_claims` |
 | `literature.get_claim_evidence_spans` | read | read_only | all | `services_literature.get_claim_evidence_spans` |
 
+## Tool catalogue (Milestone 7, `ml` server)
+
+| Tool | Permission | Risk | Roles | Service |
+|---|---|---|---|---|
+| `ml.budget` | read | read_only | all | `services_ml_ops.ml_budget` |
+| `ml.dataset_eligibility` | read | read_only | all | `services_ml_ops.ml_dataset_eligibility` |
+| `ml.dataset_version` | read | read_only | all | `services_ml_ops.ml_dataset_version` |
+| `ml.training_catalogue` | read | read_only | all | `services_ml_ops.ml_training_catalogue` |
+| `ml.runs`, `ml.run` | read | read_only | all | `services_ml_ops.ml_runs`, `ml_run` |
+| `ml.leakage_audit`, `ml.uncertainty`, `ml.domain` | read | read_only | all | `services_ml_ops.*` |
+| `ml.compare`, `ml.champion`, `ml.strategy_compare`, `ml.acquisition_history` | read | read_only | all | `services_ml_ops.*` |
+| `ml.planner`, `ml.research_loop` | read | read_only | all | `services_ml_ops.*` |
+| `ml.matrix_build`, `ml.feature_ablations` | compute | expensive_compute / read_only | all | `services_ml_ops.*` |
+| `ml.training_plan`, `ml.locked_test_freeze` | compute | read_only | all | `services_ml_ops.*` |
+| `ml.training_execute`, `ml.experiment_replay` | compute | expensive_compute | all | `services_ml_ops.*` |
+| `ml.report_export`, `ml.prioritise` | compute | read_only / expensive_compute | all | `services_ml_ops.*` |
+| `ml.active_learning_benchmark` | compute | expensive_compute | all | `services_ml_ops.ml_active_learning_benchmark` |
+
+The compute rows are registered only when `ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS` (or
+write tools) is on, and they still pass through the authorisation rules below: compute
+needs authentication and a grant, and `expensive_compute` needs approval the MCP layer
+cannot grant. Training itself is executed by the prediction service, so no tool here
+writes a scientific table directly, and none can set a target definition, an
+eligibility threshold or the locked-test switch.
+
 Writes to trusted tables, compute and submissions are not shipped. The
 authorisation path for them exists and is tested with synthetic specs; the one
 staged write that ships is refused unless `ServerOptions.include_staged_writes`

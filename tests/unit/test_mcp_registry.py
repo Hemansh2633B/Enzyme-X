@@ -98,6 +98,7 @@ def test_resources_and_prompts_cover_the_required_kinds() -> None:
         "model_critique",
         "report_generation",
         "evidence_dossier",
+        "experiment_plan_review",
     }
     for spec in registry.prompts():
         rendered = resolve_service(spec.template)(**{arg.name: "x" for arg in spec.arguments})
