@@ -4,6 +4,23 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — WP3 gate + WP8 honesty pass
+
+### Added
+- **T2 feasibility gate** (`prediction.data.feasibility`, `enzyme-x prediction data variant-audit`):
+  groups proteins into identity families, counts variants per parent and publications spanned, and
+  returns `feasible | infeasible | insufficient_data` under a fixed rule. Identity 0.999 means "same
+  protein", so a single-residue mutant counts as a variant (tested). Real decision blocked: no
+  sequences in this checkout.
+- `docs/science/WP3_WP4_BLOCKED.md`, `WP6_WP7_BLOCKED.md`, `NEXT_EXPERIMENTS.md` (cheap-first,
+  then server-scale, then the five highest-value HPC experiments, then wet-lab-only items).
+- `ENZYME_X_EVIDENCE_STATUS.md` §15: the WP1–WP8 status table with evidence links, and the one new
+  interpretive statement (sensitivity is design-limited at 41 proteins × 1280 dims).
+
+### Notes
+- WP6 claim-extraction template/scorer and WP7 `discover` were **not** shipped; both are listed as
+  the next concrete steps with their preconditions, rather than shipped as shells that can only fail.
+
 ## [Unreleased] — WP5 statistics and controls
 
 ### Added

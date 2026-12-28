@@ -312,3 +312,46 @@ Consequence: §9's headline limitation — "no demonstrated predictive
 generalisation" — does not move. This milestone makes published evidence
 *findable, citable and auditable*, and it stages candidates for EGIR; it produces
 no new measurement and promotes no claim.
+
+## 15. Addendum (2026-12-28): the 8-work-package science push (WP1–WP8)
+
+Scope: make the step from "validated evidence pipeline" toward a defensible result **without**
+HPC. Six of the eight work packages were executed as far as this checkout allows; where a
+precondition failed, the work package stopped and says so rather than improvising data.
+
+**The environment fact that shapes everything below:** this checkout has no PAZy corpus
+(`data/enzyme_x.db` holds 0 experiments), no ESM-2 vectors, and no outbound access to
+`rest.uniprot.org`, the model hub or any bibliographic API. Every "blocked" line follows from that,
+and every number below came from a command that was actually run.
+
+| Item | Status | Evidence |
+|---|---|---|
+| Versioned, checksummed dataset bundles (npz + parquet + manifest + datasheet) | **Implemented and executed** on a synthetic corpus | `PROTOCOL_reproducibility_artifacts.md`, `WP1_REPRODUCIBILITY_REPORT.md`, `tests/integration/test_repro_artifacts.py` |
+| Real `tpa_release` bundle | **Blocked** — no dataset in this checkout | needs a host with the DB; `make repro-artifacts DATASET_ID=…` |
+| Embedding-model revision pinning (`configs/model_pins.json`, fail on `latest`) | **Implemented; pins empty (blocked)** | `WP1_REPRODUCIBILITY_REPORT.md` §4; three ESM-2 pins are `null`, deliberately |
+| CPU-sized embedding backends (35M / 150M next to 650M), per-model embedding storage | **Already present; verified, not rebuilt** | `embeddings/registry.py`; `protein_embeddings` keyed by `(model_name, model_revision)` |
+| UniProt HTTP-500 root cause | **Still unknown**; triage tool shipped and run here → `blocked_network` | `enzyme-x sources uniprot-diagnose Q6A0I4` |
+| Endpoint audit of the 4,975 / 6,020 discarded records | **Tool implemented and executed on synthetic input; real audit blocked** | `PROTOCOL_endpoint_recovery.md`, `WP2_ENDPOINT_RECOVERY_REPORT.md` |
+| Unit dimensions named (`µmol/mL` → mM; rate/per-enzyme/bare-mass named, not converted) | **Implemented and tested** | same protocol §3 |
+| New governed target `aromatic_release_total` (+ disabled `melting_temperature`/`optimal_temperature`) | **Registered; never built on real data — eligibility unknown** | `prediction/targets/registry.py` |
+| `relative_activity` (reference by sequence identity, per block) | **Implemented and tested; reference list empty (no fabricated sequences)** | `prediction/data/relative_activity.py` |
+| T2 (within-family variant ranking) feasibility gate | **Implemented and tested; real decision blocked** | `prediction/data/feasibility.py`, `WP3_WP4_BLOCKED.md` |
+| Within-block rank metrics, cluster bootstrap, grouped permutation test, 5 baselines | **Implemented and executed on synthetic data** | `PROTOCOL_statistics_controls.md`, `WP5_STATISTICS_REPORT.md` |
+| Positive/negative controls + width-sensitivity sweep | **Executed**: positive ρ = 0.330 (p = 0.00498), negative ρ = 0.093 (R² = −0.033, p = 0.0995) at 8 dims; recovery → ρ = −0.163 at 1280 dims | `WP5_STATISTICS_REPORT.md` §2 |
+| Power to detect a within-block ρ of 0.3 at 80 % | **≈90 proteins** measured at 8 dims (simulation, seed 42) | same |
+| Representation arms E–H on real data (WP4) | **Blocked** — no dataset, no embeddings | `WP3_WP4_BLOCKED.md` |
+| Closed autonomous loop on real data (WP6) | **Blocked** — no corpus, no network; cassette recorder for bibliographic providers **not implemented** | `WP6_WP7_BLOCKED.md` |
+| Claim-extraction gold set (WP6) | **Blocked** — human annotation required; no blank template shipped | same |
+| Candidate generation `discover` (WP7) | **Blocked** — needs Pfam/InterPro access and the corpus; nothing hard-coded | same |
+
+**The one new scientific statement this addendum adds** (and it is a statement about the
+pipeline, not about enzymes): under the recorded group structure, the evaluation machinery is
+sensitive to a planted signal when `proteins / feature_dim ≳ 5` and blind when
+`proteins / feature_dim < 1`. At 41 proteins × 1280 dimensions — the shape of the real corpus —
+it cannot recover a planted one-direction signal (ρ = −0.163). The historical "R² ≤ 0" is
+therefore **design-limited**; the next lever is more proteins or far fewer dimensions, not a
+richer model head. That interpretation is new; the null itself is unchanged, and **no predictive
+generalisation is claimed anywhere**.
+
+§9's headline limitation does not move. §8's "ESM-2 embedding features for regression — not yet
+evaluated on real data" does not move. The locked test remains untouched.

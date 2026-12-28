@@ -3313,6 +3313,54 @@ def prediction_controls(
         raise typer.Exit(code=1)
 
 
+@prediction_data_app.command("variant-audit")
+@_guard_prediction
+def prediction_data_variant_audit(
+    out: str | None = typer.Option(None, "--out", help="Write the report JSON here."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Decide whether T2 (within-family variant ranking) is feasible (WP3 gate)."""
+    from enzyme_x.database.models import Experiment, Protein
+    from enzyme_x.prediction.data.feasibility import variant_audit
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        proteins = session.query(Protein).all()
+        sequences = {
+            protein.id: str(protein.sequence or "") for protein in proteins if protein.sequence
+        }
+        publications: dict[str, set[str]] = {}
+        for protein_id, publication_id in (
+            session.query(Experiment.protein_id, Experiment.publication_id)
+            .filter(Experiment.publication_id.isnot(None))
+            .distinct()
+            .all()
+        ):
+            publications.setdefault(str(protein_id), set()).add(str(publication_id))
+        report = variant_audit(sequences, publications_by_protein=publications)
+    if out:
+        Path(out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        console.print(f"report written to {out}")
+    if as_json:
+        console.print_json(data=report)
+        return
+    console.print(f"T2 feasibility: [bold]{report['decision']}[/bold]")
+    console.print(
+        f"proteins {report['proteins']} · families {report['families_total']} · "
+        f"qualifying parents {report['qualifying_parents']} · "
+        f"variant pairs {report['variant_pairs_available']} · "
+        f"publications {report['publications_covered']}"
+    )
+    for reason in report.get("reasons", []):
+        console.print(f"  [yellow]not met[/yellow]: {reason}")
+    for family in report["families"][:10]:
+        console.print(
+            f"  {family['parent'][:16]:<16} members {family['members']:>3} · "
+            f"variants {family['variants']:>3} · publications {family['variant_publications']:>2}"
+        )
+
+
 @prediction_data_app.command("endpoint-audit")
 @_guard_prediction
 def prediction_data_endpoint_audit(
