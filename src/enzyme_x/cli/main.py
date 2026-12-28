@@ -85,6 +85,10 @@ app.add_typer(intelligence_app, name="intelligence")
 
 research_app = typer.Typer(help="Evidence-driven research workflows (Phases 1 + 4).")
 app.add_typer(research_app, name="research")
+research_workflow_app = typer.Typer(
+    help="Autonomous research workflows: create, run, approve, resume, report (Milestone 10)."
+)
+research_app.add_typer(research_workflow_app, name="workflow")
 
 agents_app = typer.Typer(help="Autonomous research agents & providers (Phase 4).")
 app.add_typer(agents_app, name="agents")
@@ -3827,6 +3831,388 @@ def research_report(session_id: str = typer.Argument(...)) -> None:
     _, factory = _session_factory()
     with factory() as session:
         console.print_json(data=_research_orchestrator(session).session_summary(session_id))
+
+
+# -- autonomous research workflows (Milestone 10) ------------------------------
+def _workflow_service(session):  # type: ignore[no-untyped-def]
+    """Workflow service wired to the live MCP gateway, so delegated calls are audited."""
+
+    from enzyme_x.mcp.services_workforce import McpToolGateway
+    from enzyme_x.workflow.service import ResearchWorkflowService
+    from enzyme_x.workforce.service import WorkforceConfig, WorkforceService
+
+    settings = _settings()
+    registry = _mcp_registry()
+    executor, access = _mcp_executor(registry, actor="cli-workflow", role="reviewer")
+    gateway = McpToolGateway(executor, access)
+    workforce = WorkforceService(
+        WorkforceConfig.from_settings(settings), gateway=gateway, registry=registry
+    )
+    return ResearchWorkflowService(session, settings, workforce=workforce, gateway=gateway)
+
+
+def _parse_pairs(values: list[str] | None, *, what: str) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    for item in values or []:
+        key, _, value = item.partition("=")
+        if not key or not value:
+            _fail(f"{what} must be given as key=value, got {item!r}")
+        parsed[key] = value
+    return parsed
+
+
+@research_workflow_app.command("list")
+def research_workflow_list(
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """List the ten reusable workflows with their stages and approvals."""
+    _, factory = _session_factory()
+    with factory() as session:
+        payload = _workflow_service(session).workflows()
+    if json_output:
+        _emit_payload(payload)
+        return
+    table = Table(title="Research workflows")
+    for column in ("Key", "Stages", "Requires", "Approvals"):
+        table.add_column(column, overflow="fold")
+    for item in payload["items"]:
+        table.add_row(
+            item["key"],
+            str(len(item["stages"])),
+            ", ".join(item["requires"]) or "-",
+            ", ".join(item["approvals"]) or "-",
+        )
+    console.print(table)
+    console.print(f"[dim]default: {payload['default']}[/dim]")
+
+
+@research_workflow_app.command("show")
+def research_workflow_show(
+    key: str = typer.Argument(..., help="Workflow key, e.g. single_protein_dossier."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Show one workflow definition."""
+    from enzyme_x.workflow import catalog
+    from enzyme_x.workflow.semantics import ProtectedConstraintError
+
+    try:
+        definition = catalog.definition(key)
+    except (ValueError, ProtectedConstraintError) as exc:
+        _fail(str(exc))
+        return
+    payload = {
+        **definition.view().model_dump(mode="json"),
+        "description": definition.description,
+        "questions": [list(item) for item in definition.questions],
+        "out_of_scope": list(definition.out_of_scope),
+        "optional": list(definition.optional),
+        "include_literature": definition.include_literature,
+        "include_ml": definition.include_ml,
+        "include_hpc": definition.include_hpc,
+    }
+    if json_output:
+        _emit_payload(payload)
+        return
+    console.print_json(data=payload)
+
+
+@research_workflow_app.command("start")
+@_guard_research
+def research_workflow_start(
+    objective: str = typer.Argument(..., help="Research objective statement."),
+    workflow: str | None = typer.Option(
+        None, "--workflow", "-w", help="Workflow key (default from settings)."
+    ),
+    protein: str | None = typer.Option(None, "--protein", help="UniProt accession input."),
+    dataset: str | None = typer.Option(None, "--dataset", help="Dataset input."),
+    target: str | None = typer.Option(None, "--target", help="Target key input."),
+    input_pair: list[str] = typer.Option(
+        None, "--input", help="Extra workflow input as key=value (repeatable)."
+    ),
+    approver: str | None = typer.Option(None, "--approver", help="Named human approver."),
+    approve: list[str] = typer.Option(
+        None, "--approve", help="Pre-record an approval as kind=person (repeatable)."
+    ),
+    budget: list[str] = typer.Option(
+        None, "--budget", help="Per-iteration budget override as key=value (repeatable)."
+    ),
+    iterations: int | None = typer.Option(None, "--iterations", min=1),
+    llm: bool = typer.Option(False, "--llm", help="Enable configured LLM providers."),
+    no_run: bool = typer.Option(False, "--no-run", help="Create the session without running it."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Create a workflow session and run it (the EGIR lifecycle is reused, not duplicated)."""
+    inputs = {"protein": protein, "dataset": dataset, "target": target}
+    inputs.update(_parse_pairs(input_pair, what="--input"))
+    approvals = _parse_pairs(approve, what="--approve")
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _workflow_service(session)
+        created = service.create_session(
+            objective,
+            workflow=workflow,
+            approver=approver,
+            approvals=approvals,
+            inputs={key: value for key, value in inputs.items() if value},
+            budget=_parse_pairs(budget, what="--budget") or None,
+            llm_enabled=llm,
+        )
+        session.commit()
+        if no_run:
+            if json_output:
+                _emit_payload(created)
+                return
+            console.print(
+                f"Session {created['session_id']} created for {created['workflow']} "
+                f"({len(created['stages'])} stages); not run yet."
+            )
+            return
+        payload = service.run(created["session_id"], max_iterations=iterations)
+    if json_output:
+        _emit_payload(payload)
+        return
+    session_block = payload["session"]
+    console.print(
+        f"Session {session_block['id']} {session_block['status']} after "
+        f"iteration {session_block.get('current_iteration')} "
+        f"(stop reason: {payload['workflow'].get('stop_reason') or '-'})."
+    )
+    for stage, status in (payload["workflow"].get("stage_status") or {}).items():
+        console.print(f"  {stage:24s} {status}")
+    if session_block.get("termination_reason"):
+        console.print(f"termination: {session_block['termination_reason']}")
+
+
+@research_workflow_app.command("status")
+@_guard_research
+def research_workflow_status(
+    session_id: str = typer.Argument(...),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Show a session's status, stage ledger, budget and stop reason."""
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _workflow_service(session)
+        payload = service.status(session_id)
+        ledger = service.stage_ledger(session_id)
+    if json_output:
+        _emit_payload({**payload, "ledger": ledger})
+        return
+    session_block = payload["session"]
+    console.print(
+        f"Session {session_id}: {payload['status']} "
+        f"iteration {session_block.get('current_iteration')} "
+        f"workflow {payload['workflow']['type']}"
+    )
+    table = Table(title="Stage ledger")
+    for column in ("Stage", "Status", "Summary", "Blocked"):
+        table.add_column(column, overflow="fold")
+    for item in ledger["stages"]:
+        table.add_row(
+            item["stage"],
+            str(item["status"]),
+            (item.get("summary") or "")[:100],
+            (item.get("blocked_reason") or "")[:80],
+        )
+    console.print(table)
+    console.print(f"stop reason: {payload['workflow'].get('stop_reason') or '-'}")
+    console.print_json(data=payload["workflow"].get("decision"))
+
+
+@research_workflow_app.command("run")
+@_guard_research
+def research_workflow_run(
+    session_id: str = typer.Argument(...),
+    iterations: int | None = typer.Option(None, "--iterations", min=1),
+) -> None:
+    """Run or continue a workflow session (completed stages are skipped)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        payload = _workflow_service(session).run(session_id, max_iterations=iterations)
+    _emit_payload(payload)
+
+
+@research_workflow_app.command("resume")
+@_guard_research
+def research_workflow_resume(
+    session_id: str = typer.Argument(...),
+    approve: list[str] = typer.Option(
+        None, "--approve", help="Record an approval as kind=person (repeatable)."
+    ),
+    iterations: int | None = typer.Option(None, "--iterations", min=1),
+    no_run: bool = typer.Option(False, "--no-run", help="Resume the record without running."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+) -> None:
+    """Resume a paused session, optionally recording the approvals it waited for."""
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _workflow_service(session)
+        payload = service.resume(
+            session_id,
+            approvals=_parse_pairs(approve, what="--approve") or None,
+            max_iterations=iterations,
+            run=not no_run,
+        )
+    _emit_payload(payload)
+
+
+@research_workflow_app.command("approve")
+@_guard_research
+def research_workflow_approve(
+    session_id: str = typer.Argument(...),
+    kind: str = typer.Argument(..., help="Approval kind, e.g. ml_training or hpc_job."),
+    approver: str = typer.Argument(..., help="Name of the human approving (never inferred)."),
+    no_resume: bool = typer.Option(
+        False, "--no-resume", help="Record the approval without resuming the session."
+    ),
+    iterations: int | None = typer.Option(None, "--iterations", min=1),
+) -> None:
+    """Record a named human approval and resume the iteration that stopped for it."""
+    _, factory = _session_factory()
+    with factory() as session:
+        service = _workflow_service(session)
+        granted = service.grant_approval(session_id, kind=kind, approver=approver)
+        payload: dict[str, Any] = {"approval": granted, "resumed": not no_resume}
+        if not no_resume:
+            payload["run"] = service.resume(session_id, max_iterations=iterations)
+    _emit_payload(payload)
+
+
+@research_workflow_app.command("pause")
+@_guard_research
+def research_workflow_pause(session_id: str = typer.Argument(...)) -> None:
+    """Pause a session between iterations."""
+    _, factory = _session_factory()
+    with factory() as session:
+        payload = _workflow_service(session).pause(session_id)
+    _emit_payload(payload)
+
+
+@research_workflow_app.command("cancel")
+@_guard_research
+def research_workflow_cancel(
+    session_id: str = typer.Argument(...),
+    reason: str = typer.Option("", "--reason", help="Why the operator cancelled."),
+) -> None:
+    """Cancel a session; the reason is recorded as a research decision."""
+    _, factory = _session_factory()
+    with factory() as session:
+        payload = _workflow_service(session).cancel(session_id, reason=reason)
+    _emit_payload(payload)
+
+
+@research_workflow_app.command("dossier")
+@_guard_research
+def research_workflow_dossier(
+    session_id: str = typer.Argument(...),
+    iteration: int | None = typer.Option(None, "--iteration", min=1),
+    out: str | None = typer.Option(None, "--out", help="Write the dossier JSON + Markdown here."),
+    json_output: bool = typer.Option(False, "--json", help="Emit the dossier JSON."),
+) -> None:
+    """Load (and re-verify) the sealed research dossier of one iteration."""
+    from pathlib import Path
+
+    from enzyme_x.workflow.dossier import render_markdown
+
+    _, factory = _session_factory()
+    with factory() as session:
+        dossier = _workflow_service(session).dossier(session_id, iteration=iteration)
+    if not dossier.verify():  # pragma: no cover - a tampered file must never print as trusted
+        _fail(f"dossier {dossier.dossier_id} does not match its checksum")
+        return
+    if out:
+        target = Path(out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(dossier.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        markdown_path = target.with_suffix(".md")
+        markdown_path.write_text(render_markdown(dossier), encoding="utf-8")
+        if json_output:
+            _emit_payload(
+                {
+                    "dossier_id": dossier.dossier_id,
+                    "checksum": dossier.checksum,
+                    "json_path": str(target),
+                    "markdown_path": str(markdown_path),
+                }
+            )
+            return
+        console.print(f"Wrote {target} and {markdown_path} ({dossier.checksum}).")
+        return
+    if json_output:
+        _emit_payload(dossier.model_dump(mode="json"))
+        return
+    console.print(
+        f"Dossier {dossier.dossier_id} (iteration {dossier.iteration}, {dossier.status}) "
+        f"checksum {dossier.checksum}"
+    )
+    console.print(
+        f"findings={len(dossier.findings)} observations={len(dossier.observations)} "
+        f"predictions={len(dossier.predictions)} "
+        f"quantitative={len(dossier.quantitative_results)} "
+        f"failed={len(dossier.failed_operations)}"
+    )
+    table = Table(title="Findings")
+    for column in ("Class", "Statement", "Evidence"):
+        table.add_column(column, overflow="fold")
+    for finding in dossier.findings:
+        table.add_row(finding.claim_class.value, finding.statement, str(len(finding.evidence_ids)))
+    console.print(table)
+    for limitation in dossier.limitations:
+        console.print(f"[yellow]limitation:[/yellow] {limitation}")
+
+
+@research_workflow_app.command("report")
+@_guard_research
+def research_workflow_report(
+    session_id: str = typer.Argument(...),
+    include_dossier: bool = typer.Option(
+        True, "--dossier/--no-dossier", help="Include the sealed dossier in the report."
+    ),
+    out: str | None = typer.Option(None, "--out", help="Write the report JSON to this path."),
+) -> None:
+    """Print the EGIR report with the workflow block and the sealed dossier."""
+    from pathlib import Path
+
+    _, factory = _session_factory()
+    with factory() as session:
+        payload = _workflow_service(session).report(session_id, include_dossier=include_dossier)
+    if out:
+        path = Path(out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(payload, indent=2, sort_keys=True, default=str), encoding="utf-8"
+        )
+        console.print(f"Wrote {path}.")
+        return
+    _emit_payload(payload)
+
+
+@research_workflow_app.command("compare")
+@_guard_research
+def research_workflow_compare(
+    session_a: str = typer.Argument(...),
+    session_b: str = typer.Argument(...),
+) -> None:
+    """Compare two workflow sessions with the EGIR comparison engine."""
+    _, factory = _session_factory()
+    with factory() as session:
+        payload = _workflow_service(session).compare(session_a, session_b)
+    _emit_payload(payload)
+
+
+@research_workflow_app.command("stages")
+def research_workflow_stages(
+    session_id: str = typer.Argument(...),
+    iteration: int | None = typer.Option(None, "--iteration", min=1),
+) -> None:
+    """Show the stage ledger of one iteration (what ran, what was skipped, and why)."""
+    _, factory = _session_factory()
+    with factory() as session:
+        payload = _workflow_service(session).stage_ledger(session_id, iteration=iteration)
+    _emit_payload(payload)
 
 
 @agents_app.command("providers")

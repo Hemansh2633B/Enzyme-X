@@ -767,6 +767,56 @@ class Settings(BaseSettings):
         default=50, description="Checkpoint records kept per workforce run"
     )
 
+    # -- Autonomous research workflow (Milestone 10) -----------------------
+    workflow_enabled: bool = Field(
+        default=True,
+        description="Allow sessions to declare a workflow (a declared pipeline, not a prompt)",
+    )
+    workflow_default: str = Field(
+        default="petase_literature_landscape",
+        description="Workflow used when a session names none (read-only, no compute)",
+    )
+    workflow_operations_dir: Path | None = Field(
+        default=None,
+        description="Directory for dossiers and workflow state (default: <data_dir>/workflow)",
+    )
+    workflow_max_iterations: int = Field(
+        default=3, description="Hard cap on iterations a workflow session may run"
+    )
+    workflow_max_searches_per_iteration: int = Field(
+        default=4, description="Per-iteration search budget (also bounded by the session budget)"
+    )
+    workflow_max_tool_calls_per_iteration: int = Field(
+        default=24, description="Per-iteration tool-call budget for validation/uncertainty calls"
+    )
+    workflow_max_tokens_per_iteration: int = Field(
+        default=0, description="Per-iteration model-token budget (0 = no model tokens)"
+    )
+    workflow_max_cost_usd_per_iteration: float = Field(
+        default=0.0, description="Per-iteration spend cap in USD (0 = no paid calls)"
+    )
+    workflow_max_wall_time_seconds: int = Field(
+        default=900, description="Per-iteration wall clock budget in seconds"
+    )
+    workflow_max_hpc_jobs_per_iteration: int = Field(
+        default=0, description="Per-iteration HPC submission budget (0 = submissions refused)"
+    )
+    workflow_plateau_iterations: int = Field(
+        default=2, description="Consecutive iterations without new science before stopping"
+    )
+    workflow_stop_without_new_evidence: int = Field(
+        default=2, description="Iterations without new evidence before the evidence stop fires"
+    )
+    workflow_stop_on_repeated_failures: int = Field(
+        default=2, description="Repeat count for the same stage failure before stopping"
+    )
+    workflow_min_verified_evidence: int = Field(
+        default=1, description="Minimum verified evidence for a scope to be answerable (>=1)"
+    )
+    workflow_require_approval: bool = Field(
+        default=True, description="A workflow needs a named human approval before it executes"
+    )
+
     # Optional local LLM (OpenAI-compatible). Leave blank to disable.
     llm_base_url: str | None = Field(default=None, description="OpenAI-compatible base URL")
     llm_model: str | None = Field(default=None, description="Model identifier")
@@ -959,6 +1009,12 @@ class Settings(BaseSettings):
         if self.ml_operations_dir:
             return Path(self.ml_operations_dir).expanduser().resolve()
         return self.data_dir / "artifacts" / "ml_operations"
+
+    @property
+    def workflow_path(self) -> Path:
+        if self.workflow_operations_dir:
+            return Path(self.workflow_operations_dir).expanduser().resolve()
+        return self.data_dir / "workflow"
 
     @property
     def workforce_path(self) -> Path:

@@ -48,6 +48,7 @@ from enzyme_x.database.research_models import (
 from enzyme_x.research import gaps as gap_mod
 from enzyme_x.research import planning as planning_mod
 from enzyme_x.research import scoring
+from enzyme_x.research.claims import candidate_dedup_key, persist_candidates
 from enzyme_x.research.hypotheses import propose_hypotheses, refresh_hypothesis_statuses
 from enzyme_x.research.retrieval import (
     EuropePMCSearcher,
@@ -72,25 +73,16 @@ from enzyme_x.research_agents.schemas import (
     ResearcherPlanOutput,
     SynthesisOutput,
 )
+from enzyme_x.workflow.semantics import StopReason
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _dedup_key(candidate: dict[str, Any], publication_id: str | None) -> str:
-    material = "|".join(
-        [
-            str(publication_id or ""),
-            str(candidate.get("protein_uniprot_accession") or candidate.get("protein_id") or ""),
-            str(candidate.get("substrate_name") or ""),
-            str(candidate.get("endpoint") or ""),
-            str(candidate.get("value") if candidate.get("value") is not None else ""),
-            str(candidate.get("unit") or ""),
-            str(candidate.get("extracted_text") or ""),
-        ]
-    )
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+#: Candidate identity lives in :mod:`enzyme_x.research.claims` so the workflow runner and
+#: this orchestrator deduplicate the same way; the alias keeps older call sites working.
+_dedup_key = candidate_dedup_key
 
 
 class ResearchOrchestrator:
@@ -110,6 +102,9 @@ class ResearchOrchestrator:
         self.searcher: LiteratureSearcher = searcher or EuropePMCSearcher()
         self.providers_config = providers_config
         self._llm_calls = 0
+        #: Injected gateway/workforce/searcher for workflow-driven iterations. Empty means
+        #: the workflow builds its own honest defaults (every tool unavailable).
+        self.workflow_components: dict[str, Any] = {}
 
     # -- session lifecycle ---------------------------------------------------
 
@@ -322,44 +317,15 @@ class ResearchOrchestrator:
         candidates: list[dict[str, Any]],
         search_id: str | None,
     ) -> tuple[int, int, list[CandidateClaim]]:
-        created = 0
-        duplicates = 0
-        claims: list[CandidateClaim] = []
-        for candidate in candidates:
-            key = _dedup_key(candidate, publication.id)
-            if self.repo.claim_by_dedup(key) is not None:
-                duplicates += 1
-                continue
-            claim = CandidateClaim(
-                session_id=session_row.id,
-                iteration_id=iteration.id,
-                search_id=search_id,
-                publication_id=publication.id,
-                protein_id=candidate.get("protein_id"),
-                claim_type=candidate.get("claim_type") or "substrate_activity",
-                endpoint=candidate.get("endpoint"),
-                value=candidate.get("value"),
-                value_text=candidate.get("value_text"),
-                unit=candidate.get("unit"),
-                conditions=dict(candidate.get("conditions") or {}),
-                assay_method=candidate.get("assay_method"),
-                degradation_products=list(candidate.get("degradation_products") or []),
-                substrate_name=candidate.get("substrate_name"),
-                material_category=candidate.get("material_category"),
-                extracted_text=candidate.get("extracted_text"),
-                evidence_type=candidate.get("evidence_type") or "literature_assertion",
-                extraction_method=candidate.get("extraction_method") or "deterministic",
-                confidence=candidate.get("confidence"),
-                status=CandidateClaimStatus.DISCOVERED.value,
-                raw_payload=dict(candidate.get("raw_payload") or {}),
-                dedup_key=key,
-            )
-            self.session.add(claim)
-            self.session.flush()
-            created += 1
-            claims.append(claim)
-        self.session.commit()
-        return created, duplicates, claims
+        return persist_candidates(
+            self.session,
+            session_row,
+            iteration,
+            publication,
+            candidates,
+            search_id,
+            repository=self.repo,
+        )
 
     def run_iteration(self, session_id: str) -> ResearchIteration:
         session_row = self._require_session(session_id)
@@ -374,6 +340,11 @@ class ResearchOrchestrator:
             raise DataValidationError(
                 "Session is in a terminal state and cannot run more iterations.",
                 {"session_id": session_id, "status": session_row.status},
+            )
+        if session_row.status == ResearchSessionState.PAUSED.value:
+            raise DataValidationError(
+                "Session is paused; resume it before running another iteration.",
+                {"session_id": session_id},
             )
         number = int(session_row.current_iteration or 0) + 1
         iteration = self.repo.iteration_by_number(session_row.id, number)
@@ -400,6 +371,19 @@ class ResearchOrchestrator:
         stats: dict[str, Any] = {"llm_calls_start": self._llm_calls}
 
         try:
+            # Milestone 10: a session may declare a workflow, in which case this iteration
+            # is driven by the workflow runner. EGIR keeps the iteration row, the state
+            # machine, the tasks, the events and the final classification.
+            if (session_row.config or {}).get("workflow"):
+                from enzyme_x.workflow.runner import WorkflowIterationRunner
+
+                outcome = WorkflowIterationRunner(self, **self.workflow_components).run(
+                    session_row, iteration
+                )
+                return self._finalise_iteration(
+                    session_row, iteration, outcome["card"], outcome["stats"]
+                )
+
             # 1. Gap detection + persistence.
             def _gaps() -> dict[str, Any]:
                 self._set_state(
@@ -762,33 +746,81 @@ class ResearchOrchestrator:
             card = self._step(iteration, "synthesis", _synthesis) or {}
 
             # 8. Result classification + proposal + bookkeeping.
-            result_value, progressed = self._classify_result(card, stats)
-            iteration.result = result_value
-            iteration.state = ResearchSessionState.COMPLETED.value
-            iteration.ended_at = _now()
-            session_row.current_iteration = number
-            self._set_state(session_row, ResearchSessionState.SYNTHESIZING.value, iteration.id)
-            self._maybe_create_proposal(session_row, iteration, stats)
-            self._event(
-                session_row.id,
-                iteration.id,
-                "iteration_completed",
-                {"result": result_value, "progressed": progressed, "stats": stats},
-            )
-            self.session.commit()
-            self.session.refresh(iteration)
-            return iteration
+            return self._finalise_iteration(session_row, iteration, card, stats)
         except Exception as exc:  # noqa: BLE001 - persist failure state, re-raise
-            self.session.rollback()
-            iteration.state = ResearchSessionState.FAILED.value
-            iteration.result = f"failed: {exc}"[:500]
-            iteration.ended_at = _now()
-            self._event(session_row.id, iteration.id, "iteration_failed", {"error": str(exc)[:500]})
-            session_row.status = ResearchSessionState.FAILED.value
-            session_row.termination_reason = f"iteration {number} failed: {exc}"[:500]
-            session_row.completed_at = _now()
-            self.session.commit()
+            self._fail_iteration(session_row, iteration, exc)
             raise
+
+    # -- iteration bookkeeping ------------------------------------------------
+    def _finalise_iteration(
+        self,
+        session_row: ResearchSession,
+        iteration: ResearchIteration,
+        card: dict[str, Any],
+        stats: dict[str, Any],
+    ) -> ResearchIteration:
+        """Classify the iteration, persist it, and apply a workflow stop if one was declared."""
+
+        result_value, progressed = self._classify_result(card, stats)
+        iteration.result = result_value
+        iteration.state = ResearchSessionState.COMPLETED.value
+        iteration.ended_at = _now()
+        session_row.current_iteration = int(iteration.number)
+        self._set_state(session_row, ResearchSessionState.SYNTHESIZING.value, iteration.id)
+        self._maybe_create_proposal(session_row, iteration, stats)
+        self._event(
+            session_row.id,
+            iteration.id,
+            "iteration_completed",
+            {"result": result_value, "progressed": progressed, "stats": stats},
+        )
+        stop_reason = stats.get("workflow_stop")
+        if stop_reason:
+            self._apply_workflow_stop(session_row, iteration, str(stop_reason))
+        self.session.commit()
+        self.session.refresh(iteration)
+        return iteration
+
+    def _apply_workflow_stop(
+        self, session_row: ResearchSession, iteration: ResearchIteration, reason: str
+    ) -> None:
+        """A workflow that declares a stop ends the session here, with its reason kept."""
+
+        if reason == StopReason.OBJECTIVE_SATISFIED.value:
+            session_row.status = ResearchSessionState.COMPLETED.value
+            session_row.completed_at = _now()
+        elif reason == StopReason.APPROVAL_UNAVAILABLE.value:
+            # The iteration stopped for a named human approval. The work done is kept, the
+            # session waits, and the same iteration resumes once the approval is recorded —
+            # so the iteration counter is left where re-entry finds this row again.
+            session_row.status = ResearchSessionState.PAUSED.value
+            session_row.current_iteration = max(int(iteration.number) - 1, 0)
+        else:
+            session_row.status = ResearchSessionState.COMPLETED_WITH_LIMITATIONS.value
+            session_row.completed_at = _now()
+        session_row.termination_reason = f"workflow stop: {reason}"
+        self._event(
+            session_row.id,
+            iteration.id,
+            "session_completed",
+            {"reason": session_row.termination_reason, "workflow": True},
+        )
+
+    def _fail_iteration(
+        self,
+        session_row: ResearchSession,
+        iteration: ResearchIteration,
+        exc: BaseException,
+    ) -> None:
+        self.session.rollback()
+        iteration.state = ResearchSessionState.FAILED.value
+        iteration.result = f"failed: {exc}"[:500]
+        iteration.ended_at = _now()
+        self._event(session_row.id, iteration.id, "iteration_failed", {"error": str(exc)[:500]})
+        session_row.status = ResearchSessionState.FAILED.value
+        session_row.termination_reason = f"iteration {iteration.number} failed: {exc}"[:500]
+        session_row.completed_at = _now()
+        self.session.commit()
 
     def _extract_for_publication(
         self,
@@ -978,6 +1010,15 @@ class ResearchOrchestrator:
             iteration = self.run_iteration(session_row.id)
             session_row = self._require_session(session_id)
             last_result = iteration.result
+            if session_row.status in {
+                ResearchSessionState.COMPLETED.value,
+                ResearchSessionState.COMPLETED_WITH_LIMITATIONS.value,
+                ResearchSessionState.FAILED.value,
+                ResearchSessionState.CANCELLED.value,
+                ResearchSessionState.PAUSED.value,
+            }:
+                # The workflow declared a stop (budget, approval, plateau, no evidence...).
+                break
             if iteration.result == ResearchIterationResult.NO_MEANINGFUL_PROGRESS.value:
                 plateau += 1
             else:
