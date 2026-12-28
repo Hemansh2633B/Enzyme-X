@@ -423,6 +423,11 @@ and corpus-scale SQL aggregations for dashboard statistics.
 - Literature intelligence (Milestone 4): `docs/literature/` (providers, evidence
   contract, staging rules, limits) and `docs/mcp/07-literature-intelligence.md`
   (live tools, egress profiles, staged writes).
+- Specialist workforce (Milestone 9): `docs/workforce/AGENT_WORKFORCE.md` (roles,
+  delegation, memory, approvals).
+- Autonomous research workflows (Milestone 10): `docs/workflow/AUTONOMOUS_RESEARCH_WORKFLOWS.md`
+  (the sixteen phases, the ten workflows, budgets, stop semantics, approvals, the
+  dossier contract).
 
 ## Contributing
 

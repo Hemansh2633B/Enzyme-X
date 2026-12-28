@@ -319,3 +319,25 @@ def staged_claim(db, egir_session):
     db.add(claim)
     db.commit()
     return claim
+
+
+@pytest.fixture()
+def seeded_protein(db):
+    """One synthetic protein and one substrate: the smallest project the workflow can use."""
+
+    from enzyme_x.database.models import Protein, Substrate
+
+    protein = Protein(
+        name="Synthetic PETase",
+        uniprot_accession="P44444",
+        sequence="ACDEFGHIKLMNPQRSTVWY" * 12,
+        sequence_length=240,
+        source="synthetic_test",
+        source_id="synth-P44444",
+    )
+    substrate = Substrate(
+        name="PET film", abbreviation="PET", material_category="polymer", source="synthetic_test"
+    )
+    db.add_all([protein, substrate])
+    db.commit()
+    return protein

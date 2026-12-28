@@ -4,6 +4,67 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 10: autonomous research workflows
+
+### Added
+- **`enzyme_x.workflow`**: a complete autonomous research workflow on top of EGIR, the
+  specialist workforce, the MCP tool layer and the approved computational operations. EGIR
+  remains the state authority: a workflow session is an ordinary `research_sessions` row, run
+  by the existing orchestrator, with the workflow state stored in EGIR's `step_status`
+  resumability store. There is no second session lifecycle, scheduler or job database.
+- **Sixteen declared phases** (`workflow/semantics.py`, `workflow/stages.py`): scope →
+  evidence audit → gap identification → discovery → verification → protein dossier → dataset
+  and model audit → hypotheses → experiment design → approval → execution → validation →
+  independent critique → synthesis → scorecard → iteration decision. Every stage returns a
+  typed payload with a status and, when it cannot do its job, an explicit reason.
+- **Ten reusable workflows** (`workflow/catalog.py`): PETase literature landscape, candidate
+  enzyme evidence audit, single-protein dossier, sequence/structure family comparison,
+  experimental dataset quality investigation, representation/feature ablation, uncertainty
+  and robustness audit, active-learning strategy comparison, new-measurement
+  prioritisation and reproducibility/replication audit. The catalogue is validated on
+  import: fixed stage order, declared inputs, declared approvals, at least one falsifiable
+  question and one success criterion; a workflow that executes compute must declare the
+  approval compute requires.
+- **Per-iteration budgets** for searches, tool calls, tokens, cost, wall time and HPC jobs
+  (`workflow/budget.py`). A session override or an EGIR allowance may only narrow a
+  dimension; raising a cap, adding an unknown dimension or a negative value raises
+  `ProtectedConstraintError` before the session exists.
+- **Controlled iteration** (`workflow/progress.py`): progress is classified as research
+  progress, new data, model improvement or documentation — documentation-only iterations do
+  not reset a plateau; duplicated searches are detected on normalised query signatures; the
+  next task comes from the previous iteration's unanswered questions and yields no query
+  when there is nothing new to look for. `decide()` returns one typed stop reason in a fixed
+  precedence (budget, approval, evidence sufficiency, duplicated searches, repeated
+  failures, plateau, diminishing returns, objective satisfied, max iterations) and cannot
+  relax a scientific eligibility or evaluation constraint.
+- **Human approvals without a second lifecycle**: `grant_approval` refuses agent-decided
+  kinds (`run`, `memory`), requires a named human, records a `research_decision` and reopens
+  only the stages that waited, so an approved training run executes without re-running the
+  literature search. `workforce.approve_training` now refuses self-approval and reopens the
+  ML role so an approved proposal actually executes.
+- **The report contract** (`workflow/contracts.py`, `workflow/dossier.py`): a sealed
+  JSON/Markdown dossier carrying objective and scope, dates and software/model versions,
+  evidence-backed findings with a claim class (`experimental` / `database_annotation` /
+  `literature_claim` / `computational` / `hypothesis`), observations kept separate from
+  predictions, quantitative results with denominators and either an uncertainty with its
+  kind or a written reason there is none, artifacts and checksums, tool executions and run
+  ids, failed/blocked/unavailable operations, contradictions, limitations, outstanding
+  questions, recommended next experiments and the approvals required. Checksums are
+  verified on load; a blocked critique withholds findings instead of publishing them.
+- **CLI** `enzyme-x research workflow {list,show,start,status,run,resume,approve,pause,cancel,dossier,report,compare,stages}`
+  and **REST** `POST /research/sessions` (with `workflow`), `POST .../{run,pause,resume,cancel}`,
+  `POST .../approvals`, `GET .../{workflow,dossier,report}`, `GET /research/workflows`.
+- **Docs** `docs/workflow/AUTONOMOUS_RESEARCH_WORKFLOWS.md`; new settings in
+  `.env.example` (budgets, plateau and stop thresholds, approval requirement, dossier root).
+
+### Tests
+- Offline end-to-end workflow sessions with a fake searcher and a canned tool gateway,
+  including the negative cases (no evidence, missing approval, denied submission, failing
+  tool) and the assertion that no metric or finding can appear in a dossier unless a tool or
+  a record produced it.
+- API/CLI integration for the same lifecycle, and unit tests for the budget refusals, the
+  stop precedence, the plateau rule and the dossier seal.
+
 ## [Unreleased] — Milestone 9: specialist research workforce
 
 ### Added

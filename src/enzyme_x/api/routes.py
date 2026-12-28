@@ -1280,6 +1280,12 @@ def _research_error(exc: Exception) -> HTTPException:
 class ResearchSessionCreate(BaseModel):
     objective: str
     llm_enabled: bool = False
+    # Milestone 10: naming a workflow turns this EGIR session into a workflow session.
+    workflow: str | None = None
+    approver: str | None = None
+    approvals: dict[str, str] | None = None
+    inputs: dict[str, _Any] | None = None
+    budget: dict[str, _Any] | None = None
 
 
 class ResearchRunRequest(BaseModel):
@@ -1344,6 +1350,7 @@ def _claim_out(claim) -> dict:  # type: ignore[no-untyped-def]
 
 
 def _session_out(row) -> dict:  # type: ignore[no-untyped-def]
+    config = dict(row.config or {})
     return {
         "id": row.id,
         "objective": row.objective,
@@ -1355,6 +1362,7 @@ def _session_out(row) -> dict:  # type: ignore[no-untyped-def]
         "budgets": row.budgets,
         "started_at": row.started_at.isoformat() if row.started_at else None,
         "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+        "workflow": config.get("workflow"),
     }
 
 
@@ -1381,7 +1389,22 @@ def research_create_session(
     db: Session = Depends(get_db),
     settings: _Settings = Depends(_get_settings_dep),
 ) -> dict:
+    from enzyme_x.database.repositories import ResearchRepository
+
     try:
+        if payload.workflow:
+            # A workflow session is an ordinary EGIR session row with a workflow block.
+            created = _workflow_service(db, settings).create_session(
+                payload.objective,
+                workflow=payload.workflow,
+                approver=payload.approver,
+                approvals=payload.approvals,
+                inputs=payload.inputs,
+                budget=payload.budget,
+                llm_enabled=payload.llm_enabled,
+            )
+            row = ResearchRepository(db).get_session(created["session_id"])
+            return {**_session_out(row), "workflow": created}
         row = _research_service(db, settings).create_session(
             payload.objective, config={"enabled": payload.llm_enabled}
         )
@@ -1430,6 +1453,186 @@ def research_cancel_session(
         return _session_out(
             _research_service(db, settings).cancel_session(session_id, reason=reason)
         )
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+# -- autonomous research workflows (Milestone 10) --------------------------------------
+def _workflow_components(settings: _Settings) -> dict:  # type: ignore[no-untyped-def]
+    """Wire the MCP gateway so delegated work is audited, degraded honestly if unavailable."""
+
+    from enzyme_x.database.session import create_engine_and_sessionmaker
+    from enzyme_x.mcp.discovery import registry_for
+    from enzyme_x.mcp.executor import ToolExecutor
+    from enzyme_x.mcp.policy import AccessContext
+    from enzyme_x.mcp.services_workforce import McpToolGateway
+    from enzyme_x.workforce.service import WorkforceConfig, WorkforceService
+
+    try:
+        registry = registry_for(settings)
+        _, factory = create_engine_and_sessionmaker(settings)
+        executor = ToolExecutor.from_settings(registry, settings, session_factory=factory)
+        access = AccessContext(
+            actor="api-workflow",
+            role="reviewer",
+            authenticated=True,
+            scopes=frozenset({"mcp:write", "mcp:network"}),
+        )
+        gateway = McpToolGateway(executor, access)
+        workforce = WorkforceService(
+            WorkforceConfig.from_settings(settings), gateway=gateway, registry=registry
+        )
+    except Exception:  # noqa: BLE001 - the workflow then reports every tool as unavailable
+        return {}
+    return {"workforce": workforce, "gateway": gateway}
+
+
+def _workflow_service(db: Session, settings: _Settings):  # type: ignore[no-untyped-def]
+    from enzyme_x.workflow.service import ResearchWorkflowService
+
+    return ResearchWorkflowService(db, settings, **_workflow_components(settings))
+
+
+class ResearchApprovalRequest(BaseModel):
+    kind: str
+    approver: str
+    resume: bool = True
+
+
+class ResearchResumeRequest(BaseModel):
+    approvals: dict[str, str] | None = None
+    max_iterations: int | None = None
+    run: bool = True
+
+
+@router.get("/research/workflows")
+def research_workflow_catalog(settings: _Settings = Depends(_get_settings_dep)) -> dict:
+    from enzyme_x.workflow import catalog
+
+    try:
+        return {
+            "count": len(catalog.catalog()),
+            "default": catalog.default_workflow().key.value,
+            "items": [item.model_dump(mode="json") for item in catalog.catalog_view()],
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/workflows/{key}")
+def research_workflow_definition(key: str) -> dict:
+    from enzyme_x.workflow import catalog
+
+    try:
+        return catalog.definition(key).view().model_dump(mode="json")
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/workflow")
+def research_session_workflow(
+    session_id: str,
+    iteration: int | None = Query(None, ge=1),
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        service = _workflow_service(db, settings)
+        return {
+            **service.status(session_id),
+            "ledger": service.stage_ledger(session_id, iteration=iteration),
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/sessions/{session_id}/pause")
+def research_pause_session(
+    session_id: str,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        return _workflow_service(db, settings).pause(session_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/sessions/{session_id}/resume")
+def research_resume_session(
+    session_id: str,
+    payload: ResearchResumeRequest | None = None,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        request = payload or ResearchResumeRequest()
+        return _workflow_service(db, settings).resume(
+            session_id,
+            approvals=request.approvals,
+            max_iterations=request.max_iterations,
+            run=request.run,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/sessions/{session_id}/approvals")
+def research_record_approval(
+    session_id: str,
+    payload: ResearchApprovalRequest,
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    """Record a named human approval; nothing here approves on the operator's behalf."""
+
+    try:
+        service = _workflow_service(db, settings)
+        granted = service.grant_approval(session_id, kind=payload.kind, approver=payload.approver)
+        out: dict = {"approval": granted, "resumed": payload.resume}
+        if payload.resume:
+            out["run"] = service.resume(session_id)
+        return out
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/dossier")
+def research_session_dossier(
+    session_id: str,
+    iteration: int | None = Query(None, ge=1),
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        dossier = _workflow_service(db, settings).dossier(session_id, iteration=iteration)
+        return {"verified": dossier.verify(), "dossier": dossier.model_dump(mode="json")}
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.get("/research/sessions/{session_id}/report")
+def research_session_report(
+    session_id: str,
+    include_dossier: bool = Query(True),
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        return _workflow_service(db, settings).report(session_id, include_dossier=include_dossier)
+    except Exception as exc:  # noqa: BLE001
+        raise _research_error(exc) from exc
+
+
+@router.post("/research/workflow-comparisons")
+def research_workflow_compare(
+    session_a: str = Query(...),
+    session_b: str = Query(...),
+    db: Session = Depends(get_db),
+    settings: _Settings = Depends(_get_settings_dep),
+) -> dict:
+    try:
+        return _workflow_service(db, settings).compare(session_a, session_b)
     except Exception as exc:  # noqa: BLE001
         raise _research_error(exc) from exc
 

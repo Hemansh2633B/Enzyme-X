@@ -523,11 +523,16 @@ class WorkforceService:
         record = self._require_run(run_id)
         if not approver.strip():
             raise ValueError("approval requires a named human approver")
+        if approver in {report.produced_by for report in record.reports}:
+            raise ValueError("the worker that proposed the experiment may not approve its training")
         approval = ApprovalRecord(
             kind="ml_training", target="training", approved_by=approver, note=note, run_id=run_id
         )
         self._approvals.append(approval)
         record.approvals.append(approval.model_dump())
+        # A proposal that was already produced without approval must actually run now, so
+        # the ML task is re-opened exactly like an approved HPC submission.
+        self._reopen_role(record, WorkforceRole.ML, reason="training approved")
         self._save_run(record)
         return approval
 
