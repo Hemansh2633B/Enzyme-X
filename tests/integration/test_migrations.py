@@ -49,6 +49,8 @@ def test_alembic_upgrade_head_from_empty_database(tmp_path: Path, monkeypatch) -
         "harness_tool_invocations",
         # Milestone 1 agent runtime metadata (threads reference research_tasks).
         "agent_harness_tasks",
+        # Milestone 4 literature intelligence: the evidence contract behind a claim.
+        "literature_evidence_spans",
     }
     assert expected.issubset(tables)
 

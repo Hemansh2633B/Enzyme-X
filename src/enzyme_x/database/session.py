@@ -40,6 +40,7 @@ def create_engine_and_sessionmaker(
         agent_harness_models,  # noqa: F401
         harness_models,  # noqa: F401
         intelligence_models,  # noqa: F401
+        literature_models,  # noqa: F401
         prediction_models,  # noqa: F401
         protein_models,  # noqa: F401
         research_models,  # noqa: F401

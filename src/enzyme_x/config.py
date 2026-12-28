@@ -411,6 +411,54 @@ class Settings(BaseSettings):
         ),
     )
 
+    # -- literature intelligence (Milestone 4) -------------------------------
+    literature_providers: str = Field(
+        default="europe_pmc,crossref,openalex,pubmed",
+        description="Comma-separated canonical bibliographic providers.",
+    )
+    literature_optional_providers: str = Field(
+        default="",
+        description=(
+            "Comma-separated optional providers (unpaywall, semantic_scholar). Empty by "
+            "default: each one needs its own credentials and its API terms apply."
+        ),
+    )
+    literature_contact_email: str | None = Field(
+        default=None,
+        description="Contact address sent to Crossref/OpenAlex/NCBI (polite-pool identifier).",
+    )
+    ncbi_api_key: str | None = Field(
+        default=None, description="Optional NCBI E-utilities API key (never logged)."
+    )
+    unpaywall_email: str | None = Field(
+        default=None, description="Contact email required by the Unpaywall API."
+    )
+    semantic_scholar_api_key: str | None = Field(
+        default=None, description="Optional Semantic Scholar API key (never logged)."
+    )
+    literature_max_results: int = Field(
+        default=25, description="Hard cap on works returned by one federated search."
+    )
+    literature_timeout_seconds: float = Field(
+        default=20.0, description="Per-provider request budget for literature calls."
+    )
+    literature_max_graph_nodes: int = Field(
+        default=50, description="Cap on citation-graph nodes built in one request."
+    )
+    literature_model_rerank: bool = Field(
+        default=False,
+        description=(
+            "Enable advisory model reranking on top of the deterministic ranking. "
+            "Off by default; the deterministic score is always reported."
+        ),
+    )
+    literature_rerank_model: str | None = Field(
+        default=None, description="Model identifier recorded when reranking is enabled."
+    )
+    literature_max_claims: int = Field(
+        default=50, description="Cap on claim candidates staged from one document."
+    )
+
     prediction_min_observations: int = Field(
         default=30, description="Min aggregated observations to consider training eligible"
     )
@@ -662,7 +710,8 @@ class Settings(BaseSettings):
     def model_dump_public(self) -> dict[str, Any]:
         """Return settings safe to log (no secrets)."""
         data = self.model_dump()
-        data.pop("llm_api_key", None)
+        for secret in ("llm_api_key", "ncbi_api_key", "semantic_scholar_api_key"):
+            data.pop(secret, None)
         return data
 
 

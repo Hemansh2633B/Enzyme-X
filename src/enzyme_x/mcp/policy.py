@@ -19,7 +19,7 @@ from typing import Any
 
 from enzyme_x.harness.contracts import GateDecision
 from enzyme_x.harness.policy import HarnessPolicy
-from enzyme_x.mcp.schemas import McpToolSpec, PermissionClass
+from enzyme_x.mcp.schemas import EgressProfile, McpToolSpec, PermissionClass
 
 WRITE_SCOPE = "mcp:write"
 NETWORK_SCOPE = "mcp:network"
@@ -107,7 +107,11 @@ def authorize(
     tools_policy = policy or HarnessPolicy()
     granted = extra_grant or access.has_grant(spec.name) or access.has_scope(WRITE_SCOPE)
     if spec.permission is PermissionClass.NETWORK:
-        if not tools_policy.allow_network:
+        # A pinned-upstream call goes to fixed official hosts chosen by
+        # Enzyme-X, so it does not need the arbitrary-URL network policy. It
+        # still needs the network scope (or a per-tool grant) and an
+        # authenticated caller.
+        if spec.egress is not EgressProfile.PINNED_UPSTREAM and not tools_policy.allow_network:
             return _deny("network tools are disabled by policy", "allow_network=true")
         granted = granted and (access.has_scope(NETWORK_SCOPE) or access.has_grant(spec.name))
     if not granted:

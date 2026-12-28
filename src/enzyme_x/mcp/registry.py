@@ -11,9 +11,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from enzyme_x.harness.contracts import ToolRisk
 from enzyme_x.harness.serialization import to_jsonable
 from enzyme_x.mcp.errors import McpConfigurationError, McpToolNotFound
 from enzyme_x.mcp.schemas import (
+    EgressProfile,
     McpPromptSpec,
     McpResourceSpec,
     McpToolSpec,
@@ -27,6 +29,13 @@ class ServerOptions:
 
     network_enabled: bool = False
     include_write_tools: bool = False
+    include_staged_writes: bool = True
+    """Staged writes (claim staging into a review queue) stay on by default.
+
+    They are reversible and land in ``candidate_claims``, never in scientific
+    tables; the call still needs a grant, an authenticated caller and the policy
+    engine at execution time. Trusted writes keep needing ``include_write_tools``.
+    """
 
 
 @dataclass
@@ -54,11 +63,20 @@ class McpRegistry:
             raise McpConfigurationError(
                 f"tool {spec.name!r} references unknown server {spec.server!r}"
             )
-        if spec.network and not self.options.network_enabled:
+        if (
+            spec.network
+            and spec.egress is not EgressProfile.PINNED_UPSTREAM
+            and not self.options.network_enabled
+        ):
             raise McpConfigurationError(
                 f"network tool {spec.name!r} registered while network access is disabled"
             )
-        if spec.is_write and not self.options.include_write_tools:
+        staged = (
+            spec.harness_risk is ToolRisk.STAGED_WRITE
+            and self.options.include_staged_writes
+            and spec.egress is not EgressProfile.ARBITRARY_URL
+        )
+        if spec.is_write and not self.options.include_write_tools and not staged:
             raise McpConfigurationError(
                 f"write tool {spec.name!r} registered while write tools are disabled"
             )
@@ -160,6 +178,7 @@ class McpRegistry:
             "options": {
                 "network_enabled": self.options.network_enabled,
                 "include_write_tools": self.options.include_write_tools,
+                "include_staged_writes": self.options.include_staged_writes,
             },
             "servers": [
                 {

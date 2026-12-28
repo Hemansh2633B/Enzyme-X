@@ -1,6 +1,6 @@
 # Enzyme-X Evidence Status (canonical, Sprint 8)
 
-**Status date:** 2026-12-27 · **Package version:** `1.0.0rc1` · **Alembic head:** `d6e7f8a9b0c1`
+**Status date:** 2026-12-28 · **Package version:** `1.0.0rc1` · **Alembic head:** `8b41f2c9d7ae`
 
 This is the single canonical statement of what Enzyme-X has actually
 demonstrated scientifically. Where older documents disagree, this
@@ -267,3 +267,48 @@ What remains unverified, and should not be described as working:
 | Deep Agents ↔ MCP tool wiring | not implemented | the agent harness still runs with no tools by design |
 | Subscription/notification, sampling, elicitation | not implemented | not used by Enzyme-X reasoning |
 
+
+## 14. Literature intelligence (Milestone 4, 2026-12-28)
+
+What the tests establish, offline and against recorded provider response shapes:
+
+* Federated search over Europe PMC, Crossref, OpenAlex and PubMed merges records
+  by DOI/PMID/PMCID and then by normalised title + first author + compatible year,
+  keeping every source identifier and a per-field provenance map.
+* Duplicate DOIs across providers become one work; disagreeing year/journal/title
+  become reported conflicts; a retraction reported by any provider retracts the
+  work (`fail_closed`) instead of picking a winner.
+* Ranking exposes every component and penalty; the optional model reranker is
+  blended at 0.25, cannot remove a work, and a failing reranker leaves the
+  deterministic order intact.
+* Open-access full text is parsed into sections/paragraphs with xpaths and
+  checksums; a work without an OA route is refused with `not_open_access`.
+* Extraction is deterministic; the same sentence produces the same claim key
+  twice. Values with an unrecognised unit are refused, never normalised.
+  Reported and normalised values are stored separately.
+* An instruction-like sentence in a paper is flagged, attached to the claim, and
+  never executed; the injected "99 %" does not appear as a normalised value.
+* Staging writes `candidate_claims` + `literature_evidence_spans` only, with
+  `review_status="pending"`; retracted sources, mismatched spans and
+  unverifiable model proposals are refused; restaging counts duplicates instead of
+  inserting rows; the `experiments` count stays 0.
+* MCP: the live tools register with `pinned_upstream` egress (declared hosts), are
+  denied without authentication/scope, and the staged write is denied without a
+  grant and for the `critic` role.
+
+What remains unverified, and must not be described as working:
+
+| Area | Status | Why |
+|---|---|---|
+| Any live bibliographic API call | unverified | every adapter is tested through `httpx.MockTransport`; no outbound request was made |
+| Provider rate limits, quotas, outages, response drift | unverified | no live traffic, no recorded long-run behaviour |
+| Unpaywall / Semantic Scholar | unverified | optional providers; no credentials configured, so only the "skipped, missing configuration" path is tested |
+| PMC OA route coverage | unverified | OA parsing is tested on a fixture article, not on the live corpus |
+| Model-assisted extraction quality | unverified | model proposals are validated structurally against a quote; no model was called |
+| Recall/precision of deterministic claim extraction | **not claimed** | no annotated corpus exists; there is no precision or recall number to report |
+| Literature-derived statements changing any predictive result | **not claimed** | nothing from this layer has been used to train or evaluate a model |
+
+Consequence: §9's headline limitation — "no demonstrated predictive
+generalisation" — does not move. This milestone makes published evidence
+*findable, citable and auditable*, and it stages candidates for EGIR; it produces
+no new measurement and promotes no claim.
