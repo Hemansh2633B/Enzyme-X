@@ -18,6 +18,7 @@
 | External | `client.py` | allowlisted remote servers, grants, secret scoping, untrusted wrapping |
 | Discovery | `discovery.py` | `list`, `inspect`, `describe`, `doctor` payloads |
 | Servers | `servers/*.py` | seven first-party exposure modules (metadata only) |
+| Literature services | `services_literature.py` | canonical functions behind the live literature tools |
 
 ## The one-implementation rule
 
@@ -80,3 +81,6 @@ threads) and closed in a `finally`. Services that do not touch the database set
 * `enzyme_x.agent_harness` (M1) does not import this package, and this package
   does not import the agent runtime. Wiring MCP tools into the Deep Agents
   engine is a later milestone.
+* `enzyme_x.literature` (M4) owns providers, dedup, ranking, full text, spans,
+  extraction and staging. `services_literature.py` only orchestrates it, so the
+  same code serves the CLI, the MCP tools and the tests.

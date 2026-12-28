@@ -10,6 +10,7 @@
 | `output_model` | declared content schema | the client can validate what it receives |
 | `service` | dotted path of the canonical implementation | one implementation, checked by `doctor` |
 | `permission` | `read` \| `write` \| `compute` \| `network` | decides grants, scopes, authentication |
+| `egress` / `pinned_hosts` | `none` \| `pinned_upstream` \| `arbitrary_url` | distinguishes a fixed official upstream from a caller-supplied URL |
 | `harness_risk` | `ToolRisk` from the H1 policy engine | chooses the gate decision |
 | `intensity` | `light` \| `moderate` \| `heavy` | capacity planning and future scheduling |
 | `timeout_seconds` | per-call ceiling (also capped globally) | bounded latency |
@@ -18,7 +19,7 @@
 | `approval_required` | bool | writes/submissions that need an EGIR decision |
 | `allowed_roles` | subset of `supervisor`, `worker`, `critic` | per-agent allowlists |
 
-## Tool catalogue (Milestone 2)
+## Tool catalogue (Milestones 2 and 4)
 
 | Tool | Permission | Risk | Roles | Service |
 |---|---|---|---|---|
@@ -33,10 +34,21 @@
 | `hpc.job_status` | read | read_only | all | `services.hpc_job_status` |
 | `evidence.session_summary` | read | read_only | all | `services.session_summary` |
 | `evidence.run_bundle` | read | read_only | all | `services.run_bundle` |
-| `web.fetch_metadata` | network | read_only | all | `services.web_metadata` (only when `ENZYME_X_MCP_NETWORK_ENABLED=true`) |
+| `web.fetch_metadata` | network (`arbitrary_url`) | read_only | all | `services.web_metadata` (only when `ENZYME_X_MCP_NETWORK_ENABLED=true`) |
+| `literature.search_literature` | network (`pinned_upstream`) | read_only | all | `services_literature.search_literature` |
+| `literature.get_publication` | network (`pinned_upstream`) | read_only | all | `services_literature.get_publication` |
+| `literature.get_open_access_full_text` | network (`pinned_upstream`) | read_only | all | `services_literature.get_open_access_full_text` |
+| `literature.get_references` | network (`pinned_upstream`) | read_only | all | `services_literature.get_references` |
+| `literature.get_citations` | network (`pinned_upstream`) | read_only | all | `services_literature.get_citations` |
+| `literature.get_publication_versions` | network (`pinned_upstream`) | read_only | all | `services_literature.get_publication_versions` |
+| `literature.compare_publication_versions` | network (`pinned_upstream`) | read_only | all | `services_literature.compare_publication_versions` |
+| `literature.extract_candidate_claims` | write | staged_write | supervisor, worker | `services_literature.extract_candidate_claims` |
+| `literature.get_claim_evidence_spans` | read | read_only | all | `services_literature.get_claim_evidence_spans` |
 
-Writes and compute are not shipped in this milestone. The authorisation path for
-them exists and is tested with synthetic specs.
+Writes to trusted tables, compute and submissions are not shipped. The
+authorisation path for them exists and is tested with synthetic specs; the one
+staged write that ships is refused unless `ServerOptions.include_staged_writes`
+is on (default) and the caller is authenticated with a grant.
 
 ## Authorisation rules
 
@@ -45,7 +57,9 @@ them exists and is tested with synthetic specs.
    non-read.
 2. **Grant.** A non-read call also needs `tool:<name>` in the caller's grants (or
    the `mcp:write` scope) plus `mcp:network` for network calls. A configured
-   external server is never trusted wholesale either.
+   external server is never trusted wholesale either. `pinned_upstream` egress
+   skips the `allow_network` policy but not the grant, the scope or
+   authentication.
 3. **Authentication.** Writes, compute and network calls require
    `authenticated=True` (only the HTTP transport can produce that; a stdio
    session never can).

@@ -139,6 +139,13 @@ def _session_factory(settings: Settings | None = None):
     return create_engine_and_sessionmaker(settings or _settings())
 
 
+def jsonable(payload: Any) -> Any:
+    """Convert pydantic models and datetimes into JSON-safe structures."""
+    from enzyme_x.harness.serialization import to_jsonable
+
+    return to_jsonable(payload)
+
+
 def _version_callback(value: bool) -> None:
     if value:
         console.print(__version__)
@@ -566,6 +573,274 @@ def literature_import(
             f"{'Created' if created else 'Updated'} publication {row.id} "
             f"(doi={row.doi}, pmid={row.pmid}, pmcid={row.pmcid}): {(row.title or '')[:120]}"
         )
+
+
+# -- literature intelligence (Milestone 4) --------------------------------------------
+def _literature_service():  # type: ignore[no-untyped-def]
+    from enzyme_x.literature.service import LiteratureService
+
+    return LiteratureService(_settings())
+
+
+@literature_app.command("federated")
+def literature_federated(
+    query: str = typer.Argument(
+        ..., help="Fielded query, e.g. 'title:\"PET hydrolase\" year:2020'."
+    ),
+    limit: int = typer.Option(10, "--limit", min=1, max=50),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Search every configured provider, deduplicated and ranked."""
+    try:
+        result = _literature_service().search(query, limit=limit)
+    except EnzymeXError as exc:
+        _fail(str(exc))
+        return
+    payload = jsonable(result.to_dict())
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"[bold]{payload['count']}[/bold] works from "
+        + ", ".join(status["name"] for status in payload["provider_status"] if status["enabled"])
+    )
+    for index, work in enumerate(payload["works"], start=1):
+        flags = []
+        if work.get("retracted"):
+            flags.append("RETRACTED")
+        if work.get("is_preprint"):
+            flags.append("preprint")
+        console.print(
+            f"{index}. [{work['score']:.3f}] {work['title']} — {work['journal']} "
+            f"{work['year']} ({work['identifiers'].get('doi') or work['identifiers'].get('pmid')})"
+            + (f"  {' '.join(flags)}" if flags else "")
+        )
+    for warning in payload["warnings"]:
+        console.print(f"[yellow]warning:[/yellow] {warning}")
+
+
+@literature_app.command("work")
+def literature_work(
+    identifier: str = typer.Argument(..., help="DOI, PMID, PMCID or OpenAlex id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show one work as merged from every configured provider."""
+    try:
+        work = _literature_service().get_publication(identifier)
+    except EnzymeXError as exc:
+        _fail(str(exc))
+        return
+    payload = work.to_detail()
+    console.print_json(data=jsonable(payload)) if as_json else console.print(
+        f"[bold]{payload['title']}[/bold]\n{payload['journal']} {payload['year']} "
+        f"providers={payload['providers']} states={payload['states']}\n"
+        f"doi={payload['identifiers'].get('doi')} pmid={payload['identifiers'].get('pmid')} "
+        f"pmcid={payload['identifiers'].get('pmcid')}"
+    )
+    for conflict in payload["conflicts"]:
+        console.print(f"[yellow]conflict[/yellow] {conflict['field']}: {conflict['note']}")
+    if payload["limitations"]:
+        for limitation in payload["limitations"]:
+            console.print(f"[yellow]limitation:[/yellow] {limitation}")
+
+
+@literature_app.command("versions")
+def literature_versions(
+    identifier: str = typer.Argument(...),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Preprint/published/correction/retraction versions of one work."""
+    try:
+        versions = _literature_service().publication_versions(identifier)
+    except EnzymeXError as exc:
+        _fail(str(exc))
+        return
+    payload = versions.to_dict()
+    if as_json:
+        console.print_json(data=jsonable(payload))
+        return
+    for version in payload["versions"]:
+        console.print(
+            f"{version['kind']:<22} {version['provider']:<12} "
+            f"{version['doi'] or version['pmid'] or version['provider_id']} ({version['date']})"
+        )
+    if payload["recommended_citation"]:
+        console.print(f"[bold]cite:[/bold] {payload['recommended_citation']}")
+    for warning in payload["warnings"]:
+        console.print(f"[yellow]warning:[/yellow] {warning}")
+
+
+@literature_app.command("compare")
+def literature_compare(
+    identifier: str = typer.Argument(...),
+    left: str = typer.Option(..., "--left", help="Left version id (provider:identifier)."),
+    right: str = typer.Option(..., "--right", help="Right version id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Diff two versions of one work."""
+    try:
+        payload = _literature_service().compare_versions(identifier, left, right)
+    except EnzymeXError as exc:
+        _fail(str(exc))
+        return
+    if as_json:
+        console.print_json(data=jsonable(payload))
+        return
+    console.print(f"flags: {', '.join(payload['flags']) or 'none'}")
+    for change in payload["changes"]:
+        console.print(f"- {change['field']}: {change['left']!r} -> {change['right']!r}")
+
+
+@literature_app.command("fulltext")
+def literature_fulltext(
+    identifier: str = typer.Argument(...),
+    max_chars: int = typer.Option(20_000, "--max-chars", min=1_000),
+    section: str | None = typer.Option(None, "--section"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Open-access full text paragraphs with xpath locators."""
+    try:
+        payload = _literature_service().full_text(identifier, max_chars=max_chars, section=section)
+    except EnzymeXError as exc:
+        _fail(str(exc))
+        return
+    if as_json:
+        console.print_json(data=jsonable(payload))
+        return
+    document = payload["document"]
+    console.print(
+        f"{document['title']} ({document['section_count']} sections, "
+        f"{document['paragraph_count']} paragraphs, license={document['license']})"
+    )
+    for paragraph in payload["paragraphs"]:
+        console.print(f"[dim]{paragraph['xpath']}[/dim] {paragraph['text'][:300]}")
+    if payload["truncated"]:
+        console.print("[yellow]truncated:[/yellow] re-run with a larger --max-chars")
+
+
+@literature_app.command("claims")
+def literature_claims(
+    identifier: str = typer.Argument(...),
+    session_id: str = typer.Option(..., "--session", help="EGIR session id that owns the claims."),
+    max_claims: int = typer.Option(25, "--max-claims", min=1, max=100),
+    section: str | None = typer.Option(None, "--section"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Extract claim candidates and stage them as unverified candidate claims."""
+    from enzyme_x.literature.staging import stage_candidates
+
+    settings = _settings()
+    service = _literature_service()
+    try:
+        result, work, document, versions = service.extract_claim_candidates(
+            identifier, max_claims=max_claims, section=section
+        )
+    except EnzymeXError as exc:
+        _fail(str(exc))
+        return
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        from enzyme_x.database.models import Publication
+
+        publication = (
+            session.query(Publication).filter(Publication.doi == work.identifiers.doi).first()
+            if work.identifiers.doi
+            else None
+        )
+        preferred = versions.preferred()
+        staged = stage_candidates(
+            session,
+            session_id=session_id,
+            candidates=result.claims,
+            work=work,
+            publication=publication,
+            document=document,
+            version=preferred.version_id if preferred else None,
+            source_provider=preferred.provider if preferred else None,
+        )
+    payload = {
+        "extraction": result.summary(),
+        "staging": staged.summary(),
+        "claims": [item.model_dump(mode="json") for item in staged.staged],
+        "rejected": [item.model_dump(mode="json") for item in staged.rejected],
+        "injection_flags": result.injection_flags,
+    }
+    if as_json:
+        console.print_json(data=jsonable(payload))
+        return
+    console.print(
+        f"staged {payload['staging']['staged_count']} claim(s) for review, "
+        f"{payload['staging']['duplicates']} duplicate(s), "
+        f"{payload['staging']['rejected_count']} rejected"
+    )
+    for claim in payload["claims"]:
+        console.print(
+            f"- {claim['claim_type']} [{claim['status']}] {claim['normalized_value']} "
+            f"{claim['normalized_unit'] or ''} @ {claim['xpath']}"
+        )
+    for rejected in payload["rejected"]:
+        console.print(
+            f"[yellow]rejected:[/yellow] {rejected['reason']} — {rejected.get('quote', '')[:80]}"
+        )
+    if payload["injection_flags"]:
+        console.print(
+            "[yellow]note:[/yellow] instruction-like text was found in the source and "
+            "treated as data"
+        )
+
+
+@literature_app.command("spans")
+def literature_spans(
+    claim_id: str = typer.Argument(..., help="Candidate claim id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Evidence spans recorded for one staged claim."""
+    from enzyme_x.literature.staging import claim_evidence_spans
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        spans = claim_evidence_spans(session, claim_id)
+    if not spans:
+        _fail(f"no evidence span recorded for claim {claim_id}")
+        return
+    if as_json:
+        console.print_json(data=jsonable(spans))
+        return
+    for span in spans:
+        console.print(
+            f"{span['xpath']} ({span['section']}) [{span['span_status']}]\n"
+            f"  quote: {span['quote'][:240]}\n"
+            f"  reported={span['reported_value']} {span['reported_unit'] or ''} "
+            f"normalised={span['normalized_value']} {span['normalized_unit'] or ''} "
+            f"({span['unit_status']}) reviewer={span['reviewer_status']}"
+        )
+
+
+@literature_app.command("dossier")
+def literature_dossier(
+    query: str = typer.Argument(...),
+    limit: int = typer.Option(5, "--limit", min=1, max=20),
+    graph: bool = typer.Option(False, "--graph", help="Include a citation graph for the top hit."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Cited evidence dossier for a question."""
+    try:
+        payload = _literature_service().dossier(query, limit=limit, graph=graph)
+    except EnzymeXError as exc:
+        _fail(str(exc))
+        return
+    if as_json:
+        console.print_json(data=jsonable(payload))
+        return
+    console.print(f"dossier for [bold]{query}[/bold]: {len(payload['entries'])} entries")
+    for entry in payload["entries"]:
+        work = entry["work"]
+        console.print(f"- [{entry['score']:.3f}] {work['title']} — {work['citation_label']}")
+        if entry["versions"]["retracted"]:
+            console.print("  [red]retracted[/red]")
+    for warning in payload["warnings"]:
+        console.print(f"[yellow]note:[/yellow] {warning}")
 
 
 # -- research -------------------------------------------------------------------------
@@ -2997,12 +3272,13 @@ def mcp_inspect(
     console.print(f"[bold]{manifest['server']['title']}[/bold] ({server})")
     console.print(manifest["server"]["description"])
     table = Table(title=f"{server} tools")
-    for column in ("Tool", "Permission", "Roles", "Intensity", "Service"):
+    for column in ("Tool", "Permission", "Egress", "Roles", "Intensity", "Service"):
         table.add_column(column)
     for tool in manifest["tools"]:
         table.add_row(
             tool["name"],
             tool["permission"],
+            tool["egress"],
             ", ".join(tool["allowed_roles"]),
             tool["intensity"],
             tool["service"],
@@ -3039,7 +3315,12 @@ def mcp_describe(
     console.print(
         f"timeout: {manifest['timeout_seconds']}s | approval: {manifest['approval_required']}"
     )
-    console.print_json(data=manifest["input_schema"])
+    console.print(f"egress: {manifest['egress']}")
+    if manifest["pinned_hosts"]:
+        console.print(f"pinned hosts: {', '.join(manifest['pinned_hosts'])}")
+    if manifest["limitations"]:
+        for limitation in manifest["limitations"]:
+            console.print(f"limitation: {limitation}")
 
 
 @mcp_app.command("call")

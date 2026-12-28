@@ -43,6 +43,16 @@ disabled: set …") is informational.
 | `ENZYME_X_MCP_HTTP_*` | loopback, port 8000, `/mcp` | remote transport (see 04) |
 | `ENZYME_X_MCP_EXTERNAL_SERVERS` | empty | external allowlist (see 05) |
 
+Live literature tools need their own settings (see `.env.example` and
+`docs/literature/README.md`): `ENZYME_X_LITERATURE_PROVIDERS` (default
+`europe_pmc,crossref,openalex,pubmed`), `ENZYME_X_LITERATURE_OPTIONAL_PROVIDERS`,
+`ENZYME_X_LITERATURE_CONTACT_EMAIL`, `ENZYME_X_NCBI_API_KEY`,
+`ENZYME_X_UNPAYWALL_EMAIL`, `ENZYME_X_SEMANTIC_SCHOLAR_API_KEY` and the budgets
+`ENZYME_X_LITERATURE_MAX_RESULTS`, `_TIMEOUT_SECONDS`, `_MAX_GRAPH_NODES`,
+`_MAX_CLAIMS`. They do not change the MCP permission matrix: the tools still need
+an authenticated caller, `mcp:network` (or a per-tool grant) and, for staging,
+`mcp:write`.
+
 ## Audit record
 
 ```json

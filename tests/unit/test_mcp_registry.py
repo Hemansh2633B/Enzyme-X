@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import pytest
 
+from enzyme_x.harness.contracts import ToolRisk
 from enzyme_x.mcp.errors import McpConfigurationError, McpToolNotFound
 from enzyme_x.mcp.executor import resolve_service
 from enzyme_x.mcp.prompts import GUARDRAILS
 from enzyme_x.mcp.registry import McpRegistry, ServerOptions, build_registry
 from enzyme_x.mcp.schemas import (
     DataClassification,
+    EgressProfile,
     McpPromptSpec,
     McpResourceSpec,
     McpToolSpec,
@@ -94,6 +96,7 @@ def test_resources_and_prompts_cover_the_required_kinds() -> None:
         "protein_assessment",
         "model_critique",
         "report_generation",
+        "evidence_dossier",
     }
     for spec in registry.prompts():
         rendered = resolve_service(spec.template)(**{arg.name: "x" for arg in spec.arguments})
@@ -109,19 +112,29 @@ def test_resources_declare_a_visible_field_projection() -> None:
         assert spec.mime_type
 
 
-def test_write_and_network_tools_are_off_by_default() -> None:
+def test_trusted_writes_and_arbitrary_url_fetches_are_off_by_default() -> None:
     registry = build_registry()
-    assert all(not spec.is_write for spec in registry.tools())
-    assert all(not spec.network for spec in registry.tools())
+    # Staged writes are the only writes enabled by default; trusted ones are not.
+    writes = [spec for spec in registry.tools() if spec.is_write]
+    assert writes and all(spec.harness_risk is ToolRisk.STAGED_WRITE for spec in writes)
+    arbitrary = [spec for spec in registry.tools() if spec.egress is EgressProfile.ARBITRARY_URL]
+    assert arbitrary == []
     # The web server exists but exposes nothing until the operator opts in.
     assert registry.tools("web") == []
 
 
-def test_network_tool_registers_only_when_enabled() -> None:
-    registry = build_registry(ServerOptions(network_enabled=True))
-    network_tools = [spec for spec in registry.tools() if spec.network]
-    assert [spec.name for spec in network_tools] == ["web.fetch_metadata"]
-    assert network_tools[0].permission is PermissionClass.NETWORK
+def test_pinned_upstream_network_tools_are_visible_but_scoped_to_fixed_hosts() -> None:
+    registry = build_registry()
+    pinned = [spec for spec in registry.tools() if spec.network]
+    assert pinned and all(spec.egress is EgressProfile.PINNED_UPSTREAM for spec in pinned)
+    assert all(spec.pinned_hosts for spec in pinned)
+    assert {spec.name for spec in pinned} <= set(registry.tool_names())
+
+    enabled = build_registry(ServerOptions(network_enabled=True))
+    arbitrary = [spec for spec in enabled.tools() if spec.egress is EgressProfile.ARBITRARY_URL]
+    assert [spec.name for spec in arbitrary] == ["web.fetch_metadata"]
+    assert arbitrary[0].permission is PermissionClass.NETWORK
+    assert arbitrary[0].pinned_hosts == ()
 
 
 def test_registry_refuses_duplicates_and_misplaced_servers() -> None:

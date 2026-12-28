@@ -57,6 +57,30 @@ def literature_review(query: str, scope: str = "") -> list[dict[str, Any]]:
     ]
 
 
+def evidence_dossier(question: str, session_id: str = "") -> list[dict[str, Any]]:
+    """Assemble a cited evidence dossier without overstating what the sources say."""
+    scope = f"\nEGIR session: {session_id}" if session_id else ""
+    return [
+        {
+            "role": "user",
+            "content": (
+                f"Build an evidence dossier for: {_bounded(question)}{scope}\n\n"
+                "Steps: (1) plan a fielded query and call literature.search_literature; "
+                "(2) for the most relevant works call literature.get_publication_versions "
+                "and drop or flag retracted, corrected and preprint-only sources; "
+                "(3) for open-access works call literature.get_open_access_full_text and "
+                "quote the exact sentence for every claim you make; (4) stage candidates "
+                "with literature.extract_candidate_claims instead of asserting values; "
+                "(5) list what the sources do not answer.\n\n"
+                "For every statement give the DOI/PMID and the section or xpath it came "
+                "from. Reported values keep their units; if a value was not normalised, "
+                "say so. Never present a staged candidate as verified.\n\n"
+                f"{GUARDRAILS}"
+            ),
+        }
+    ]
+
+
 def protein_assessment(identifier: str) -> list[dict[str, Any]]:
     """Assess one protein record without inventing annotations."""
     return [

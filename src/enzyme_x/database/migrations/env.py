@@ -23,6 +23,7 @@ if str(_src) not in sys.path:
 import enzyme_x.database.agent_harness_models  # noqa: E402,F401  (agent runtime tables)
 import enzyme_x.database.harness_models  # noqa: E402,F401  (execution harness tables)
 import enzyme_x.database.intelligence_models  # noqa: E402,F401  (Phase 5/6 tables)
+import enzyme_x.database.literature_models  # noqa: E402,F401  (literature evidence spans)
 import enzyme_x.database.prediction_models  # noqa: E402,F401  (Phase 3 tables)
 import enzyme_x.database.protein_models  # noqa: E402,F401  (Phase 2 tables)
 import enzyme_x.database.research_models  # noqa: E402,F401  (Phase 4 tables)

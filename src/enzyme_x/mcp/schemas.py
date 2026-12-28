@@ -28,6 +28,20 @@ class PermissionClass(str, Enum):
     NETWORK = "network"
 
 
+class EgressProfile(str, Enum):
+    """How a call is allowed to touch the network.
+
+    ``NONE`` never leaves the process. ``PINNED_UPSTREAM`` may call a fixed,
+    operator-configured set of official hosts (bibliographic APIs): the URL is
+    built by Enzyme-X, never supplied by the caller. ``ARBITRARY_URL`` fetches a
+    caller-supplied URL and therefore needs the full network policy.
+    """
+
+    NONE = "none"
+    PINNED_UPSTREAM = "pinned_upstream"
+    ARBITRARY_URL = "arbitrary_url"
+
+
 class ResourceIntensity(str, Enum):
     """How much of the machine a call may consume."""
 
@@ -101,6 +115,10 @@ class McpToolSpec:
     service_version: str = "1.0.0"
     evidence_class: EvidenceType = EvidenceType.UNKNOWN
     network: bool = False
+    egress: EgressProfile = EgressProfile.NONE
+    pinned_hosts: tuple[str, ...] = ()
+    """Hosts a ``PINNED_UPSTREAM`` exposure is allowed to call (for the manifest)."""
+
     needs_db: bool = True
     limitations: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()
@@ -110,10 +128,21 @@ class McpToolSpec:
             raise ValueError(f"tool name must be namespaced as '<server>.<verb>': {self.name!r}")
         if self.name.split(".", 1)[0] != self.server:
             raise ValueError(f"tool {self.name!r} does not belong to server {self.server!r}")
-        if self.network and self.permission is not PermissionClass.NETWORK:
-            raise ValueError(f"network tool {self.name!r} must use the NETWORK permission class")
-        if self.permission is PermissionClass.NETWORK and not self.network:
+        if self.network and self.egress is EgressProfile.NONE:
+            # Legacy spelling: ``network=True`` means a caller-supplied URL.
+            object.__setattr__(self, "egress", EgressProfile.ARBITRARY_URL)
+        if self.egress is not EgressProfile.NONE and not self.network:
+            raise ValueError(f"tool {self.name!r} declares egress but network=False")
+        if self.egress is EgressProfile.ARBITRARY_URL and (
+            self.permission is not PermissionClass.NETWORK
+        ):
+            raise ValueError(
+                f"arbitrary-URL tool {self.name!r} must use the NETWORK permission class"
+            )
+        if self.permission is PermissionClass.NETWORK and self.egress is EgressProfile.NONE:
             raise ValueError(f"NETWORK tool {self.name!r} must set network=True")
+        if self.egress is EgressProfile.PINNED_UPSTREAM and not self.pinned_hosts:
+            raise ValueError(f"pinned-upstream tool {self.name!r} must declare pinned_hosts")
 
     @property
     def is_write(self) -> bool:
@@ -144,6 +173,8 @@ class McpToolSpec:
             "allowed_roles": sorted(self.allowed_roles),
             "evidence_class": self.evidence_class.value,
             "network": self.network,
+            "egress": self.egress.value,
+            "pinned_hosts": list(self.pinned_hosts),
             "needs_db": self.needs_db,
             "limitations": list(self.limitations),
             "requires": list(self.requires),

@@ -33,6 +33,11 @@ Build a **thin exposure platform**, not a second implementation:
   and MCP results are equal for the same fixture.
 * Network egress, writes and compute are off by default even though the code
   paths exist; enabling them needs operator configuration plus explicit grants.
+  Milestone 4 refined this into an **egress profile**: a caller-supplied URL
+  (`arbitrary_url`) still needs the network policy, while a fixed official
+  upstream (`pinned_upstream`, hosts declared in the manifest) may run with the
+  network policy off but never without authentication, a grant and the declared
+  host list.
 * Remote MCP servers are disabled by default, allowlisted, per-tool granted, and
   their output is wrapped as untrusted data.
 
@@ -66,9 +71,13 @@ Build a **thin exposure platform**, not a second implementation:
 
 ## Out of scope (deliberately)
 
-* Domain-complete tool catalogues for literature, protein, model, ML and HPC
-  work — this milestone is the platform plus a small read-only surface.
-* Write/compute/submission tools (the gate exists; the tools do not).
+* Domain-complete tool catalogues for protein, model, ML and HPC work. The
+  literature catalogue was extended in Milestone 4 (see
+  [07-literature-intelligence.md](07-literature-intelligence.md)); the other
+  domains still have only their read-only surface.
+* Write/compute/submission tools for the other domains (the gate exists; the
+  tools do not). The one shipped write is the literature *staged* write, which
+  cannot touch a trusted table.
 * Live OAuth flows (introspection/JWT verifiers) — the `verify_token` seam is
   there, the static verifier proves the wiring.
 * MCP into the Deep Agents engine (Milestone 1 deliberately shipped with no

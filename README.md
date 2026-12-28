@@ -271,6 +271,30 @@ Three engines share one tool registry and one step machine: `deterministic`
 disabled, tool calls are policy-gated, nothing can self-approve). See
 `docs/harness/` for the full reference and the honest capability table.
 
+### Literature intelligence (providers, evidence contract, staging)
+
+Published literature is searchable across official bibliographic APIs and turned
+into **cited candidate evidence**, never into trusted measurements.
+
+```bash
+enzyme-x literature federated "title:\"PET hydrolase\" year:2020" --limit 10
+enzyme-x literature work 10.1038/s41586-020-2149-4         # merged record + conflicts
+enzyme-x literature versions 10.1038/s41586-020-2149-4     # preprint/correction/retraction
+enzyme-x literature fulltext PMC7116548 --max-chars 4000   # open access only
+enzyme-x literature claims 10.1038/s41586-020-2149-4 --session <EGIR session>
+enzyme-x literature dossier "PET depolymerisation" --json
+```
+
+Europe PMC, Crossref, OpenAlex and NCBI/PubMed are canonical; Unpaywall and
+Semantic Scholar are optional and need credentials plus an explicit opt-in.
+Deduplication keeps every source identifier and a per-field provenance map,
+conflicts and retractions are reported rather than smoothed over, ranking explains
+every component, and claim extraction is deterministic with the project's unit
+governance. Extracted claims are staged as `candidate_claims` with an evidence
+contract (version, xpath, quote, checksums, reported vs normalised values,
+extraction provenance, reviewer status); EGIR verification and approval decide
+what becomes trusted. See `docs/literature/`.
+
 ### MCP integration layer (tools, resources, prompts)
 
 Enzyme-X exposes its canonical services over the Model Context Protocol. Server
@@ -288,13 +312,14 @@ python -m enzyme_x.mcp protein        # local stdio server (read-only by default
 ```
 
 Seven servers (`literature`, `web`, `protein`, `models`, `ml`, `hpc`,
-`evidence`) expose eleven read-only smoke tools, seven resource templates and
-five prompt templates. Writes, compute and network egress are off by default;
-enabling them needs operator configuration **and** an explicit per-tool grant.
-Remote transport is Streamable HTTP behind bearer-token authentication and
-refuses to start without it. External MCP servers are disabled by default,
-allowlisted, per-tool granted, and everything they return is wrapped as
-untrusted data. See `docs/mcp/`.
+`evidence`) expose 20 tools, seven resource templates and six prompt templates.
+Writes, compute and caller-supplied URL egress are off by default; enabling them
+needs operator configuration **and** an explicit per-tool grant. The literature
+live tools use a declared `pinned_upstream` egress profile: fixed official hosts,
+no caller-supplied URL, still authenticated and granted. Remote transport is
+Streamable HTTP behind bearer-token authentication and refuses to start without
+it. External MCP servers are disabled by default, allowlisted, per-tool granted,
+and everything they return is wrapped as untrusted data. See `docs/mcp/`.
 
 ## API
 
@@ -395,6 +420,9 @@ and corpus-scale SQL aggregations for dashboard statistics.
 - MCP integration layer (Milestone 2): `docs/mcp/` (design note, architecture,
   tools & permissions, resources & prompts, transports & auth, external
   servers, operations).
+- Literature intelligence (Milestone 4): `docs/literature/` (providers, evidence
+  contract, staging rules, limits) and `docs/mcp/07-literature-intelligence.md`
+  (live tools, egress profiles, staged writes).
 
 ## Contributing
 

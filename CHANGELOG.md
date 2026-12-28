@@ -4,6 +4,80 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 4: literature intelligence (sources, evidence contract, staging)
+
+### Added
+- **`enzyme_x.literature`**: provider adapters over official APIs only —
+  Europe PMC (search, lookup, references, citations, **open-access JATS full
+  text**, versions), Crossref (bibliographic metadata, DOI resolution,
+  references, versions), OpenAlex (works, authors/institutions, citations, OA
+  locations), NCBI/PubMed (ESearch/ESummary/EFetch metadata, PMC OA routes) —
+  plus optional, separately configured Unpaywall and Semantic Scholar. Optional
+  providers need credentials *and* `ENZYME_X_LITERATURE_OPTIONAL_PROVIDERS`;
+  missing configuration is reported per provider, and unknown names are reported
+  as such. No scraping where an official API exists.
+- **Cross-provider search**: fielded query planning; dedup by DOI → PMID →
+  PMCID → OpenAlex id, then normalised title + first author + year (±1), keeping
+  every identifier, payload checksum and per-field provenance; metadata
+  conflicts (year, journal, title, authors, retraction) reported with severity
+  and `fail_closed` where one exists; preprint/peer-reviewed/correction/
+  retraction tracking with publication, update and retraction dates; version
+  listing and field-level version comparison with material-change flags.
+- **Explainable ranking**: weighted components (title .30, abstract .15,
+  recency .15, citation .15, provider agreement .10, review status .10,
+  completeness .05) with retraction (−0.60) and concern/correction (−0.20)
+  penalties; optional model reranker blended at 0.25 that is advisory only and
+  falls back to the deterministic order on failure.
+- **Deterministic claim extraction** with section/paragraph xpaths, endpoint
+  patterns, condition parsing, and the project's authoritative unit/endpoint
+  governance (`prediction/data/units.convert`, `prediction/targets.registry`).
+  Unsupported units are refused, never silently normalised; reported and
+  normalised values are stored separately; instruction-like text in a paper is
+  flagged and never executed.
+- **Evidence contract** persisted per claim (`candidate_claims.verification[
+  "evidence_contract"]` + new `literature_evidence_spans` table): publication
+  id and version, DOI/PMID/PMCID, section/xpath/paragraph/page, permitted short
+  quote with quote and source checksums, span match status and similarity,
+  protein accession and mapping status, substrate/material and endpoint,
+  reported value/unit/text vs normalised value/unit, unit status and reason,
+  assay method and conditions, extraction method/model/prompt version,
+  confidence and components, verification results and reviewer status.
+- **Staging** as the only write path: `status=DISCOVERED`,
+  `review_status="pending"`, `evidence_type="literature_assertion"`,
+  `experimental_validation=False`; `verify_and_audit` runs in the same
+  transaction. Refused: retracted sources, spans that do not match the source
+  text, model proposals without a verifiable span, claims without an EGIR
+  session. Duplicates are counted, not re-inserted; no `Experiment` row is ever
+  created.
+- **MCP**: eight live literature tools (`search_literature`, `get_publication`,
+  `get_open_access_full_text`, `get_references`, `get_citations`,
+  `get_publication_versions`, `compare_publication_versions`,
+  `extract_candidate_claims`) plus `get_claim_evidence_spans`, and the
+  `evidence_dossier` prompt. New `EgressProfile` (`none` /
+  `pinned_upstream` / `arbitrary_url`) with declared `pinned_hosts`: pinned
+  upstreams register even with network policy off but still require
+  authentication, scope/grant and the fixed host list; `web.fetch_metadata`
+  remains the only arbitrary-URL tool. Staged writes can register while other
+  writes stay disabled (`ServerOptions.include_staged_writes`).
+- **CLI**: `enzyme-x literature {federated,work,versions,compare,fulltext,claims,
+  spans,dossier}` with `--json`, on top of the existing `search`/`import`.
+- **Migration** `8b41f2c9d7ae` adds `literature_evidence_spans` (new Alembic
+  head). **Docs**: `docs/literature/`,
+  `docs/mcp/07-literature-intelligence.md`, updated MCP docs and README, and
+  evidence-status §14.
+- **Tests**: offline fixtures for every provider (recorded response shapes
+  through `httpx.MockTransport`), duplicate DOI across sources, retracted
+  papers, conflicting metadata, invalid units, claims without measured values,
+  open-access restrictions, injected instructions in papers, spans that do not
+  match the source text, staged-write authorisation, and untrusted-result
+  handling.
+
+### Notes
+- Deterministic parsing and unit governance are authoritative; a model may
+  propose a claim but never validate its own output, and critics stay advisory.
+- No live provider call is made by the test suite; rate limits, response drift
+  and OA coverage remain unverified.
+
 ## [Unreleased] — Milestone 2: MCP integration layer (servers, transports, trust)
 
 ### Added

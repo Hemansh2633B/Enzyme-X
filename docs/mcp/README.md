@@ -1,4 +1,4 @@
-# MCP integration layer (Milestone 2)
+# MCP integration layer (Milestones 2 and 4)
 
 Enzyme-X exposes its **canonical scientific services** to agent hosts over the
 Model Context Protocol — and nothing else. A server module never implements
@@ -20,6 +20,7 @@ Enzyme-X service function            (enzyme_x.services…, enzyme_x.research…
 | [04-transports-and-auth.md](04-transports-and-auth.md) | stdio, Streamable HTTP, bearer auth, Host/Origin allowlist |
 | [05-external-servers.md](05-external-servers.md) | allowlist, grants, secret scoping, untrusted data |
 | [06-operations.md](06-operations.md) | CLI, settings, doctor checks, runbook, triage |
+| [07-literature-intelligence.md](07-literature-intelligence.md) | live literature tools, egress profiles, staged claim writes |
 
 ## Quick start
 
@@ -52,7 +53,7 @@ enzyme-x mcp serve literature --transport streamable-http
 
 | Server | Tools | Resources | Prompts |
 |---|---|---|---|
-| `literature` | `literature.search`, `literature.get` | `enzyme-x://publication/{identifier}` | `literature_review` |
+| `literature` | `literature.search`, `literature.get`, `literature.search_literature`, `literature.get_publication`, `literature.get_open_access_full_text`, `literature.get_references`, `literature.get_citations`, `literature.get_publication_versions`, `literature.compare_publication_versions`, `literature.extract_candidate_claims`, `literature.get_claim_evidence_spans` | `enzyme-x://publication/{identifier}` | `literature_review`, `evidence_dossier` |
 | `web` | `web.fetch_metadata` (only when network is enabled) | — | — |
 | `protein` | `protein.profile`, `protein.list`, `protein.experiments` | `enzyme-x://protein/{identifier}`, `enzyme-x://experiment/{experiment_id}` | `protein_assessment` |
 | `models` | `models.runs` | `enzyme-x://model-run/{run_id}` | — |
@@ -60,20 +61,32 @@ enzyme-x mcp serve literature --transport streamable-http
 | `hpc` | `hpc.jobs`, `hpc.job_status` | — | — |
 | `evidence` | `evidence.session_summary`, `evidence.run_bundle` | `enzyme-x://session/{session_id}`, `enzyme-x://artifact/{name}` | `research_planning`, `report_generation` |
 
-All are **read-only**. Writes, compute, submissions and claim promotion are not
-exposed; they need the CLI/API where an authenticated actor and an EGIR approval
-are recorded.
+Everything except `literature.extract_candidate_claims` is **read-only**. That one
+tool is a *staged write*: it lands unverified candidates and their evidence spans,
+and promotion still needs the CLI/API path where an authenticated actor and an
+EGIR approval are recorded. Writes to trusted tables, compute and submissions are
+not exposed at all.
+
+`literature.*_literature`, `get_publication*`, `get_open_access_full_text`,
+`get_references`, `get_citations` and `compare_publication_versions` are
+`pinned_upstream` egress: fixed official hosts, no caller-supplied URL. See
+[07-literature-intelligence.md](07-literature-intelligence.md).
 
 ## Status (2026-12-28)
 
-* Registry, executor, guards, audit, seven servers, resources, prompts, stdio and
-  authenticated Streamable HTTP, discovery CLI and the untrusted external client:
-  implemented, linted, type-checked, and covered by offline tests (in-memory
-  server, real stdio subprocess, ASGI HTTP auth matrix, fake external sessions).
+* Registry, executor, guards, audit, seven servers (20 tools), resources, prompts,
+  stdio and authenticated Streamable HTTP, discovery CLI and the untrusted
+  external client: implemented, linted, type-checked, and covered by offline tests
+  (in-memory server, real stdio subprocess, ASGI HTTP auth matrix, fake external
+  sessions).
+* Milestone 4 adds live literature access with `pinned_upstream` egress and one
+  staged-write tool. Its adapters are tested against recorded provider shapes; no
+  test makes a live provider call.
 * Not verified: any live external MCP server, a real OAuth provider issuing
-  tokens (static verifier only), scheduler-backed HPC status, and production
-  deployment behind a TLS terminator.
-* Not implemented: write/compute tools for the scientific domains, MCP
+  tokens (static verifier only), scheduler-backed HPC status, live bibliographic
+  APIs (rate limits, drift, outages) and production deployment behind a TLS
+  terminator.
+* Not implemented: write/compute tools for the other scientific domains, MCP
   notifications/subscriptions, sampling/elicitation callbacks, and MCP tool
   injection into the Deep Agents engine (tools remain out of scope for the agent
   harness until the domain tool catalogue lands).

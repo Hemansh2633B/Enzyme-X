@@ -86,13 +86,113 @@ class WebMetadataOutput(ContentModel):
     limitations: list[str] = Field(default_factory=list)
 
 
+# -- literature intelligence (Milestone 4) -----------------------------------
+
+
+class LiteratureFederatedSearchOutput(ContentModel):
+    query: dict
+    count: int = Field(ge=0)
+    counts: dict = Field(default_factory=dict)
+    works: list[dict] = Field(default_factory=list)
+    provider_status: list[dict] = Field(default_factory=list)
+    provider_errors: list[dict] = Field(default_factory=list)
+    ranking: dict = Field(default_factory=dict)
+    source_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class LiteraturePublicationOutput(ContentModel):
+    publication: dict
+    versions: dict = Field(default_factory=dict)
+    source_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LiteratureFullTextOutput(ContentModel):
+    work: dict
+    document: dict
+    document_checksum: str
+    paragraphs: list[dict] = Field(default_factory=list)
+    truncated: bool = False
+    parameters: dict = Field(default_factory=dict)
+    source_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LiteratureRelationsOutput(ContentModel):
+    work: dict
+    relation: str
+    count: int = Field(ge=0)
+    items: list[dict] = Field(default_factory=list)
+    providers_used: list[str] = Field(default_factory=list)
+    errors: list[dict] = Field(default_factory=list)
+    source_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LiteratureVersionsOutput(ContentModel):
+    work_id: str
+    versions: list[dict] = Field(default_factory=list)
+    has_preprint: bool = False
+    has_published: bool = False
+    retracted: bool = False
+    corrections: list[str] = Field(default_factory=list)
+    concerns: list[str] = Field(default_factory=list)
+    conflicts: list[dict] = Field(default_factory=list)
+    requires_review: bool = False
+    recommended_citation: str | None = None
+    source_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LiteratureVersionCompareOutput(ContentModel):
+    work_id: str
+    left: dict
+    right: dict
+    changes: list[dict] = Field(default_factory=list)
+    state_changes: dict = Field(default_factory=dict)
+    flags: list[str] = Field(default_factory=list)
+    requires_review: bool = False
+    source_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LiteratureExtractionOutput(ContentModel):
+    extraction: dict
+    staging: dict
+    claims: list[dict] = Field(default_factory=list)
+    rejected: list[dict] = Field(default_factory=list)
+    injection_flags: list[dict] = Field(default_factory=list)
+    work: dict = Field(default_factory=dict)
+    versions: dict = Field(default_factory=dict)
+    source_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LiteratureClaimSpansOutput(ContentModel):
+    claim_id: str
+    count: int = Field(ge=0)
+    spans: list[dict] = Field(default_factory=list)
+    source_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
 __all__ = [
     "ContentModel",
     "DatasetVersionsOutput",
     "HpcJobOutput",
     "HpcJobsOutput",
+    "LiteratureClaimSpansOutput",
+    "LiteratureExtractionOutput",
+    "LiteratureFederatedSearchOutput",
+    "LiteratureFullTextOutput",
     "LiteratureGetOutput",
+    "LiteraturePublicationOutput",
+    "LiteratureRelationsOutput",
     "LiteratureSearchOutput",
+    "LiteratureVersionCompareOutput",
+    "LiteratureVersionsOutput",
     "ModelRunsOutput",
     "ProteinExperimentsOutput",
     "ProteinListOutput",
