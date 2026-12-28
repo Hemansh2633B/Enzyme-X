@@ -29,6 +29,13 @@ class ServerOptions:
 
     network_enabled: bool = False
     include_write_tools: bool = False
+    include_compute_tools: bool = False
+    """Heavy or external-tool computation (DSSP, MMseqs2, Foldseek, NIM inference).
+
+    Off by default, like writes. A deployment that already trusts an agent with
+    writes is trusted with compute too, so ``include_write_tools`` also enables it;
+    the reverse is not true.
+    """
     include_staged_writes: bool = True
     """Staged writes (claim staging into a review queue) stay on by default.
 
@@ -76,7 +83,14 @@ class McpRegistry:
             and self.options.include_staged_writes
             and spec.egress is not EgressProfile.ARBITRARY_URL
         )
-        if spec.is_write and not self.options.include_write_tools and not staged:
+        if spec.permission.value == "compute":
+            # Compute is heavy work, not a change to scientific state, so it has its
+            # own switch; a deployment trusted with writes is trusted with compute.
+            if not self.options.include_compute_tools and not self.options.include_write_tools:
+                raise McpConfigurationError(
+                    f"compute tool {spec.name!r} registered while compute tools are disabled"
+                )
+        elif spec.is_write and not self.options.include_write_tools and not staged:
             raise McpConfigurationError(
                 f"write tool {spec.name!r} registered while write tools are disabled"
             )
@@ -178,6 +192,7 @@ class McpRegistry:
             "options": {
                 "network_enabled": self.options.network_enabled,
                 "include_write_tools": self.options.include_write_tools,
+                "include_compute_tools": self.options.include_compute_tools,
                 "include_staged_writes": self.options.include_staged_writes,
             },
             "servers": [
@@ -255,6 +270,7 @@ def registry_from_settings(settings: Any) -> McpRegistry:
     options = ServerOptions(
         network_enabled=bool(getattr(settings, "mcp_network_enabled", False)),
         include_write_tools=bool(getattr(settings, "mcp_enable_write_tools", False)),
+        include_compute_tools=bool(getattr(settings, "mcp_enable_compute_tools", False)),
     )
     return build_registry(options)
 

@@ -201,3 +201,67 @@ __all__ = [
     "SessionSummaryOutput",
     "WebMetadataOutput",
 ]
+
+
+# ---------------------------------------------------------------------------
+# protein operations (M6)
+# ---------------------------------------------------------------------------
+
+
+class OperationOutput(ContentModel):
+    """One protein operation: structured result plus its provenance envelope.
+
+    ``claim_class`` is part of the declaration on purpose: a client must be able to
+    tell a measurement from a prediction without reading prose.
+    """
+
+    operation: str
+    status: str
+    claim_class: str
+    result: dict = Field(default_factory=dict)
+    parameters: dict = Field(default_factory=dict)
+    software: dict = Field(default_factory=dict)
+    checksums: dict = Field(default_factory=dict)
+    limitations: list[str] = Field(default_factory=list)
+    generated_at: str | None = None
+
+
+class ToolStatusOutput(ContentModel):
+    operation: str
+    status: str
+    claim_class: str
+    result: dict = Field(default_factory=dict)
+
+
+class DossierOutput(ContentModel):
+    dossier_version: str
+    identifier: str
+    protein_id: str
+    status: str
+    sections: list[dict] = Field(default_factory=list)
+    gaps: list[dict] = Field(default_factory=list)
+    contradictions: list[dict] = Field(default_factory=list)
+    citations: list[dict] = Field(default_factory=list)
+    thresholds: dict = Field(default_factory=dict)
+    classification_labels: dict = Field(default_factory=dict)
+    statement: str = ""
+    limitations: list[str] = Field(default_factory=list)
+
+
+class DesignDefinitionsOutput(ContentModel):
+    count: int = Field(ge=0)
+    items: list[dict] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class DesignPlanOutput(ContentModel):
+    plan_id: str
+    task_definition: str
+    task_version: str
+    status: str
+    target: dict = Field(default_factory=dict)
+    mutations: list[dict] = Field(default_factory=list)
+    constraints: dict = Field(default_factory=dict)
+    required_review_steps: list[str] = Field(default_factory=list)
+    claim_class: str = "generated_hypothesis"
+    limitations: list[str] = Field(default_factory=list)

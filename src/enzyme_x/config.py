@@ -251,6 +251,40 @@ class Settings(BaseSettings):
         description="Name the generative design scope must declare when enabled",
     )
 
+    # Protein tool catalogue (Milestone 6). Thresholds are fixed, named and
+    # reported with every comparison; they are never tuned per query.
+    pfam_hmm_path: str | None = Field(
+        default=None,
+        description="Path to a Pfam-A.hmm (or other profile HMM) database for hmmscan",
+    )
+    protein_operations_dir: Path | None = Field(
+        default=None,
+        description=(
+            "Directory for tool-catalogue artefacts "
+            "(default: <data_dir>/artifacts/protein_operations)"
+        ),
+    )
+    protein_identity_homology_min: float = Field(
+        default=0.30, description="Pairwise identity at/above which a homologue is inferred"
+    )
+    protein_identity_similar_min: float = Field(
+        default=0.15, description="Pairwise identity at/above which sequences are called similar"
+    )
+    protein_coverage_min: float = Field(
+        default=0.70, description="Alignment coverage required for a homology inference to stand"
+    )
+    protein_homology_evalue_max: float = Field(
+        default=1e-3, description="E-value ceiling for a search hit to be treated as a homologue"
+    )
+    protein_foldseek_prob_min: float = Field(
+        default=0.50,
+        description="Foldseek probability at/above which a structural match is reported",
+    )
+    dossier_max_homologues: int = Field(default=25, description="Homologue rows kept in a dossier")
+    dossier_max_experiments: int = Field(
+        default=50, description="Experiment rows kept in a dossier"
+    )
+
     # Prediction / regression (Phase 3). All optional; CPU-only by design.
     prediction_random_seed: int = Field(default=42, description="Seed for splits and training")
 
@@ -414,6 +448,14 @@ class Settings(BaseSettings):
     mcp_enable_write_tools: bool = Field(
         default=False,
         description="Register write/compute MCP tools. Off by default; they still need grants.",
+    )
+    mcp_enable_compute_tools: bool = Field(
+        default=False,
+        description=(
+            "Register COMPUTE-class protein tools (external binaries, embeddings, "
+            "structure prediction) over MCP. Off by default; each call still needs an "
+            "explicit grant, a role and the policy engine."
+        ),
     )
     mcp_default_role: str = Field(
         default="worker", description="Agent role assumed by a local stdio session."

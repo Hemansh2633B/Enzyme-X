@@ -4,6 +4,72 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 6: protein-intelligence agent tools
+
+### Added
+- **`enzyme_x.protein_intelligence.operations`**: one envelope for every protein
+  operation — `OperationOutcome` with status (`ok`/`partial`/`unavailable`/
+  `failed`/`skipped`), a claim class, a structured result, checksummed artefacts,
+  the parameters and thresholds used, software versions, warnings, limitations and
+  source ids. Missing binaries are reported as `unavailable`; unparseable output as
+  `failed`; nothing is ever empty-but-ok.
+- **Content-addressed artefact store** (`operations/artifacts.py`): files at
+  `<root>/<kind>/<name>-<sha8>.<ext>` with SHA-256 verification on read, so a
+  changed or truncated artefact raises instead of being used silently.
+- **Scientific semantics** (`operations/semantics.py`): claim classes
+  (measurement / database annotation / sequence-derived / structure-derived /
+  model prediction / generated hypothesis / literature report), pairwise
+  comparison with BLOSUM62 affine global alignment, and the named threshold
+  configuration (`protein_identity_homology_min` 0.30,
+  `protein_identity_similar_min` 0.15, `protein_coverage_min` 0.70,
+  `protein_homology_evalue_max` 1e-3, `protein_foldseek_prob_min` 0.50) with
+  strict/configured/loose sensitivity reported for every comparison. Thresholds are
+  configuration: they are never adjusted to favour a candidate.
+- **External-tool operations** (`operations/external.py`): Pfam/HMMER scan,
+  InterProScan, DSSP, FreeSASA, MMseqs2 `easy-search` **and** `easy-cluster`,
+  Foldseek structural search and `structureto3di` 3Di token generation — all with
+  injectable runners, recorded output stored as artefacts, and explicit refusal
+  when a tool is not installed.
+- **Service-facing operations** (`operations/service.py`): resolve, sequence +
+  UniProt-style annotation retrieval, structure listing and fetch-and-checksum,
+  physicochemical descriptors, embedding coverage with model revision, and
+  structure hypotheses requested **through the model gateway** (never a local
+  prediction path, never recorded as a measurement).
+- **Explainable protein dossier** (`operations/dossier.py`): nine claim-classed
+  sections with citations, plus evidence gaps (each with a resolution hint and a
+  "blocks the claim" flag), contradictions (sequence-length and checksum
+  mismatches, stale embeddings) and a status that is `blocked`/`partial` unless
+  nothing is missing. Measurements keep their material category, so oligomer-only
+  evidence cannot be read as polymer degradation; active-site residues appear only
+  when a source annotated them.
+- **Gated candidate design** (`operations/candidates.py`): planning only, limited
+  to variants of targets with an experimental polymer-material measurement, one
+  approved task definition (`petase-variant-redesign-v1`, ≤ 8 variants, ≤ 5
+  substitutions, proteinmpnn + boltz2), explicit mutation constraints, annotated
+  active-site positions forbidden, and execution blocked until a named human
+  reviewer approves the plan. Every planned variant is a hypothesis.
+- **MCP `protein_ops` server**: 7 read tools (resolve, sequence, structures,
+  descriptors, embedding coverage, tool status, dossier), 12 compute tools gated
+  behind `mcp_enable_compute_tools` (or write tools), and the
+  `enzyme-x://protein/{identifier}/dossier` resource with citations and
+  classification labels. No `analyze_everything`; clustering and structural search
+  take record identifiers, never caller-supplied paths.
+- **Configuration** (`config.py`): `protein_operations_dir`, `pfam_hmm_path`, the
+  five threshold settings, `dossier_max_homologues`, `dossier_max_experiments` and
+  `mcp_enable_compute_tools`.
+- **Docs**: `docs/protein-intelligence/agent-operations.md`.
+- **Tests** (`tests/unit/test_protein_operations.py`): threshold presets and
+  relation classification, invalid and unalignable sequences, artefact tampering,
+  parser edge cases (MMseqs2, clusters, DSSP, HMMER, InterProScan, Foldseek),
+  missing binaries, descriptor refusals, dossier gaps and contradictions,
+  prediction-vs-experiment labelling, and the design scope/approval gates.
+
+### Changed
+- **MCP registry**: `ServerOptions.include_compute_tools` (and
+  `mcp_enable_compute_tools`) adds a third exposure switch next to network and
+  write tools; compute tools are registered only when it (or write tools) is
+  enabled. Tool manifests now report the switch.
+
 ## [Unreleased] — Milestone 5: BioNeMo/NIM scientific-model gateway
 
 ### Added

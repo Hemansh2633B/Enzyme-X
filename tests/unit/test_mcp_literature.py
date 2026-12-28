@@ -164,6 +164,7 @@ def test_manifest_reports_egress_without_secrets():
     assert options == {
         "network_enabled": False,
         "include_write_tools": False,
+        "include_compute_tools": False,
         "include_staged_writes": True,
     }
 

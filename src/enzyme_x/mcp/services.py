@@ -515,6 +515,25 @@ _RESOURCE_PROJECTIONS: dict[str, tuple[str, ...]] = {
     ),
     "session": ("session_id", "objective", "status", "current_iteration", "indicators"),
     "artifact": ("uri", "media_type", "checksum", "description"),
+    "protein_dossier": (
+        "uri",
+        "dossier_version",
+        "identifier",
+        "protein_id",
+        "name",
+        "uniprot_accession",
+        "sequence_length",
+        "sequence_sha256",
+        "status",
+        "sections",
+        "gaps",
+        "contradictions",
+        "citations",
+        "thresholds",
+        "classification_labels",
+        "statement",
+        "generated_at",
+    ),
 }
 
 

@@ -74,8 +74,9 @@ not exposed at all.
 
 ## Status (2026-12-28)
 
-* Registry, executor, guards, audit, seven servers (20 tools), resources, prompts,
-  stdio and authenticated Streamable HTTP, discovery CLI and the untrusted
+* Registry, executor, guards, audit, eight servers (read and gated compute
+  tiers), resources, prompts, stdio and authenticated Streamable HTTP, discovery CLI
+  and the untrusted
   external client: implemented, linted, type-checked, and covered by offline tests
   (in-memory server, real stdio subprocess, ASGI HTTP auth matrix, fake external
   sessions).
