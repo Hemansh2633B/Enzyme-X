@@ -384,14 +384,6 @@ def hpc_jobs(args: LimitArgs, ctx: McpCallContext) -> dict[str, Any]:
     }
 
 
-def hpc_job_status(args: JobArgs, ctx: McpCallContext) -> dict[str, Any]:
-    """One HPC job record by id."""
-    record = JobStore(_jobs_dir(ctx)).load(args.job_id)
-    if record is None:
-        raise NotFoundError("HPC job", args.job_id)
-    return {"job": record.to_dict(), "source_ids": [record.job_id]}
-
-
 # ---------------------------------------------------------------------------
 # evidence and reproducibility
 # ---------------------------------------------------------------------------
@@ -657,7 +649,6 @@ __all__ = [
     "TargetArgs",
     "WebFetchArgs",
     "dataset_versions",
-    "hpc_job_status",
     "hpc_jobs",
     "literature_get",
     "literature_search",

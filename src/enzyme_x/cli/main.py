@@ -2275,6 +2275,13 @@ hpc_jobs_app = typer.Typer(help="Inspect/remove recorded HPC jobs.")
 hpc_app.add_typer(hpc_jobs_app, name="jobs")
 hpc_workflow_app = typer.Typer(help="Workflow (DAG) execution and status.")
 hpc_app.add_typer(hpc_workflow_app, name="workflow")
+hpc_agent_app = typer.Typer(
+    help=(
+        "Agent operations: registered workloads, estimates and approval-gated submission "
+        "through the existing scheduler."
+    )
+)
+hpc_app.add_typer(hpc_agent_app, name="agent")
 
 
 # -- HPC engine (Sprint 4) ---------------------------------------------------
@@ -2498,6 +2505,198 @@ def hpc_workflow_status(workflow_id: str) -> None:
     if manifest is None:
         _fail(f"no recorded run for workflow {workflow_id!r}")
     typer.echo(json.dumps(manifest, indent=2, sort_keys=True, default=str))
+
+
+def _hpc_operations():  # type: ignore[no-untyped-def]
+    from enzyme_x.hpc.operations import HpcOperationsService
+
+    return HpcOperationsService(_settings())
+
+
+def _emit_payload(payload: dict) -> None:  # type: ignore[type-arg]
+    typer.echo(json.dumps(payload, indent=2, sort_keys=True, default=str))
+
+
+def _refused(exc: Exception) -> None:
+    reason = getattr(exc, "reason", type(exc).__name__)
+    _fail(f"{reason}: {exc}")
+    raise typer.Exit(code=1)
+
+
+@hpc_agent_app.command("workloads")
+def hpc_agent_workloads() -> None:
+    """List the registered workload catalogue (keys, parameters, bounds, software)."""
+    from enzyme_x.hpc.operations.workloads import catalogue
+
+    _emit_payload(catalogue())
+
+
+@hpc_agent_app.command("readiness")
+def hpc_agent_readiness() -> None:
+    """Which registered workloads this deployment can run right now, and why not."""
+    from enzyme_x.hpc.operations import HpcOperationError
+
+    try:
+        _emit_payload(_hpc_operations().inspect_readiness().to_payload())
+    except HpcOperationError as exc:
+        _refused(exc)
+
+
+@hpc_agent_app.command("estimate")
+def hpc_agent_estimate(
+    workload: str = typer.Argument(..., help="Registered workload key."),
+    items: int = typer.Option(1, "--items", help="Number of items to process."),
+    sequence_length: int | None = typer.Option(None, "--sequence-length", help="Residues."),
+    precision: str = typer.Option("fp32", "--precision", help="fp32|fp16|bf16|int8."),
+    batch_size: int | None = typer.Option(None, "--batch-size"),
+) -> None:
+    """Estimate CPU/RAM/GPU/VRAM/time for a registered workload (labelled as an estimate)."""
+    from enzyme_x.hpc.operations import HpcOperationError
+
+    try:
+        outcome = _hpc_operations().estimate_resources(
+            workload,
+            items=items,
+            sequence_length=sequence_length,
+            precision=precision,
+            batch_size=batch_size,
+        )
+    except HpcOperationError as exc:
+        _refused(exc)
+        return
+    _emit_payload(outcome.to_payload())
+
+
+@hpc_agent_app.command("plan")
+def hpc_agent_plan(
+    workloads: list[str] = typer.Argument(..., help="Ordered workload keys."),
+    items: int = typer.Option(1, "--items"),
+    sequence_length: int | None = typer.Option(None, "--sequence-length"),
+) -> None:
+    """Plan an ordered pipeline without submitting anything."""
+    from enzyme_x.hpc.operations import HpcOperationError
+
+    try:
+        outcome = _hpc_operations().plan_workflow(
+            list(workloads), items=items, sequence_length=sequence_length
+        )
+    except HpcOperationError as exc:
+        _refused(exc)
+        return
+    _emit_payload(outcome.to_payload())
+
+
+@hpc_agent_app.command("submit")
+def hpc_agent_submit(
+    workload: str = typer.Argument(..., help="Registered workload key."),
+    params: str = typer.Option("{}", "--params", help="JSON object of declared parameters."),
+    items: int = typer.Option(1, "--items"),
+    sequence_length: int | None = typer.Option(None, "--sequence-length"),
+    precision: str = typer.Option("fp32", "--precision"),
+    input_file: list[str] = typer.Option(
+        [], "--input", help="Declared input as name=path (repeatable)."
+    ),
+    approver: str | None = typer.Option(None, "--approver", help="Named human approving it."),
+    reference: str | None = typer.Option(None, "--reference", help="Where it is recorded."),
+    rationale: str | None = typer.Option(None, "--rationale"),
+    session_id: str | None = typer.Option(None, "--session"),
+    scheduler: str | None = typer.Option(None, "--scheduler", help="auto|local|slurm|remote."),
+    no_wait: bool = typer.Option(False, "--no-wait", help="Queue and return immediately."),
+) -> None:
+    """Submit a registered workload after approval and budget checks."""
+    from enzyme_x.hpc.operations import HpcOperationError
+    from enzyme_x.hpc.operations.policy import ApprovalInput
+
+    try:
+        values = json.loads(params)
+    except json.JSONDecodeError:
+        _fail("--params must be a JSON object")
+        raise typer.Exit(code=2) from None
+    if not isinstance(values, dict):
+        _fail("--params must be a JSON object")
+        raise typer.Exit(code=2)
+    inputs: dict[str, str] = {}
+    for item in input_file:
+        name, _, path = item.partition("=")
+        if not name or not path:
+            _fail(f"--input expects name=path, got {item!r}")
+            raise typer.Exit(code=2)
+        inputs[name] = path
+    approval = (
+        ApprovalInput(approved=True, approver=approver, reference=reference, rationale=rationale)
+        if approver
+        else None
+    )
+    try:
+        outcome = _hpc_operations().submit_job(
+            workload,
+            params=values,
+            items=items,
+            sequence_length=sequence_length,
+            precision=precision,
+            inputs=inputs,
+            approval=approval,
+            session_id=session_id,
+            scheduler=scheduler,
+            wait=False if no_wait else None,
+        )
+    except HpcOperationError as exc:
+        _refused(exc)
+        return
+    _emit_payload(outcome.to_payload())
+
+
+@hpc_agent_app.command("status")
+def hpc_agent_status(job_id: str = typer.Argument(...)) -> None:
+    """Show one job record, refreshed from its scheduler where possible."""
+    from enzyme_x.hpc.operations import HpcOperationError
+
+    try:
+        _emit_payload(_hpc_operations().get_job_status(job_id).to_payload())
+    except HpcOperationError as exc:
+        _refused(exc)
+
+
+@hpc_agent_app.command("cancel")
+def hpc_agent_cancel(job_id: str = typer.Argument(...)) -> None:
+    """Cancel a queued or running job."""
+    from enzyme_x.hpc.operations import HpcOperationError
+
+    try:
+        _emit_payload(_hpc_operations().cancel_job(job_id).to_payload())
+    except HpcOperationError as exc:
+        _refused(exc)
+
+
+@hpc_agent_app.command("resume")
+def hpc_agent_resume(
+    job_id: str = typer.Argument(...),
+    approver: str = typer.Option(..., "--approver", help="Named human approving the resume."),
+    reference: str | None = typer.Option(None, "--reference"),
+) -> None:
+    """Resume a failed or cancelled job of a checkpointing workload."""
+    from enzyme_x.hpc.operations import HpcOperationError
+    from enzyme_x.hpc.operations.policy import ApprovalInput
+
+    try:
+        outcome = _hpc_operations().resume_job(
+            job_id, approval=ApprovalInput(approved=True, approver=approver, reference=reference)
+        )
+    except HpcOperationError as exc:
+        _refused(exc)
+        return
+    _emit_payload(outcome.to_payload())
+
+
+@hpc_agent_app.command("manifest")
+def hpc_agent_manifest(job_id: str = typer.Argument(...)) -> None:
+    """Export the reproducibility manifest of a finished job."""
+    from enzyme_x.hpc.operations import HpcOperationError
+
+    try:
+        _emit_payload(_hpc_operations().export_reproducibility_manifest(job_id).to_payload())
+    except HpcOperationError as exc:
+        _refused(exc)
 
 
 prediction_data_app = typer.Typer(help="Experimental dataset engine (Phase 3).")

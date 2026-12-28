@@ -63,7 +63,14 @@ class ResourceRequest:
 
 @dataclass
 class TaskSpec:
-    """One schedulable unit of work. ``command`` and ``callable`` are exclusive."""
+    """One schedulable unit of work. ``command`` and ``callable`` are exclusive.
+
+    ``env`` is the **complete** environment a command runs with (allowlisted
+    keys only) and ``timeout_seconds`` bounds a single attempt. Neither is part
+    of the task identity: identity is what defines the computation (type,
+    config, input checksums, seed), while env/timeout describe how it is run
+    and are recorded in the summary for the job record.
+    """
 
     task_type: str
     config: dict[str, Any] = field(default_factory=dict)
@@ -73,6 +80,8 @@ class TaskSpec:
     workflow_id: str | None = None
     stage: str | None = None
     command: list[str] | None = None
+    env: dict[str, str] | None = None
+    timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.task_type not in TASK_TYPES:
@@ -103,6 +112,8 @@ class TaskSpec:
             "stage": self.stage,
             "resources": self.resources.as_dict(),
             "command": self.command,
+            "env_keys": sorted(self.env) if self.env else [],
+            "timeout_seconds": self.timeout_seconds,
         }
 
 

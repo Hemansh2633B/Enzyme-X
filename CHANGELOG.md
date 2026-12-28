@@ -4,6 +4,81 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Milestone 8: HPC agent tools over the existing scheduler
+
+### Added
+- **`enzyme_x.hpc.operations`**: the agent-facing front door to the HPC subsystem that
+  already exists. It reuses `hpc/scheduler.py` (`LocalScheduler`, `SlurmScheduler`),
+  `hpc/executor.py`, `hpc/jobs.py`, `hpc/planning.py` and the job records those modules
+  write — there is no second scheduler, no second job database and no new execution path.
+  Sixteen MCP tools cover the fourteen required operations plus job listing: inspect
+  hardware/readiness/software, estimate resources and storage, plan a workflow, submit,
+  status, logs, list/retrieve/verify artifacts, cancel, resume and export a reproducibility
+  manifest.
+- **Registered workload catalogue** (`hpc/operations/workloads.py`): eleven definitions
+  covering all eight declared workload classes (embeddings, sequence search, structure
+  prediction, interaction modelling, feature extraction, regression, hyperparameter
+  optimisation, batch analysis). Each declares its parameters *with bounds*, resources,
+  cost profile, software environment, expected inputs and outputs, evidence class and
+  limitations. Commands are rendered by fixed builders into argv lists (never a shell
+  string), and a string value that starts with `-`, contains a newline/NUL or exceeds the
+  declared length is refused, so a value cannot become a flag.
+- **Estimates that say what they are**: `heuristic_estimate` from the declared cost
+  profile versus `measured_history` when the caller supplies a throughput. Storage scales
+  with items and precision. A GPU workload on a host with no visible GPU is reported
+  `runnable=false` / `unavailable` rather than given a CPU number, and a multi-GPU request
+  is refused instead of silently serialised (one submitted task is one process on at most
+  one GPU; item-level fan-out is planned as separate tasks, model-splitting and DDP/FSDP
+  are not implemented).
+- **Budget and approval as code** (`hpc/operations/budget.py`, `policy.py`): per-user and
+  per-session caps for jobs, concurrency, CPU-hours, GPU-hours, wall clock and artifact
+  bytes, computed from the job records already on disk and combined with the research
+  session's own `IterationManager` budget. An expensive, GPU or queue submission requires a
+  named approver recorded on the job (`approver`, `reference`, `rationale`, `step_key`,
+  `approved_at`), gated by the existing `HarnessPolicy.decide` plus submission thresholds;
+  a breach or a missing approval is a typed refusal and no job record is created.
+- **Isolation and verification** (`hpc/operations/environment.py`, `artifacts.py`): each job
+  gets `<data_dir>/hpc/tasks/<task_id>/{inputs,outputs,logs,tmp}`, inputs are copied in and
+  re-hashed against declared checksums *before* a human is asked to approve them, the job
+  environment is the intersection of a base allowlist, the workload's declared keys and an
+  operator allowlist (secret-looking keys are withheld and named), and artifacts are
+  re-hashed on retrieval — a mismatch is `artifact_checksum_mismatch`, not a warning. The
+  reproducibility manifest (`enzyme_x.hpc.reproducibility/1`) records inputs by checksum,
+  parameters, command template, resource request, measured usage, software versions,
+  approval and which numbers were estimates.
+- **Operator-configured remote compute** (`hpc/operations/remote.py`): an interface, not a
+  credential store. `hpc_remote_executor=<module>:<factory>` supplies a `RemoteExecutor`
+  whose `describe()` may not contain secret-looking keys and whose hosts may not embed
+  credentials; nothing configured means `remote_not_configured` with the exact setting to
+  add. No Kaggle/Colab credentials ship and none are read from the environment.
+- **MCP**: `hpc` server extended from two read-only tools to sixteen, with submit/cancel/
+  resume/manifest export in the compute tier and the rest in the default read tier. New
+  strict argument models in `mcp/services_hpc_ops.py`; refusals arrive as `failed` outcomes
+  naming `approval_required`, `budget_denied`, `unknown_workload` or
+  `artifact_checksum_mismatch`.
+- **Job records** gained optional agent metadata (`workload_key`, `approval`,
+  `resource_request`, `resource_usage`, `software_versions`, `checkpoint_supported`,
+  `resumed_from`, `timeout_seconds`, `session_id`) with defaults, so records written by
+  earlier milestones still load. `TaskSpec` gained `env` and `timeout_seconds` (excluded
+  from task identity); `SlurmScheduler.status` now reads `sacct` for terminal states to
+  capture measured `Elapsed`/`MaxRSS`.
+- **Settings**: `hpc_agent_*` budget/approval knobs, `hpc_slurm_partition`/`_account`,
+  `hpc_env_allowlist`, `hpc_remote_executor`, `hpc_operations_dir`.
+- **Docs**: `docs/hpc/AGENT_OPERATIONS.md` (tools, workloads, isolation, budgets,
+  approvals, artifacts, remote configuration, deliberate non-capabilities) and updates to
+  `docs/mcp/{README,02-tools-and-permissions,06-operations}.md` and `.env.example`.
+- **Tests**: `tests/unit/test_hpc_operations.py` — 45 tests with no cluster: a fake
+  `sbatch`/`squeue`/`sacct`/`scancel` runner, a fake GPU inventory, approval refusals,
+  budget denials, cancelled jobs, timeouts, failed jobs, input and artifact checksum
+  mismatches, checkpoint recovery, environment allowlisting, artifact path traversal
+  refusals and the remote-executor interface.
+
+### Changed
+- `hpc.job_status` now refreshes the record from the scheduler that owns it (local records
+  are returned as recorded) and returns the operation envelope; `hpc.jobs` is unchanged.
+- The `hpc` server descriptor no longer claims that submission is unavailable over MCP; it
+  documents the approval-gated, registered-workload-only path instead.
+
 ## [Unreleased] — Milestone 7: agent-controlled scientific ML
 
 ### Added

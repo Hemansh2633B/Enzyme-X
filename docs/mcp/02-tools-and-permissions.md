@@ -31,7 +31,7 @@
 | `ml.dataset_versions` | read | read_only | all | `services.dataset_versions` |
 | `models.runs` | read | read_only | all | `services.model_runs` |
 | `hpc.jobs` | read | read_only | all | `services.hpc_jobs` |
-| `hpc.job_status` | read | read_only | all | `services.hpc_job_status` |
+| `hpc.job_status` | read | read_only | all | `services_hpc_ops.hpc_job_status` (Milestone 8: refreshed from the owning scheduler) |
 | `evidence.session_summary` | read | read_only | all | `services.session_summary` |
 | `evidence.run_bundle` | read | read_only | all | `services.run_bundle` |
 | `web.fetch_metadata` | network (`arbitrary_url`) | read_only | all | `services.web_metadata` (only when `ENZYME_X_MCP_NETWORK_ENABLED=true`) |
@@ -70,10 +70,39 @@ cannot grant. Training itself is executed by the prediction service, so no tool 
 writes a scientific table directly, and none can set a target definition, an
 eligibility threshold or the locked-test switch.
 
-Writes to trusted tables, compute and submissions are not shipped. The
-authorisation path for them exists and is tested with synthetic specs; the one
-staged write that ships is refused unless `ServerOptions.include_staged_writes`
-is on (default) and the caller is authenticated with a grant.
+## Tool catalogue (Milestone 8, `hpc` server)
+
+| Tool | Permission | Risk | Roles | Service |
+|---|---|---|---|---|
+| `hpc.inspect_hardware` | read | read_only | all | `services_hpc_ops.hpc_inspect_hardware` |
+| `hpc.inspect_readiness` | read | read_only | all | `services_hpc_ops.hpc_inspect_readiness` |
+| `hpc.inspect_available_tools` | read | read_only | all | `services_hpc_ops.hpc_inspect_available_tools` |
+| `hpc.estimate_resources` | read | read_only | all | `services_hpc_ops.hpc_estimate_resources` |
+| `hpc.estimate_storage` | read | read_only | all | `services_hpc_ops.hpc_estimate_storage` |
+| `hpc.plan_workflow` | read | read_only | all | `services_hpc_ops.hpc_plan_workflow` |
+| `hpc.job_status` | read | read_only | all | `services_hpc_ops.hpc_job_status` |
+| `hpc.stream_or_retrieve_logs` | read | read_only | all | `services_hpc_ops.hpc_stream_or_retrieve_logs` |
+| `hpc.list_artifacts` | read | read_only | all | `services_hpc_ops.hpc_list_artifacts` |
+| `hpc.retrieve_artifact` | read | read_only | all | `services_hpc_ops.hpc_retrieve_artifact` |
+| `hpc.verify_artifact_checksum` | read | read_only | all | `services_hpc_ops.hpc_verify_artifact_checksum` |
+| `hpc.submit_job` | compute | expensive_compute | all | `services_hpc_ops.hpc_submit_job` |
+| `hpc.cancel_job` | compute | staged_write | all | `services_hpc_ops.hpc_cancel_job` |
+| `hpc.resume_job` | compute | expensive_compute | all | `services_hpc_ops.hpc_resume_job` |
+| `hpc.export_reproducibility_manifest` | compute | staged_write | all | `services_hpc_ops.hpc_export_reproducibility_manifest` |
+
+`hpc.submit_job` is the one tool that spends compute. It accepts a *registered workload
+key* and values for that workload's declared parameters — there is no field for a command,
+an executable, an environment map or a work directory, because the command is rendered by
+a fixed builder. Beyond the MCP authorisation rules, the operation layer enforces
+per-user/per-session budgets and a recorded human approval before a job record is created;
+a refusal comes back as `failed` with `approval_required`, `budget_denied` or
+`unknown_workload`. See `../hpc/AGENT_OPERATIONS.md`.
+
+Writes to trusted tables are not shipped, and staged writes ship only where declared. The
+authorisation path for trusted writes exists and is tested with synthetic specs; the one
+staged write that ships (literature candidate claims) is refused unless
+`ServerOptions.include_staged_writes` is on (default) and the caller is authenticated with a
+grant.
 
 ## Authorisation rules
 

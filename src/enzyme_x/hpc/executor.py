@@ -193,7 +193,7 @@ class TaskExecutor:
                     artifacts = runner(task, output_dir)
                 else:
                     artifacts = self._run_command(
-                        task, output_dir, log_dir, attempt, timeout_seconds
+                        task, output_dir, log_dir, attempt, timeout_seconds or task.timeout_seconds
                     )
                 runtime = time.perf_counter() - start
                 manifest = build_artifact_manifest(
@@ -279,6 +279,9 @@ class TaskExecutor:
             text=True,
             timeout=timeout_seconds,
             check=False,
+            # ``None`` keeps today's behaviour (inherit); a dict is a complete
+            # environment built from an allowlist by the caller.
+            env=task.env,
         )
         stdout_path.write_text(completed.stdout, encoding="utf-8")
         stderr_path.write_text(completed.stderr, encoding="utf-8")

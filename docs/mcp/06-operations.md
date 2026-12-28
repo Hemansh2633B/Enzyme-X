@@ -31,7 +31,7 @@ disabled: set …") is informational.
 |---|---|---|
 | `ENZYME_X_MCP_NETWORK_ENABLED` | `false` | registers `web.fetch_metadata`; still needs a grant + `mcp:network` |
 | `ENZYME_X_MCP_ENABLE_WRITE_TOOLS` | `false` | registers write tools (and, as a side effect, compute tools) |
-| `ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS` | `false` | registers the heavy/external-tool surface: DSSP, FreeSASA, HMMER, InterProScan, MMseqs2, Foldseek, NIM inference and design planning (`protein_ops` compute tier; see `../protein-intelligence/agent-operations.md`), plus ML matrix construction, ablations, training plan/execute, locked-test freezing, replay, report export and retrospective active-learning tools (`ml` compute tier; see `../ml/AGENT_OPERATIONS.md`) |
+| `ENZYME_X_MCP_ENABLE_COMPUTE_TOOLS` | `false` | registers the heavy/external-tool surface: DSSP, FreeSASA, HMMER, InterProScan, MMseqs2, Foldseek, NIM inference and design planning (`protein_ops` compute tier; see `../protein-intelligence/agent-operations.md`), ML matrix construction, ablations, training plan/execute, locked-test freezing, replay, report export and retrospective active-learning tools (`ml` compute tier; see `../ml/AGENT_OPERATIONS.md`), and HPC submit/cancel/resume/manifest export (`hpc` compute tier; see `../hpc/AGENT_OPERATIONS.md`) |
 | `ENZYME_X_MCP_DEFAULT_ROLE` | `worker` | role for stdio sessions |
 | `ENZYME_X_MCP_TOOL_TIMEOUT_SECONDS` | `30` | global cap under each tool's own timeout |
 | `ENZYME_X_MCP_MAX_OUTPUT_BYTES` | `128000` | normalised result cap (truncation is reported) |
@@ -54,6 +54,24 @@ disabled: set …") is informational.
 | `ENZYME_X_ML_MIN_SEEDS_FOR_SELECTION` | `3` | seeds required before a selection claim |
 | `ENZYME_X_ML_LOCKED_TEST_ENABLED` | `false` | operator switch for locked-test evaluation (never implied by a request) |
 | `ENZYME_X_ML_OPERATIONS_DIR` | `<data>/artifacts/ml_operations` | ML report/artefact root |
+| `ENZYME_X_HPC_AGENT_REQUIRE_APPROVAL` | `true` | a recorded human approver is required for expensive/GPU/queue submissions |
+| `ENZYME_X_HPC_AGENT_AUTO_APPROVE_CPU_HOURS` | `0.5` | CPU-hours below which a small CPU-only run needs no approver |
+| `ENZYME_X_HPC_AGENT_AUTO_APPROVE_GPU_WORKLOADS` | `false` | let GPU runs skip approval (not advised) |
+| `ENZYME_X_HPC_AGENT_APPROVE_ABOVE_WALLTIME_MINUTES` | `240` | wall-clock minutes that always need approval |
+| `ENZYME_X_HPC_AGENT_APPROVE_ABOVE_STORAGE_GB` | `50` | expected artifacts above which approval is required |
+| `ENZYME_X_HPC_AGENT_APPROVE_QUEUE` | `true` | queue (Slurm) submissions always need approval |
+| `ENZYME_X_HPC_AGENT_REFUSE_MULTI_GPU` | `true` | refuse multi-GPU requests (one task is one GPU) |
+| `ENZYME_X_HPC_AGENT_BUDGET_ENFORCED` | `true` | enforce the budgets below |
+| `ENZYME_X_HPC_AGENT_MAX_JOBS_PER_WINDOW` / `_WINDOW_HOURS` | `20` / `24` | rolling job-count budget |
+| `ENZYME_X_HPC_AGENT_MAX_JOBS_PER_SESSION` | `10` | jobs per research session |
+| `ENZYME_X_HPC_AGENT_MAX_CONCURRENT` | `4` | queued + running jobs from this deployment |
+| `ENZYME_X_HPC_AGENT_MAX_CPU_HOURS` / `_GPU_HOURS` | `96` / `16` | hour budgets inside the window |
+| `ENZYME_X_HPC_AGENT_MAX_WALLTIME_MINUTES` | `720` | per-job wall clock ceiling |
+| `ENZYME_X_HPC_AGENT_MAX_STORAGE_GB` | `200` | recorded + planned artifact storage |
+| `ENZYME_X_HPC_SLURM_PARTITION` / `_ACCOUNT` | empty | Slurm partition/account for submissions |
+| `ENZYME_X_HPC_ENV_ALLOWLIST` | empty | extra environment names a job may inherit (never secrets) |
+| `ENZYME_X_HPC_REMOTE_EXECUTOR` | empty | `<module>:<factory>` returning a remote executor; empty = no remote compute |
+| `ENZYME_X_HPC_OPERATIONS_DIR` | `<data>/hpc/operations` | reproducibility manifest / artifact root |
 | `ENZYME_X_MCP_EXTERNAL_SERVERS` | empty | external allowlist (see 05) |
 
 Live literature tools need their own settings (see `.env.example` and
