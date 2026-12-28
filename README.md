@@ -136,7 +136,7 @@ enzyme-x --help
 | `agents` | agent runtime: Deep Agents + LangGraph + durable SQLite checkpoints (optional) |
 | `agents-openai` / `agents-anthropic` | native provider adapters for the agent runtime (optional) |
 | `deepagents` | Deep Agents exploration engine (heavy: LangChain + provider SDKs) |
-| `mcp` | MCP server exposing the harness tools read-only by default |
+| `mcp` | MCP integration layer: first-party servers (tools/resources/prompts), stdio + authenticated Streamable HTTP |
 | `all` / `full` | everything above **except** `harness`/`deepagents`/`mcp` (kept optional on purpose) |
 | `dev` | pytest, ruff, mypy (development) |
 
@@ -271,6 +271,31 @@ Three engines share one tool registry and one step machine: `deterministic`
 disabled, tool calls are policy-gated, nothing can self-approve). See
 `docs/harness/` for the full reference and the honest capability table.
 
+### MCP integration layer (tools, resources, prompts)
+
+Enzyme-X exposes its canonical services over the Model Context Protocol. Server
+modules are metadata only: each exposure names the service function it calls,
+and the native wrapper and the MCP handler run the same executor, so there is
+no second implementation of any science.
+
+```bash
+pip install "enzyme-x[mcp]"
+
+enzyme-x mcp list                     # seven first-party servers
+enzyme-x mcp doctor                   # SDK, bindings, auth, audit, external servers
+enzyme-x mcp call protein.list --args '{"limit": 5}'
+python -m enzyme_x.mcp protein        # local stdio server (read-only by default)
+```
+
+Seven servers (`literature`, `web`, `protein`, `models`, `ml`, `hpc`,
+`evidence`) expose eleven read-only smoke tools, seven resource templates and
+five prompt templates. Writes, compute and network egress are off by default;
+enabling them needs operator configuration **and** an explicit per-tool grant.
+Remote transport is Streamable HTTP behind bearer-token authentication and
+refuses to start without it. External MCP servers are disabled by default,
+allowlisted, per-tool granted, and everything they return is wrapped as
+untrusted data. See `docs/mcp/`.
+
 ## API
 
 ```bash
@@ -367,6 +392,9 @@ and corpus-scale SQL aggregations for dashboard statistics.
   architecture, tools & policy, engines, checkpoints/resume, MCP, operations).
 - Agent runtime (Milestone 1): `docs/agent-harness/` (runtime architecture,
   model roles & capability-aware routing).
+- MCP integration layer (Milestone 2): `docs/mcp/` (design note, architecture,
+  tools & permissions, resources & prompts, transports & auth, external
+  servers, operations).
 
 ## Contributing
 

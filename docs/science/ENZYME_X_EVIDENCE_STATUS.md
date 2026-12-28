@@ -239,3 +239,31 @@ what any result means.
 Consequence: the §9 headline limitations do not move. No experiment, claim or
 model was produced by the agent runtime; it only prepares bounded model calls
 whose outputs are proposals for EGIR's verification and governance.
+
+## 13. MCP integration layer (Milestone 2, 2026-12-28)
+
+What the tests establish: routing/authorisation/metadata behaviour of the
+registry; that every exposure resolves to a canonical service function and that
+the native and MCP paths return equal results for the same fixture; that
+arguments are validated before any service runs; that role, grant, scope,
+authentication and policy denials are enforced and audited; that rate,
+concurrency, timeout and circuit-breaker guards fire; that outputs are capped
+with explicit truncation metadata; that secrets do not appear in audit records;
+that SSRF targets (loopback, private, link-local, metadata, CGNAT, documentation
+ranges) are refused while public ones pass; that the stdio transport works as a
+real subprocess; and that the HTTP transport answers 401/403/421/200 correctly
+with a static bearer verifier.
+
+What remains unverified, and should not be described as working:
+
+| Area | Status | Why |
+|---|---|---|
+| Live OAuth issuer / JWT verification | unverified | only the static token verifier is exercised; no identity provider was configured |
+| Real external MCP server | unverified | the client is tested against fake sessions and in-memory servers, not a third-party deployment |
+| Scheduler-backed HPC status | unverified | `hpc.jobs` reads local job records only; nothing queries a cluster |
+| Live network fetch | unverified | `web.fetch_metadata` runs through an injected fetcher in tests; no outbound call was made |
+| Scientific completeness of the tool catalogue | not implemented | this milestone ships read-only smoke tools, not domain-complete operations |
+| Write/compute tools | not implemented | authorisation for them exists and is tested with synthetic specs only |
+| Deep Agents ↔ MCP tool wiring | not implemented | the agent harness still runs with no tools by design |
+| Subscription/notification, sampling, elicitation | not implemented | not used by Enzyme-X reasoning |
+
