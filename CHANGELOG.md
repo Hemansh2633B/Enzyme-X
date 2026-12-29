@@ -4,6 +4,27 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — `enzyme-x chat`: an interactive shell over the orchestrator
+
+### Added
+- **`enzyme-x chat`**: a REPL over the *existing* workforce orchestrator and research harness — no
+  new agent engine. Plain English (or `/plan`) produces delegations and runs nothing; `/run`
+  executes only with a named approver, prompting for one and refusing an empty name; `/status`,
+  `/runs`, `/approvals`, `/approve`/`/reject`, `/context`, `/roles`, `/help`.
+  - renders state from the real `WorkforceRun` (tasks + attempts, critique verdict and blocking
+    findings, synthesis claims with class and confidence, limitations, "not done"), never a
+    synthesised result;
+  - one bad turn prints an `Error:`/`Hint:` panel instead of ending the session; `Ctrl-C` cancels
+    the line, `Ctrl-D` leaves;
+  - tab completion for commands and history in `data/chat_history.txt` (no payloads, no secrets);
+  - non-interactive hosts are refused with a hint, and `--objective` / `--approver` give a
+    one-shot mode for scripts and CI.
+
+### Notes
+- Verified here: one-shot plan/execute and the interactive loop through a real PTY on a throwaway
+  SQLite database (offline). An LLM-backed planner was **not** exercised — no provider is
+  configured in this environment; `ENZYME_X_LLM_*` stays advisory-only by design.
+
 ## [Unreleased] — operator experience: live board, live dashboard, actionable failures
 
 ### Added

@@ -1332,6 +1332,140 @@ def serve(
         )
 
 
+class _CliHarness:
+    """The harness surface ``enzyme-x chat`` exposes, wired to the real services."""
+
+    def __init__(self, settings: Settings) -> None:
+        _, self._factory = create_engine_and_sessionmaker(settings)
+
+    def approvals(self) -> dict[str, Any]:
+        from enzyme_x.harness.production import approval_queue
+
+        with self._factory() as session:
+            return approval_queue(session)
+
+    def approve(self, run_id: str, step_key: str, *, actor: str, rationale: str = "") -> Any:
+        with self._factory() as session:
+            return _harness_service(session).approve_step(
+                run_id, step_key, actor=actor, rationale=rationale
+            )
+
+    def reject(self, run_id: str, step_key: str, *, actor: str, rationale: str = "") -> Any:
+        with self._factory() as session:
+            return _harness_service(session).reject_step(
+                run_id, step_key, actor=actor, rationale=rationale
+            )
+
+    def runs(self, limit: int = 10) -> list[Any]:
+        with self._factory() as session:
+            return list(_harness_service(session).list_runs(limit=limit))
+
+
+@app.command("chat")
+def chat_command(
+    objective: str | None = typer.Option(
+        None,
+        "--objective",
+        help="One-shot: plan this objective and exit (works without a terminal).",
+    ),
+    approver: str | None = typer.Option(
+        None, "--approver", help="Named human; with --objective, executes the plan."
+    ),
+    protein: str | None = typer.Option(None, "--protein", help="Protein identifier for context."),
+    dataset: str | None = typer.Option(None, "--dataset", help="Dataset version id for context."),
+    workload: str | None = typer.Option(None, "--workload", help="Registered HPC workload."),
+    target: str | None = typer.Option(None, "--target", help="Endpoint or target key."),
+    items: int = typer.Option(10, "--items", help="How many items a retrieval role may return."),
+) -> None:
+    """Interactive shell: say what you want, get a plan, approve it, watch it run.
+
+    The same orchestrator as `enzyme-x workforce`, with the same rules: plain text only produces a
+    plan, `/run` needs a named approver, and approvals of harness steps stay human decisions.
+    """
+    import shlex
+
+    from enzyme_x.cli.shell import HELP_ROWS, Context, History, Shell, install_readline
+
+    settings = _settings()
+    shell = Shell(
+        _workforce_service(),
+        _CliHarness(settings),
+        console,
+        context=Context(
+            protein=protein, dataset=dataset, workload=workload, target=target, items=items
+        ),
+        actor=approver,
+    )
+
+    if objective:
+        for renderable in shell.dispatch(objective).renderables:
+            console.print(renderable)
+        if approver:
+            for renderable in shell.dispatch(
+                f"/run --approver {shlex.quote(approver)}"
+            ).renderables:
+                console.print(renderable)
+        else:
+            console.print("[dim]plan only — add --approver <your-name> to execute it[/dim]")
+        return
+
+    if not sys.stdin.isatty():
+        _fail(
+            "the chat shell needs an interactive terminal",
+            hint=(
+                'use one-shot mode instead: enzyme-x chat --objective "<what you want to know>" '
+                "[--approver <you>]"
+            ),
+            code=3,
+        )
+
+    console.print(shell.banner())
+    history = History(settings.data_dir / "chat_history.txt")
+    install_readline(history, [row[0].split(" ")[0] for row in HELP_ROWS if row[0].startswith("/")])
+    while True:
+        try:
+            line = input(shell.prompt_label())
+        except EOFError:
+            console.print("[dim]bye[/dim]")
+            return
+        except KeyboardInterrupt:
+            console.print("[dim](Ctrl-D or /quit leaves)[/dim]")
+            continue
+        history.add(line)
+        reply = shell.dispatch(line)
+        for renderable in reply.renderables:
+            console.print(renderable)
+        if reply.needs_actor:
+            # Plain input, no Rich styles: a styled prompt left the terminal in dim mode and every
+            # later panel rendered faded. A slash command here is treated as a command, so typing
+            # "/help" at the approval prompt does what the user meant.
+            try:
+                who = input("Approver (your name, recorded on the decision): ").strip()
+                if who.startswith("/"):
+                    for renderable in shell.dispatch(who).renderables:
+                        console.print(renderable)
+                    continue
+            except EOFError:
+                console.print("[dim]cancelled; nothing ran[/dim]")
+                return
+            except KeyboardInterrupt:
+                console.print("[dim]cancelled; nothing ran[/dim]")
+                continue
+            if not who:
+                console.print(
+                    "[red]an approver name is required — nothing ran. "
+                    "Decisions carry the name of an accountable human.[/red]"
+                )
+                continue
+            quoted = shlex.quote(who)
+            reply = shell.dispatch(f"{reply.needs_actor} --approver {quoted} --actor {quoted}")
+            for renderable in reply.renderables:
+                console.print(renderable)
+        if reply.stop:
+            console.print("[dim]bye[/dim]")
+            return
+
+
 def run_cli() -> None:
     """Entrypoint used by the ``enzyme-x`` console script.
 

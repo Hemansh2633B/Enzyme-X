@@ -90,7 +90,61 @@ enzyme-x harness demo --no-report
 `smoke` writes a report you can paste into a review. It states what it could **not** verify on this
 host (GPU, provider engines) instead of skipping silently.
 
-### 5. Watch a run in the terminal
+### 5. Talk to the orchestrator (`enzyme-x chat`)
+
+A small shell over the same orchestrator the CLI calls: say what you want in plain English and it
+plans; executing needs a named human.
+
+```bash
+enzyme-x chat
+```
+
+```
+╭─ Enzyme-X chat v1.0.0rc1 ─────────────────────────────────────────╮
+│ orchestrator: workforce (8 roles) + research harness               │
+│ types /help for commands · Ctrl-D leaves · nothing executes        │
+│ without /run and a named approver                                  │
+╰────────────────────────────────────────────────────────────────────╯
+❯ [no approver yet] which PETase variants deserve the next assay?
+╭─ Plan wf-1a57135d1cab ────────────────────────────────────────────╮
+│ Task            Role                    Output schema              │
+│ t1-literature   literature_scientist    LiteratureMapPayload       │
+│ t2-evidence     evidence_curator        EvidenceReviewPayload      │
+│ t9-audit        reproducibility_auditor CritiquePayload            │
+│ skipped: protein_scientist: no protein identifier was supplied ... │
+│ plan only — nothing has run. /run executes it once a human approves│
+╰────────────────────────────────────────────────────────────────────╯
+❯ [no approver yet] /run
+Approver (your name, recorded on the decision): Ada Lovelace
+╭─ Run status ──────────────────────────────────────────────────────╮
+│ wf-8def6db0f606  completed                                        │
+│ critique: pass_with_findings · nothing blocking                   │
+│ a synthesis is a hypothesis graded by its evidence — not a result │
+╰────────────────────────────────────────────────────────────────────╯
+```
+
+| In the shell | What it does |
+|---|---|
+| `<plain text>` or `/plan <text>` | turns the objective into delegations; **runs nothing** |
+| `/run` | executes the pending plan; asks for an approver if none is set |
+| `/status [run]`, `/runs` | state, tasks, critique verdict, synthesis claims, limitations |
+| `/approvals`, `/approve <run> <step>`, `/reject …` | the harness queue; decisions still name a human |
+| `/context <key> <value>` (`protein`, `dataset`, `workload`, `target`) | supplies the ids that would otherwise make a specialist be skipped |
+| `/roles`, `/help`, `/clear`, `/quit` | the roster, the command list, reset, leave |
+
+Tab completes commands; history is kept in `data/chat_history.txt`. It needs a terminal, so scripts
+use one-shot mode instead:
+
+```bash
+enzyme-x chat --objective "Map the evidence for PETase kinetics"                # plan only
+enzyme-x chat --objective "…" --approver "Ada Lovelace"                        # plan + execute
+```
+
+No API key is needed: the deterministic engine plans and executes offline, and each specialist whose
+input is missing is listed as *skipped*, not silently dropped. `ENZYME_X_LLM_BASE_URL` /
+`ENZYME_X_LLM_MODEL` enable an advisory LLM planner; verification stays deterministic.
+
+#### Watching a run in the terminal
 
 ```bash
 enzyme-x harness tui                  # live board: readiness, runs, approvals, provenance
