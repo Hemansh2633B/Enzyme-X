@@ -31,7 +31,8 @@ experiments in `docs/science/REPRESENTATION_EXPERIMENTS.md`.
 
 ## Quickstart — clone to a live dashboard in about 5 minutes
 
-The core path needs **Python ≥ 3.11 and `git`** only: no GPU, no API key, no network. Node ≥ 20 is
+The core path needs **Python ≥ 3.11 and `git`** only — no GPU, no API key and no external data
+service. (Step 1 needs the package index; steps 2–6 run offline against SQLite.) Node ≥ 20 is
 needed for the dashboard in step 6. Optional extras (`protein`, `structure`, `prediction`, …) are
 listed under [Installation profiles](#installation-profiles-extras) and are not required here.
 
