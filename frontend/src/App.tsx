@@ -3,6 +3,7 @@ import { apiGet, apiPost, asItems, asTotal, fileToBase64, fmt, qs } from "./api"
 import {
   BarChart, ComponentBars, ComputationalBadge, ErrorBox, Kv, Loading, Pager, StatCard, StatusBadge,
 } from "./components";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { useFetch } from "./useApi";
 
 const GraphExplorer = lazy(() => import("./GraphExplorer"));
@@ -68,6 +69,7 @@ export default function App() {
         ))}
       </nav>
       <main role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        <ErrorBoundary pane={`The ${TABS.find(([id]) => id === tab)?.[1] ?? tab} pane`} key={tab}>
         {tab === "operations" && (
           <Suspense fallback={<Loading label="Loading the operations board…" />}>
             <OperationsView />
@@ -96,9 +98,11 @@ export default function App() {
             <ModelsHpcView />
           </Suspense>
         )}
+        </ErrorBoundary>
       </main>
       <footer style={{ padding: "0 20px 24px 20px" }} className="mut">
-        Enzyme-X dashboard · All statistics are computed live from the relational database.
+        Enzyme-X dashboard · Press <kbd>←</kbd>/<kbd>→</kbd> to move between panes. All statistics
+        are computed live from the relational database.
         Predictions are computational estimates, never experimental measurements. Graph centrality
         reflects research attention, not biological importance.
       </footer>

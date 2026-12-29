@@ -129,9 +129,22 @@ def main_callback(
     configure_logging(log_level)
 
 
-def _fail(message: str) -> None:
+def _debug_enabled() -> bool:
+    """True when the operator asked for tracebacks (``ENZYME_X_DEBUG`` or DEBUG logging)."""
+
+    import os
+
+    value = os.environ.get("ENZYME_X_DEBUG", "")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _fail(message: str, *, hint: str | None = None, code: int = 1) -> None:
+    """Report a failure a human can act on: what went wrong, then what to do about it."""
+
     typer.echo(f"Error: {message}", err=True)
-    raise typer.Exit(code=1)
+    if hint:
+        typer.echo(f"Hint:  {hint}", err=True)
+    raise typer.Exit(code=code)
 
 
 def _settings() -> Settings:
@@ -1293,17 +1306,71 @@ def serve(
     port: int = typer.Option(8000, "--port"),
 ) -> None:
     """Run the FastAPI server (uvicorn)."""
+    import socket
+
     import uvicorn
 
-    uvicorn.run("enzyme_x.api.main:app", host=host, port=port, reload=False)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if probe.connect_ex((host if host != "0.0.0.0" else "127.0.0.1", port)) == 0:  # noqa: S104
+            _fail(
+                f"port {port} on {host} is already in use",
+                hint=(
+                    "stop the other process, or pick another port: "
+                    f"enzyme-x serve --port {port + 1}"
+                ),
+                code=3,
+            )
+    console.print(f"Enzyme-X API on http://{host}:{port}  (dashboard: make frontend)")
+    try:
+        uvicorn.run("enzyme_x.api.main:app", host=host, port=port, reload=False)
+    except OSError as exc:
+        _fail(
+            f"the API server could not start: {exc}",
+            hint="is the port taken, or is this host/port pair allowed by your network policy?",
+            code=3,
+        )
 
 
 def run_cli() -> None:
-    """Entrypoint used by the ``enzyme-x`` console script."""
+    """Entrypoint used by the ``enzyme-x`` console script.
+
+    Failure policy, in order: an ``EnzymeXError`` prints its message and hint and exits with the
+    class's code; ``Ctrl-C`` exits 130 without a traceback; anything else prints a short
+    "unexpected error" line and *only* shows the traceback when ``ENZYME_X_DEBUG=1`` (or
+    ``--log-level DEBUG``), so a crash never dumps internals at a new user by default.
+    """
+
+    import os
+
+    debug = _debug_enabled() or os.environ.get("ENZYME_X_LOG_LEVEL", "").upper() == "DEBUG"
     try:
         app()
+    except typer.Exit:
+        raise
+    except (typer.Abort, KeyboardInterrupt):
+        typer.echo("Cancelled.", err=True)
+        raise typer.Exit(code=130) from None
     except EnzymeXError as exc:
-        typer.echo(f"Error: {exc}", err=True)
+        payload = exc.error_payload()
+        typer.echo(f"Error: {payload['message']}", err=True)
+        if payload.get("hint"):
+            typer.echo(f"Hint:  {payload['hint']}", err=True)
+        if debug:
+            typer.echo(f"Code:  {payload['code']}", err=True)
+        raise typer.Exit(code=int(payload.get("exit_code") or 1)) from exc
+    except Exception as exc:  # noqa: BLE001 - the last line of defence for a CLI
+        if debug:
+            raise
+        typer.echo(
+            f"Error: unexpected {type(exc).__name__}: {str(exc).strip().splitlines()[0][:300]}",
+            err=True,
+        )
+        typer.echo(
+            "Hint:  re-run with ENZYME_X_DEBUG=1 for the traceback, then report it with "
+            "`enzyme-x doctor --json` attached.",
+            err=True,
+        )
         raise typer.Exit(code=1) from exc
 
 
@@ -5392,6 +5459,11 @@ def harness_tui(
     once: bool = typer.Option(
         False, "--once", help="Render one frame and exit (no live loop, no cursor tricks)."
     ),
+    layout: str = typer.Option(
+        "auto",
+        "--layout",
+        help="Placement of runs/approvals: auto (wide terminals get two columns), wide or stack.",
+    ),
 ) -> None:
     """Live terminal board: readiness, runs, approvals and provenance.
 
@@ -5404,12 +5476,25 @@ def harness_tui(
 
     from enzyme_x.harness.tui import HarnessTui, TuiState
 
+    if layout not in {"auto", "wide", "stack"}:
+        _fail(
+            f"unknown layout {layout!r}",
+            hint="use --layout auto, --layout wide or --layout stack",
+            code=2,
+        )
     settings = _settings()
     _, factory = _session_factory()
     board = HarnessTui(
         factory,
         settings,
-        state=TuiState(run_id=run_id, session_id=session_id, limit=limit, interval=interval),
+        state=TuiState(
+            run_id=run_id,
+            session_id=session_id,
+            limit=limit,
+            interval=interval,
+            layout=layout,
+            watch=not once,
+        ),
     )
     if once or not sys.stdout.isatty():
         console.print(board.render())

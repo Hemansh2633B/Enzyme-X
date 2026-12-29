@@ -4,6 +4,37 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — operator experience: live board, live dashboard, actionable failures
+
+### Added
+- **TUI v2** (`enzyme-x harness tui`): a headline strip (runs · steps · tool calls · approvals ·
+  awaiting · failed · checks), progress bars for the focused run, relative ages for approvals and
+  timeline events, and runs/approvals side by side on wide terminals
+  (`--layout auto|wide|stack`). Every query is isolated, so a broken section becomes a named
+  "Sections that failed" panel with a fix instead of a traceback. Still read-only: decisions stay
+  in `harness approve|reject`.
+- **Live dashboard panes**: `useLive` polls the Operations (10 s) and Research Harness (5 s)
+  panes with a freshness dot, manual refresh, pause/resume and a 2–30 s interval picker. A failed
+  refresh keeps the last good payload behind a stale-data banner ("showing data from 2m ago")
+  instead of blanking the board.
+- **`ErrorBoundary`** per pane (and around the app): one pane failing to render no longer blanks
+  the other eleven; the message says it is a UI bug and points at the console.
+- **Actionable failures end to end**:
+  - `EnzymeXError` carries `code`, `hint` and `exit_code` (`2` invalid request, `3` precondition or
+    upstream, `4` not found, `1` otherwise; `130` on Ctrl-C). `run_cli()` prints `Error:` then
+    `Hint:`, and only prints a traceback with `ENZYME_X_DEBUG=1`.
+  - The API returns one error shape — `{detail, code, hint, request_id}` — for `EnzymeXError`
+    (mapped to 404/422/503), validation errors (naming the bad fields), HTTP errors and unexpected
+    exceptions (500, internals kept in the log).  `X-Request-ID` is echoed for support.
+  - `enzyme-x serve` refuses a busy port with a hint instead of a uvicorn traceback.
+- **README quickstart**: clone → install → init → doctor → smoke → demo → TUI → API + dashboard,
+  each step with its real expected output, plus an exit-code table and a troubleshooting table.
+
+### Notes
+- The dashboard is type-checked and built (`make frontend`) and its API contracts are exercised by
+  tests; rendering in a browser was **not** verified here (no browser in this environment), and no
+  Vercel deployment was performed.
+
 ## [Unreleased] — WP3 gate + WP8 honesty pass
 
 ### Added
