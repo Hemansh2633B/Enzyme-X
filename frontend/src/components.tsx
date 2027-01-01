@@ -1,14 +1,183 @@
 import type { ReactNode } from "react";
-import { fmt } from "./api";
+import { ApiError, errorKind, fmt } from "./api";
 
-export function ErrorBox({ message }: { message: string }) {
+const NETWORK_HINT =
+  "The dashboard reads everything from the Enzyme-X API. Start it with `enzyme-x serve`, then " +
+  "reload. If it is already running, check that /api is reachable from this origin.";
+
+/**
+ * A failure the operator can act on: what broke, the server's own remediation hint when there is
+ * one, and a retry that does not reload the page. Never prints a stack trace — the server keeps
+ * that in its log and links it with the request id.
+ */
+export function ErrorBox({
+  message,
+  error,
+  hint,
+  onRetry,
+  compact = false,
+}: {
+  message: string;
+  error?: unknown;
+  hint?: string | null;
+  onRetry?: () => void;
+  compact?: boolean;
+}) {
+  const kind = errorKind(error);
+  const advice =
+    hint ??
+    (error instanceof ApiError ? error.hint : null) ??
+    (kind === "Network" || kind === "Server error" ? NETWORK_HINT : null);
+  const requestId = error instanceof ApiError ? error.requestId : null;
   return (
-    <div className="error-box" role="alert">
-      <strong>Request failed.</strong> {message}
-      <div className="mut" style={{ marginTop: 4 }}>
-        The dashboard reads everything from the Enzyme-X API. Make sure the backend is running
-        (uvicorn enzyme_x.api.main:app) and reachable at /api.
+    <div className={compact ? "error-box compact" : "error-box"} role="alert">
+      <div className="error-head">
+        <span className="badge bad">{kind}</span>
+        <strong>Request failed.</strong>
+        {onRetry ? (
+          <button type="button" className="btn secondary small" onClick={onRetry}>
+            Retry
+          </button>
+        ) : null}
       </div>
+      <div className="mono error-message">{message}</div>
+      {advice ? <div className="error-hint">{advice}</div> : null}
+      {requestId ? <div className="mut mono">request {requestId}</div> : null}
+    </div>
+  );
+}
+
+/** Says the payload on screen is older than the poll interval — without hiding it. */
+export function StaleBanner({
+  ageSeconds,
+  error,
+  onRetry,
+}: {
+  ageSeconds: number;
+  error?: string | null;
+  onRetry?: () => void;
+}) {
+  const minutes = Math.floor(ageSeconds / 60);
+  const age = minutes >= 1 ? `${minutes}m ${ageSeconds % 60}s` : `${ageSeconds}s`;
+  return (
+    <div className="stale-banner" role="status">
+      <span className="dot warn" aria-hidden="true" />
+      <span>
+        Showing data from {age} ago{error ? " — the last refresh failed" : ""}. Numbers below are
+        real, just not current.
+      </span>
+      {onRetry ? (
+        <button type="button" className="btn secondary small" onClick={onRetry}>
+          Refresh now
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+const INTERVALS = [
+  { ms: 2_000, label: "2 s" },
+  { ms: 5_000, label: "5 s" },
+  { ms: 10_000, label: "10 s" },
+  { ms: 30_000, label: "30 s" },
+  { ms: 0, label: "off" },
+];
+
+/**
+ * The header of a live board: freshness, a manual refresh, a pause, and the poll interval.
+ * Pausing is deliberate — an operator comparing two frames should be able to freeze one.
+ */
+export function LiveBar({
+  ageSeconds,
+  loading,
+  error,
+  paused,
+  intervalMs,
+  onPause,
+  onInterval,
+  onRefresh,
+  label = "live",
+}: {
+  ageSeconds: number;
+  loading?: boolean;
+  error?: string | null;
+  paused: boolean;
+  intervalMs: number;
+  onPause: (paused: boolean) => void;
+  onInterval: (intervalMs: number) => void;
+  onRefresh: () => void;
+  label?: string;
+}) {
+  const tone = error ? "bad" : paused || intervalMs <= 0 ? "idle" : ageSeconds * 1000 > intervalMs * 2 ? "warn" : "ok";
+  const age = ageSeconds < 1 ? "just now" : ageSeconds < 60 ? `${ageSeconds}s ago` : `${Math.floor(ageSeconds / 60)}m ago`;
+  return (
+    <div className="live-bar" role="group" aria-label="Auto-refresh controls">
+      <span className={`dot ${tone}`} aria-hidden="true" />
+      <span className="live-label">
+        {paused || intervalMs <= 0 ? "paused" : label}
+        <span className="mut"> · updated {age}</span>
+      </span>
+      {loading ? <span className="mut small">refreshing…</span> : null}
+      <span className="spacer" />
+      <button type="button" className="btn secondary small" onClick={onRefresh} disabled={loading}>
+        {loading ? "Refreshing…" : "Refresh"}
+      </button>
+      <button
+        type="button"
+        className="btn secondary small"
+        onClick={() => onPause(!(paused || intervalMs <= 0))}
+        aria-pressed={paused || intervalMs <= 0}
+      >
+        {paused || intervalMs <= 0 ? "Resume" : "Pause"}
+      </button>
+      <label className="inline-field small">
+        every
+        <select
+          value={intervalMs}
+          onChange={(event) => {
+            const next = Number(event.target.value);
+            onInterval(next);
+            if (next > 0) onPause(false);
+          }}
+          aria-label="Refresh interval"
+        >
+          {INTERVALS.map((option) => (
+            <option key={option.ms} value={option.ms}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
+/** An empty panel that names the command which fills it, instead of a bare "no data". */
+export function EmptyState({
+  title,
+  children,
+  command,
+}: {
+  title: string;
+  children?: ReactNode;
+  command?: string;
+}) {
+  return (
+    <div className="empty-state">
+      <div className="empty-title">{title}</div>
+      {children ? <div className="mut">{children}</div> : null}
+      {command ? <code className="empty-command">{command}</code> : null}
+    </div>
+  );
+}
+
+/** A placeholder that shows the layout while the first payload is in flight. */
+export function Skeleton({ lines = 3 }: { lines?: number }) {
+  return (
+    <div className="skeleton" aria-hidden="true">
+      {Array.from({ length: lines }, (_, index) => (
+        <span key={index} className="skeleton-line" style={{ width: `${90 - index * 12}%` }} />
+      ))}
     </div>
   );
 }

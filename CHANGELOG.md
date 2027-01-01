@@ -4,6 +4,162 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — `enzyme-x chat`: an interactive shell over the orchestrator
+
+### Added
+- **`enzyme-x chat`**: a REPL over the *existing* workforce orchestrator and research harness — no
+  new agent engine. Plain English (or `/plan`) produces delegations and runs nothing; `/run`
+  executes only with a named approver, prompting for one and refusing an empty name; `/status`,
+  `/runs`, `/approvals`, `/approve`/`/reject`, `/context`, `/roles`, `/help`.
+  - renders state from the real `WorkforceRun` (tasks + attempts, critique verdict and blocking
+    findings, synthesis claims with class and confidence, limitations, "not done"), never a
+    synthesised result;
+  - one bad turn prints an `Error:`/`Hint:` panel instead of ending the session; `Ctrl-C` cancels
+    the line, `Ctrl-D` leaves;
+  - tab completion for commands and history in `data/chat_history.txt` (no payloads, no secrets);
+  - non-interactive hosts are refused with a hint, and `--objective` / `--approver` give a
+    one-shot mode for scripts and CI.
+
+### Notes
+- Verified here: one-shot plan/execute and the interactive loop through a real PTY on a throwaway
+  SQLite database (offline). An LLM-backed planner was **not** exercised — no provider is
+  configured in this environment; `ENZYME_X_LLM_*` stays advisory-only by design.
+
+## [Unreleased] — operator experience: live board, live dashboard, actionable failures
+
+### Added
+- **TUI v2** (`enzyme-x harness tui`): a headline strip (runs · steps · tool calls · approvals ·
+  awaiting · failed · checks), progress bars for the focused run, relative ages for approvals and
+  timeline events, and runs/approvals side by side on wide terminals
+  (`--layout auto|wide|stack`). Every query is isolated, so a broken section becomes a named
+  "Sections that failed" panel with a fix instead of a traceback. Still read-only: decisions stay
+  in `harness approve|reject`.
+- **Live dashboard panes**: `useLive` polls the Operations (10 s) and Research Harness (5 s)
+  panes with a freshness dot, manual refresh, pause/resume and a 2–30 s interval picker. A failed
+  refresh keeps the last good payload behind a stale-data banner ("showing data from 2m ago")
+  instead of blanking the board.
+- **`ErrorBoundary`** per pane (and around the app): one pane failing to render no longer blanks
+  the other eleven; the message says it is a UI bug and points at the console.
+- **Actionable failures end to end**:
+  - `EnzymeXError` carries `code`, `hint` and `exit_code` (`2` invalid request, `3` precondition or
+    upstream, `4` not found, `1` otherwise; `130` on Ctrl-C). `run_cli()` prints `Error:` then
+    `Hint:`, and only prints a traceback with `ENZYME_X_DEBUG=1`.
+  - The API returns one error shape — `{detail, code, hint, request_id}` — for `EnzymeXError`
+    (mapped to 404/422/503), validation errors (naming the bad fields), HTTP errors and unexpected
+    exceptions (500, internals kept in the log).  `X-Request-ID` is echoed for support.
+  - `enzyme-x serve` refuses a busy port with a hint instead of a uvicorn traceback.
+- **README quickstart**: clone → install → init → doctor → smoke → demo → TUI → API + dashboard,
+  each step with its real expected output, plus an exit-code table and a troubleshooting table.
+
+### Notes
+- The dashboard is type-checked and built (`make frontend`) and its API contracts are exercised by
+  tests; rendering in a browser was **not** verified here (no browser in this environment), and no
+  Vercel deployment was performed.
+
+## [Unreleased] — WP3 gate + WP8 honesty pass
+
+### Added
+- **T2 feasibility gate** (`prediction.data.feasibility`, `enzyme-x prediction data variant-audit`):
+  groups proteins into identity families, counts variants per parent and publications spanned, and
+  returns `feasible | infeasible | insufficient_data` under a fixed rule. Identity 0.999 means "same
+  protein", so a single-residue mutant counts as a variant (tested). Real decision blocked: no
+  sequences in this checkout.
+- `docs/science/WP3_WP4_BLOCKED.md`, `WP6_WP7_BLOCKED.md`, `NEXT_EXPERIMENTS.md` (cheap-first,
+  then server-scale, then the five highest-value HPC experiments, then wet-lab-only items).
+- `ENZYME_X_EVIDENCE_STATUS.md` §15: the WP1–WP8 status table with evidence links, and the one new
+  interpretive statement (sensitivity is design-limited at 41 proteins × 1280 dims).
+
+### Notes
+- WP6 claim-extraction template/scorer and WP7 `discover` were **not** shipped; both are listed as
+  the next concrete steps with their preconditions, rather than shipped as shells that can only fail.
+
+## [Unreleased] — WP5 statistics and controls
+
+### Added
+- **`prediction.evaluation.controls`** + `enzyme-x prediction controls`: within-block Spearman /
+  Kendall / top-k hit rate / NDCG@k with MAE/RMSE on the named transform (pooled R² is not a
+  headline metric), cluster bootstrap CIs (proteins, not rows), a grouped label-permutation test,
+  five baselines (publication mean, leave-one-out cluster mean, nearest neighbour by
+  similarity, global mean, shuffled labels), a grouped simulation with a planted signal, positive
+  and negative controls, a width-sensitivity sweep and a simulated power analysis. Protocol:
+  `docs/science/PROTOCOL_statistics_controls.md`; report: `docs/science/WP5_STATISTICS_REPORT.md`.
+- **Executed result (synthetic, seed 42):** positive control passes (within-block ρ = 0.330,
+  permutation p = 0.00498) and the negative control passes (ρ = 0.093, R² = −0.033, p = 0.0995) —
+  but only at small feature width. Recovery falls to ρ = −0.163 at 1280 dimensions with 41
+  proteins, i.e. at the shape of the real corpus. Power to detect ρ = 0.3 at 80 % needs ≈90
+  proteins at a width where the pipeline has power.
+
+## [Unreleased] — WP2 endpoint recovery
+
+### Added
+- **`enzyme-x prediction data endpoint-audit`** (`prediction.data.endpoint_audit`): per endpoint
+  string → records, proteins, publications, unit dimension, convertibility, current mapping/reason,
+  and an *advisory* proposal with the requirement to satisfy. Ran on an empty database it reports
+  zero records instead of an empty pass; on a synthetic corpus modelled on the four discarded PAZy
+  classes it produces the recovery table (`docs/science/WP2_ENDPOINT_RECOVERY_REPORT.md`).
+- **Named unit dimensions** (`prediction.data.units.classify`): `µmol/mL` now converts to mM
+  (1.0); `mmol/mol enzyme`, `mg TAeq h^-1 mg enzyme^-1` and bare `mg` are classified as
+  `molar_per_enzyme_amount`, `mass_rate_per_enzyme_mass` and `mass_unspecified` and refused with
+  `non_convertible_unit:<unit>` — named, never converted into a concentration.
+- **New governed target `aromatic_release_total`** (TPA + MHET sum, canonical mM) for endpoints that
+  *state* a sum; `melting_temperature` and `optimal_temperature` registered but **disabled** pending
+  the real endpoint audit; `pet_mass_loss` gains `weight_loss`/`conversion %` aliases. Nothing is
+  merged into `tpa_release`/`mhet_release`; a bare "TPA and MHET …" endpoint stays ambiguous.
+- **`prediction.data.relative_activity`**: value / reference value per publication+assay+condition
+  block, reference resolved by sequence identity (never by name), with named refusals
+  (`no_reference_in_block`, `ambiguous_reference_value`, `zero_reference_value`). The reference list
+  is configuration (`ENZYME_X_RELATIVE_ACTIVITY_REFERENCES`) and ships empty.
+- Protocol: `docs/science/PROTOCOL_endpoint_recovery.md`.
+
+### Changed
+- `scripts/multimodal_ablation.py` evaluates **enabled** targets only (disabled ones are registered
+  for the audit and would fail a build by design).
+
+## [Unreleased] — WP1 reproducibility
+
+### Added
+- **Versioned dataset bundles** (`enzyme_x.reproducibility.artifacts`, `enzyme-x prediction data
+  export-artifacts|verify-artifacts`, `make repro-artifacts`): `dataset.npz` (float/int/unicode
+  arrays only, `allow_pickle=False`), `observations.parquet` (CSV fallback, declared in the
+  manifest), `manifest.json` with sha256 for every file, and a Gebru-style `datasheet.md` whose
+  first line marks synthetic bundles. Verified: round trip, checksum tamper detection, pickle
+  refusal. Protocol: `docs/science/PROTOCOL_reproducibility_artifacts.md`.
+- **Embedding-model revision pinning** (`configs/model_pins.json`,
+  `enzyme_x.protein_intelligence.embeddings.pinning`, `enzyme-x models pins|pin`): `latest`/branch
+  names are rejected as pins, an unpinned run carries a limitation string, and
+  `ENZYME_X_PROTEIN_REQUIRE_PINNED_REVISION=1` makes a strict config refuse to embed. The three
+  ESM-2 pins ship as `null` (no hub access here) — deliberately empty rather than invented.
+- **UniProt failure triage** (`enzyme-x sources uniprot-diagnose <accession>`): three fixed probes,
+  verdicts `reachable|upstream_5xx|rate_limited|request_rejected|invalid_accession|blocked_network|
+  inconclusive`, and paste-ready `curl` commands. Run here it reported `blocked_network` — a local
+  egress block, explicitly *not* evidence about UniProt.
+
+### Notes
+- Report: `docs/science/WP1_REPRODUCIBILITY_REPORT.md` (what ran, what is blocked, no new claims).
+- Deps: `artifacts` extra (`pyarrow`) is optional; without it the table is CSV and the manifest says so.
+
+## [Unreleased] — `enzyme-x smoke`
+
+### Added
+- **`enzyme-x smoke`** (`src/enzyme_x/smoke.py`, `make smoke`). One command proves an installation
+  works and prints a report that can be quoted in a review: schema from an empty database, an EGIR
+  research session, a governed harness run, its Markdown report (checksums and the non-claim
+  paragraph), one rendered board frame, the API (`/health/ready`, harness health, `/metrics`), the
+  policy hash chain, the tool registry and the CLI — all in a throw-away data directory, so it never
+  touches an operator's data. `--json` for machines, `--out FILE` to keep the text, `--keep DIR` to
+  inspect the sandbox. Exit code is non-zero when a check fails.
+- The report states the hardware honestly: on a box without a GPU it prints
+  `GPU not verified on this host — do not quote this report as a GPU result (…)` rather than
+  omitting the line, so a CPU smoke run can never be read as a T4 result.
+- `kaggle/t4x2_full_test.sh` now writes `smoke-report.txt` into the evidence bundle, and the script
+  reports which optional engines (`langgraph`, sqlite checkpointer, `mcp`) are actually installed
+  before the suites run.
+
+### Changed
+- The LangGraph engine records a limitation (`langgraph-checkpoint-sqlite` missing → in-memory
+  checkpoints, not resumable) instead of silently downgrading; the durability test skips with that
+  reason instead of failing on a host that ships `langgraph` without the plugin (as Kaggle does).
+
 ## [Unreleased] — Packaging, terminal board, documentation map
 
 ### Added

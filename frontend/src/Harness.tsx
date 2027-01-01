@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apiGet, apiPost, fmt, qs } from "./api";
-import { ErrorBox, Kv, Loading, StatCard } from "./components";
+import { ErrorBox, Kv, LiveBar, Loading, StaleBanner, StatCard } from "./components";
 import { useFetch } from "./useApi";
+import { useLive } from "./useLive";
 
 /*
  * Research Harness: the operator's view of a governed agent session.
@@ -283,15 +284,18 @@ export default function HarnessView() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const health = useFetch<HarnessHealth>("/api/v1/harness/health");
+  // Readiness, the approval queue and the run list are the three things that change while a run
+  // executes, so they poll. The rest is read on demand.
+  const health = useLive<HarnessHealth>("/api/v1/harness/health", [], { intervalMs: 5_000 });
   const models = useFetch<ModelCatalogue>("/api/v1/harness/models");
-  const approvals = useFetch<ApprovalQueue>("/api/v1/harness/approvals");
+  const approvals = useLive<ApprovalQueue>("/api/v1/harness/approvals", [], { intervalMs: 5_000 });
   const mcp = useFetch<{ available: boolean; servers: McpServer[]; count: number; notes: string[] }>(
     "/api/v1/harness/mcp/servers",
   );
-  const runs = useFetch<HarnessRun[]>(
+  const runs = useLive<HarnessRun[]>(
     `/api/v1/harness/runs${qs({ limit: 25, session_id: sessionFilter || undefined })}`,
     [sessionFilter],
+    { intervalMs: 5_000 },
   );
   const hpc = useFetch<{ jobs: HpcJob[]; count: number; by_status?: Record<string, number> }>(
     "/api/v1/hpc/jobs?limit=10",
@@ -380,7 +384,22 @@ export default function HarnessView() {
         </div>
       </div>
 
-      {health.error ? <ErrorBox message={health.error} /> : null}
+      <LiveBar
+        ageSeconds={health.ageSeconds}
+        loading={health.loading}
+        error={health.error}
+        paused={health.paused}
+        intervalMs={health.intervalMs}
+        onPause={health.setPaused}
+        onInterval={health.setIntervalMs}
+        onRefresh={refreshAll}
+        label="live · harness"
+      />
+
+      {health.error && health.data ? (
+        <StaleBanner ageSeconds={health.ageSeconds} error={health.error} onRetry={health.refresh} />
+      ) : null}
+      {health.error ? <ErrorBox message={health.error} error={health.error} onRetry={health.refresh} /> : null}
       {actionError ? <ErrorBox message={actionError} /> : null}
 
       <div className="panel">

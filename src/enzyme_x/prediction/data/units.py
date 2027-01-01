@@ -5,6 +5,10 @@ Original values/units are always preserved upstream; this layer only
 
 - Conversions exist only within a physical dimension.
 - Unknown units are rejected (`unknown_unit`) — never inferred.
+- *Classified but non-convertible* units are named (`non_convertible_unit`) and carry their
+  dimension: rate-type and per-enzyme-quantity units are real measurements, they are simply not
+  concentrations. Naming the dimension is what lets the endpoint audit say "this is a rate"
+  instead of "unknown" (WP2).
 - Dimension mismatches are rejected (`dimension_mismatch`).
 - Percent-as-fraction conversion requires 0 <= value <= 1.
 - Canonical units: percent, mM (molar concentration), hours (time),
@@ -50,6 +54,9 @@ _CONVERSIONS: dict[str, tuple[str, float, str]] = {
     "mol/l": ("molar_concentration", 1000.0, "molar_to_millimolar"),
     "mmol/l": ("molar_concentration", 1.0, "identity"),
     "umol/l": ("molar_concentration", 0.001, "micromolar_to_millimolar"),
+    # Exact string seen as `unknown_unit:µmol/mL` in the tpa_release build
+    # (TPA_DATASET_FORENSICS §2.1): µmol/mL is µmol per millilitre = mmol per litre = mM.
+    "umol/ml": ("molar_concentration", 1.0, "micromolar_per_ml_to_millimolar"),
     "nmol/l": ("molar_concentration", 1e-6, "nanomolar_to_millimolar"),
     # time → canonical hours
     "h": ("time", 1.0, "identity"),
@@ -77,6 +84,32 @@ _CONVERSIONS: dict[str, tuple[str, float, str]] = {
     "ng/ml": ("mass_concentration", 1e-6, "ng_per_ml_to_mg_per_ml"),
 }
 
+# Units that are dimensionally meaningful but deliberately NOT convertible to any target's
+# canonical unit. Naming them is an audit improvement, not a conversion: a rate stays a rate.
+_NON_CONVERTIBLE: dict[str, tuple[str, str]] = {
+    # mol product per mol enzyme — an enzyme-normalised yield, dimensionless-per-enzyme quantity.
+    "mmol/mol enzyme": (
+        "molar_per_enzyme_amount",
+        "enzyme-normalised molar yield; needs the enzyme concentration to become a concentration",
+    ),
+    "mol/mol enzyme": (
+        "molar_per_enzyme_amount",
+        "enzyme-normalised molar yield; needs the enzyme concentration to become a concentration",
+    ),
+    # mg terephthalic-acid-equivalents per hour per mg enzyme — a mass-specific rate.
+    "mg taeq h^-1 mg enzyme^-1": (
+        "mass_rate_per_enzyme_mass",
+        "mass-specific reaction rate; report as a rate endpoint, never as a concentration",
+    ),
+    "mg taeq h-1 mg enzyme-1": (
+        "mass_rate_per_enzyme_mass",
+        "mass-specific reaction rate; report as a rate endpoint, never as a concentration",
+    ),
+    # A bare mass with no basis (per litre? per gram of material?) is not a concentration.
+    "mg": ("mass_unspecified", "mass without a basis volume or material amount"),
+    "ug": ("mass_unspecified", "mass without a basis volume or material amount"),
+}
+
 _CANONICAL_UNIT = {
     "percent": "percent",
     "molar_concentration": "mM",
@@ -91,7 +124,39 @@ def dimension_of(unit: str | None) -> str | None:
     if text in {"c", "°c", "celsius", "degc", "k", "kelvin"}:
         return "temperature"
     entry = _CONVERSIONS.get(text)
-    return entry[0] if entry else None
+    if entry:
+        return entry[0]
+    classified = _NON_CONVERTIBLE.get(text)
+    return classified[0] if classified else None
+
+
+def classify(unit: str | None) -> dict[str, str | bool | None]:
+    """Describe a unit: dimension, whether it is convertible, and why not."""
+
+    text = _norm_unit(unit)
+    if not text:
+        return {"unit": text, "dimension": None, "convertible": False, "reason": "missing_unit"}
+    lower = text.lower()
+    if dimension_of(lower) is None:
+        return {
+            "unit": text,
+            "dimension": None,
+            "convertible": False,
+            "reason": f"unknown_unit:{text}",
+        }
+    if lower in _NON_CONVERTIBLE:
+        return {
+            "unit": text,
+            "dimension": _NON_CONVERTIBLE[lower][0],
+            "convertible": False,
+            "reason": _NON_CONVERTIBLE[lower][1],
+        }
+    return {
+        "unit": text,
+        "dimension": dimension_of(lower),
+        "convertible": True,
+        "reason": "convertible_within_dimension",
+    }
 
 
 def convert(
@@ -121,6 +186,11 @@ def convert(
         return ConversionResult(True, float(value), "C", dim, "identity")
     entry = _CONVERSIONS.get(lower)
     if entry is None:
+        classified = _NON_CONVERTIBLE.get(lower)
+        if classified is not None:
+            return ConversionResult(
+                False, None, None, classified[0], "none", f"non_convertible_unit:{unit}"
+            )
         return ConversionResult(False, None, None, None, "none", f"unknown_unit:{unit}")
     dimension, factor, method = entry
     if expected_dimension and dimension != expected_dimension:

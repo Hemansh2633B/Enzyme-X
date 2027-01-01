@@ -8,9 +8,11 @@ from enzyme_x.prediction.data.units import convert, dimension_of
 from enzyme_x.prediction.targets.registry import get_target, list_targets, map_endpoint
 
 
-def test_registry_defines_three_pet_targets() -> None:
+def test_registry_defines_the_pet_targets() -> None:
+    # WP2 added `aromatic_release_total` as a separate, governed target (an explicit-sum endpoint);
+    # nothing was merged into the concentration targets.
     ids = {t.id for t in list_targets(enabled_only=True)}
-    assert ids == {"pet_mass_loss", "tpa_release", "mhet_release"}
+    assert ids == {"pet_mass_loss", "tpa_release", "mhet_release", "aromatic_release_total"}
     assert get_target("pet_mass_loss").canonical_unit == "percent"
     assert get_target("tpa_release").dimension == "molar_concentration"
     assert get_target("unknown_target") is None

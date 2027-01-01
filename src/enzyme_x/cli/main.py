@@ -129,9 +129,22 @@ def main_callback(
     configure_logging(log_level)
 
 
-def _fail(message: str) -> None:
+def _debug_enabled() -> bool:
+    """True when the operator asked for tracebacks (``ENZYME_X_DEBUG`` or DEBUG logging)."""
+
+    import os
+
+    value = os.environ.get("ENZYME_X_DEBUG", "")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _fail(message: str, *, hint: str | None = None, code: int = 1) -> None:
+    """Report a failure a human can act on: what went wrong, then what to do about it."""
+
     typer.echo(f"Error: {message}", err=True)
-    raise typer.Exit(code=1)
+    if hint:
+        typer.echo(f"Hint:  {hint}", err=True)
+    raise typer.Exit(code=code)
 
 
 def _settings() -> Settings:
@@ -165,6 +178,34 @@ def version(
     """Show the Enzyme-X version."""
     _ = _v
     console.print(__version__)
+
+
+@app.command()
+def smoke(
+    out: str = typer.Option(None, "--out", help="Write the report text to this path."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable report."),
+    keep: str = typer.Option(
+        None, "--keep", help="Run in this directory instead of a throw-away one."
+    ),
+) -> None:
+    """Prove this installation works and print a report you can quote.
+
+    Runs in a temporary data directory: schema, an EGIR research session, a governed harness run,
+    its report, the terminal board, the API, the policy chain, the tool registry and the CLI. A
+    check that cannot run here is printed as `skip` with the reason; nothing is assumed.
+    """
+    from enzyme_x.smoke import run_smoke
+
+    report = run_smoke(keep=Path(keep) if keep else None)
+    text = json.dumps(report.as_dict(), indent=2) if as_json else report.render()
+    if out:
+        target = Path(out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text + "\n", encoding="utf-8")
+        console.print(f"report written to {target} ({len(text.splitlines())} lines)")
+    else:
+        typer.echo(text)
+    raise typer.Exit(code=0 if report.ok else 1)
 
 
 @app.command()
@@ -323,6 +364,25 @@ def sources_list() -> None:
 def sources_status() -> None:
     """Show the status of each data source (last recorded retrieval)."""
     sources_list()
+
+
+@sources_app.command("uniprot-diagnose")
+def sources_uniprot_diagnose(
+    accession: str = typer.Argument(..., help="UniProt accession to probe, e.g. Q6A0I4."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON report."),
+) -> None:
+    """Probe UniProt and classify a failure: upstream 5xx, throttling, or blocked network."""
+    import asyncio
+
+    from enzyme_x.sources.uniprot.diagnose import diagnose, render
+
+    report = asyncio.run(diagnose(accession))
+    if as_json:
+        console.print_json(data=report)
+    else:
+        typer.echo(render(report))
+    if report["conclusion"] == "blocked_network":
+        raise typer.Exit(code=3)
 
 
 # -- sync ------------------------------------------------------------------------
@@ -1246,17 +1306,205 @@ def serve(
     port: int = typer.Option(8000, "--port"),
 ) -> None:
     """Run the FastAPI server (uvicorn)."""
+    import socket
+
     import uvicorn
 
-    uvicorn.run("enzyme_x.api.main:app", host=host, port=port, reload=False)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if probe.connect_ex((host if host != "0.0.0.0" else "127.0.0.1", port)) == 0:  # noqa: S104
+            _fail(
+                f"port {port} on {host} is already in use",
+                hint=(
+                    "stop the other process, or pick another port: "
+                    f"enzyme-x serve --port {port + 1}"
+                ),
+                code=3,
+            )
+    console.print(f"Enzyme-X API on http://{host}:{port}  (dashboard: make frontend)")
+    try:
+        uvicorn.run("enzyme_x.api.main:app", host=host, port=port, reload=False)
+    except OSError as exc:
+        _fail(
+            f"the API server could not start: {exc}",
+            hint="is the port taken, or is this host/port pair allowed by your network policy?",
+            code=3,
+        )
+
+
+class _CliHarness:
+    """The harness surface ``enzyme-x chat`` exposes, wired to the real services."""
+
+    def __init__(self, settings: Settings) -> None:
+        _, self._factory = create_engine_and_sessionmaker(settings)
+
+    def approvals(self) -> dict[str, Any]:
+        from enzyme_x.harness.production import approval_queue
+
+        with self._factory() as session:
+            return approval_queue(session)
+
+    def approve(self, run_id: str, step_key: str, *, actor: str, rationale: str = "") -> Any:
+        with self._factory() as session:
+            return _harness_service(session).approve_step(
+                run_id, step_key, actor=actor, rationale=rationale
+            )
+
+    def reject(self, run_id: str, step_key: str, *, actor: str, rationale: str = "") -> Any:
+        with self._factory() as session:
+            return _harness_service(session).reject_step(
+                run_id, step_key, actor=actor, rationale=rationale
+            )
+
+    def runs(self, limit: int = 10) -> list[Any]:
+        with self._factory() as session:
+            return list(_harness_service(session).list_runs(limit=limit))
+
+
+@app.command("chat")
+def chat_command(
+    objective: str | None = typer.Option(
+        None,
+        "--objective",
+        help="One-shot: plan this objective and exit (works without a terminal).",
+    ),
+    approver: str | None = typer.Option(
+        None, "--approver", help="Named human; with --objective, executes the plan."
+    ),
+    protein: str | None = typer.Option(None, "--protein", help="Protein identifier for context."),
+    dataset: str | None = typer.Option(None, "--dataset", help="Dataset version id for context."),
+    workload: str | None = typer.Option(None, "--workload", help="Registered HPC workload."),
+    target: str | None = typer.Option(None, "--target", help="Endpoint or target key."),
+    items: int = typer.Option(10, "--items", help="How many items a retrieval role may return."),
+) -> None:
+    """Interactive shell: say what you want, get a plan, approve it, watch it run.
+
+    The same orchestrator as `enzyme-x workforce`, with the same rules: plain text only produces a
+    plan, `/run` needs a named approver, and approvals of harness steps stay human decisions.
+    """
+    import shlex
+
+    from enzyme_x.cli.shell import HELP_ROWS, Context, History, Shell, install_readline
+
+    settings = _settings()
+    shell = Shell(
+        _workforce_service(),
+        _CliHarness(settings),
+        console,
+        context=Context(
+            protein=protein, dataset=dataset, workload=workload, target=target, items=items
+        ),
+        actor=approver,
+    )
+
+    if objective:
+        for renderable in shell.dispatch(objective).renderables:
+            console.print(renderable)
+        if approver:
+            for renderable in shell.dispatch(
+                f"/run --approver {shlex.quote(approver)}"
+            ).renderables:
+                console.print(renderable)
+        else:
+            console.print("[dim]plan only — add --approver <your-name> to execute it[/dim]")
+        return
+
+    if not sys.stdin.isatty():
+        _fail(
+            "the chat shell needs an interactive terminal",
+            hint=(
+                'use one-shot mode instead: enzyme-x chat --objective "<what you want to know>" '
+                "[--approver <you>]"
+            ),
+            code=3,
+        )
+
+    console.print(shell.banner())
+    history = History(settings.data_dir / "chat_history.txt")
+    install_readline(history, [row[0].split(" ")[0] for row in HELP_ROWS if row[0].startswith("/")])
+    while True:
+        try:
+            line = input(shell.prompt_label())
+        except EOFError:
+            console.print("[dim]bye[/dim]")
+            return
+        except KeyboardInterrupt:
+            console.print("[dim](Ctrl-D or /quit leaves)[/dim]")
+            continue
+        history.add(line)
+        reply = shell.dispatch(line)
+        for renderable in reply.renderables:
+            console.print(renderable)
+        if reply.needs_actor:
+            # Plain input, no Rich styles: a styled prompt left the terminal in dim mode and every
+            # later panel rendered faded. A slash command here is treated as a command, so typing
+            # "/help" at the approval prompt does what the user meant.
+            try:
+                who = input("Approver (your name, recorded on the decision): ").strip()
+                if who.startswith("/"):
+                    for renderable in shell.dispatch(who).renderables:
+                        console.print(renderable)
+                    continue
+            except EOFError:
+                console.print("[dim]cancelled; nothing ran[/dim]")
+                return
+            except KeyboardInterrupt:
+                console.print("[dim]cancelled; nothing ran[/dim]")
+                continue
+            if not who:
+                console.print(
+                    "[red]an approver name is required — nothing ran. "
+                    "Decisions carry the name of an accountable human.[/red]"
+                )
+                continue
+            quoted = shlex.quote(who)
+            reply = shell.dispatch(f"{reply.needs_actor} --approver {quoted} --actor {quoted}")
+            for renderable in reply.renderables:
+                console.print(renderable)
+        if reply.stop:
+            console.print("[dim]bye[/dim]")
+            return
 
 
 def run_cli() -> None:
-    """Entrypoint used by the ``enzyme-x`` console script."""
+    """Entrypoint used by the ``enzyme-x`` console script.
+
+    Failure policy, in order: an ``EnzymeXError`` prints its message and hint and exits with the
+    class's code; ``Ctrl-C`` exits 130 without a traceback; anything else prints a short
+    "unexpected error" line and *only* shows the traceback when ``ENZYME_X_DEBUG=1`` (or
+    ``--log-level DEBUG``), so a crash never dumps internals at a new user by default.
+    """
+
+    import os
+
+    debug = _debug_enabled() or os.environ.get("ENZYME_X_LOG_LEVEL", "").upper() == "DEBUG"
     try:
         app()
+    except typer.Exit:
+        raise
+    except (typer.Abort, KeyboardInterrupt):
+        typer.echo("Cancelled.", err=True)
+        raise typer.Exit(code=130) from None
     except EnzymeXError as exc:
-        typer.echo(f"Error: {exc}", err=True)
+        payload = exc.error_payload()
+        typer.echo(f"Error: {payload['message']}", err=True)
+        if payload.get("hint"):
+            typer.echo(f"Hint:  {payload['hint']}", err=True)
+        if debug:
+            typer.echo(f"Code:  {payload['code']}", err=True)
+        raise typer.Exit(code=int(payload.get("exit_code") or 1)) from exc
+    except Exception as exc:  # noqa: BLE001 - the last line of defence for a CLI
+        if debug:
+            raise
+        typer.echo(
+            f"Error: unexpected {type(exc).__name__}: {str(exc).strip().splitlines()[0][:300]}",
+            err=True,
+        )
+        typer.echo(
+            "Hint:  re-run with ENZYME_X_DEBUG=1 for the traceback, then report it with "
+            "`enzyme-x doctor --json` attached.",
+            err=True,
+        )
         raise typer.Exit(code=1) from exc
 
 
@@ -1803,6 +2051,51 @@ def models_list(
             (card.licence_weights or "—")[:48],
         )
     console.print(table)
+
+
+@models_app.command("pins")
+def models_pins(
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Show which embedding models have a pinned revision (WP1)."""
+    from enzyme_x.protein_intelligence.embeddings.pinning import pin_status
+
+    rows = pin_status()
+    if as_json:
+        console.print_json(data={"models": rows})
+        return
+    table = Table(title="Embedding model pins")
+    table.add_column("Model")
+    table.add_column("Pinned")
+    table.add_column("Revision")
+    table.add_column("Note", overflow="fold")
+    for row in rows:
+        table.add_row(
+            row["model_id"],
+            "[green]yes[/green]" if row["pinned"] else "[yellow]no[/yellow]",
+            row["revision"] or "—",
+            row["problem"] or row["note"] or "",
+        )
+    console.print(table)
+    console.print(f"pin file: {rows[0]['pin_file'] if rows else 'configs/model_pins.json'}")
+
+
+@models_app.command("pin")
+def models_pin(
+    model_id: str = typer.Argument(..., help="Hub model id, e.g. facebook/esm2_t30_150M_UR50D."),
+    revision: str = typer.Option(
+        ..., "--revision", help="Commit hash actually used (7–40 hex chars)."
+    ),
+    source: str = typer.Option(
+        "manual", "--source", help="Where the hash came from (huggingface-cli, hub UI, run log)."
+    ),
+    note: str | None = typer.Option(None, "--note"),
+) -> None:
+    """Record a pinned revision in configs/model_pins.json."""
+    from enzyme_x.protein_intelligence.embeddings.pinning import record_pin
+
+    payload = record_pin(model_id, revision, source=source, note=note)
+    console.print_json(data=payload["models"][model_id])
 
 
 @models_app.command("show")
@@ -3153,6 +3446,211 @@ def prediction_data_build(
             target, aggregation=aggregation, embedding_model_name=embedding_model
         )
     console.print_json(data=summary)
+
+
+@prediction_app.command("controls")
+def prediction_controls(
+    out: str | None = typer.Option(None, "--out", help="Write the report JSON here."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+    seed: int = typer.Option(42, "--seed"),
+    n_sims: int = typer.Option(10, "--n-sims", help="Simulations per point of the power curve."),
+    proteins: int = typer.Option(41, "--proteins", help="Proteins in the simulated design."),
+    publications: int = typer.Option(31, "--publications"),
+    blocks_per_protein: int = typer.Option(5, "--blocks-per-protein"),
+) -> None:
+    """Positive/negative controls, recovery curve and power analysis (WP5, synthetic)."""
+    from enzyme_x.prediction.evaluation.controls import GroupedDesign, run_control_suite
+
+    design = GroupedDesign(
+        n_proteins=proteins,
+        n_publications=publications,
+        blocks_per_protein=blocks_per_protein,
+    )
+    report = run_control_suite(design=design, seed=seed, n_sims=n_sims)
+    if out:
+        Path(out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        console.print(f"report written to {out}")
+    if as_json:
+        console.print_json(data=report)
+        return
+    positive = report["positive_control"]
+    negative = report["negative_control"]
+    console.print("[bold]WP5 controls[/bold] (synthetic data — pipeline sensitivity, not enzymes)")
+    console.print(
+        f"design  {design.n_proteins} proteins · {design.n_publications} publications · "
+        f"{design.blocks_per_protein} blocks/protein -> {report['design']['n_observations']} obs"
+    )
+    console.print(
+        f"positive control  {'[green]pass[/green]' if positive['passed'] else '[red]FAIL[/red]'} "
+        f"rho={positive['recovered_within_block_spearman']:.3f} "
+        f"p={positive['permutation'].get('p_value')} (planted {positive['planted_signal']})"
+    )
+    console.print(
+        f"negative control  {'[green]pass[/green]' if negative['passed'] else '[red]FAIL[/red]'} "
+        f"rho={negative['metrics']['within_block_spearman']['value']:.3f} "
+        f"R2={negative['metrics']['r2']:.3f}"
+    )
+    table = Table(title="Sensitivity vs feature width (planted signal)")
+    table.add_column("embedding dim")
+    table.add_column("proteins/dim")
+    table.add_column("within-block rho")
+    table.add_column("recovered")
+    for row in report["recovery_by_embedding_dim"]:
+        table.add_row(
+            str(row["embedding_dim"]),
+            str(row["proteins_per_dim"]),
+            f"{row['within_block_spearman']:.3f}",
+            f"{row['recovered_fraction']:.2f}",
+        )
+    console.print(table)
+    power = report["power_analysis"]
+    console.print(
+        "power to detect rho="
+        f"{power['effect']} at {power['target_power']:.0%}: "
+        + ", ".join(f"n={row['n_proteins']}:{row['power']:.2f}" for row in power["curve"])
+    )
+    console.print(f"verdict: {report['verdict']}")
+    if not (positive["passed"] and negative["passed"]):
+        raise typer.Exit(code=1)
+
+
+@prediction_data_app.command("variant-audit")
+@_guard_prediction
+def prediction_data_variant_audit(
+    out: str | None = typer.Option(None, "--out", help="Write the report JSON here."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Decide whether T2 (within-family variant ranking) is feasible (WP3 gate)."""
+    from enzyme_x.database.models import Experiment, Protein
+    from enzyme_x.prediction.data.feasibility import variant_audit
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        proteins = session.query(Protein).all()
+        sequences = {
+            protein.id: str(protein.sequence or "") for protein in proteins if protein.sequence
+        }
+        publications: dict[str, set[str]] = {}
+        for protein_id, publication_id in (
+            session.query(Experiment.protein_id, Experiment.publication_id)
+            .filter(Experiment.publication_id.isnot(None))
+            .distinct()
+            .all()
+        ):
+            publications.setdefault(str(protein_id), set()).add(str(publication_id))
+        report = variant_audit(sequences, publications_by_protein=publications)
+    if out:
+        Path(out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        console.print(f"report written to {out}")
+    if as_json:
+        console.print_json(data=report)
+        return
+    console.print(f"T2 feasibility: [bold]{report['decision']}[/bold]")
+    console.print(
+        f"proteins {report['proteins']} · families {report['families_total']} · "
+        f"qualifying parents {report['qualifying_parents']} · "
+        f"variant pairs {report['variant_pairs_available']} · "
+        f"publications {report['publications_covered']}"
+    )
+    for reason in report.get("reasons", []):
+        console.print(f"  [yellow]not met[/yellow]: {reason}")
+    for family in report["families"][:10]:
+        console.print(
+            f"  {family['parent'][:16]:<16} members {family['members']:>3} · "
+            f"variants {family['variants']:>3} · publications {family['variant_publications']:>2}"
+        )
+
+
+@prediction_data_app.command("endpoint-audit")
+@_guard_prediction
+def prediction_data_endpoint_audit(
+    out: str | None = typer.Option(None, "--out", help="Write the report JSON here."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+    limit: int = typer.Option(40, "--limit", help="Rows shown in the text table."),
+) -> None:
+    """Audit stored experiments by endpoint string, dimension and target (WP2)."""
+    from enzyme_x.prediction.data.endpoint_audit import audit_endpoints, render
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        report = audit_endpoints(session)
+    if out:
+        Path(out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        console.print(f"report written to {out}")
+    if as_json:
+        console.print_json(data=report)
+        return
+    typer.echo(render(report, limit=limit))
+    if out:
+        console.print(f"[dim]full table: {out}[/dim]")
+
+
+@prediction_data_app.command("export-artifacts")
+@_guard_prediction
+def prediction_data_export_artifacts(
+    dataset_id: str = typer.Argument(..., help="PredictionDataset id."),
+    out: str = typer.Option(..., "--out", help="Directory for the bundle."),
+    table_format: str = typer.Option("parquet", "--table-format", help="parquet | csv."),
+    include_embeddings: bool = typer.Option(
+        True, "--include-embeddings/--no-embeddings", help="Export the embedding block."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the manifest as JSON."),
+) -> None:
+    """Export a dataset as versioned, checksummed files (WP1 protocol)."""
+    from enzyme_x.reproducibility.artifacts import export_dataset_artifacts
+
+    settings = _settings()
+    _, factory = _session_factory(settings)
+    with factory() as session:
+        manifest = export_dataset_artifacts(
+            session,
+            settings,
+            dataset_id,
+            Path(out),
+            table_format=table_format,
+            include_embeddings=include_embeddings,
+        )
+    if as_json:
+        console.print_json(data=manifest)
+        return
+    console.print(
+        f"[green]exported[/green] {manifest['dataset']['target_key']} "
+        f"v{manifest['dataset']['version']} -> {out} "
+        f"({manifest['counts']['observations']} observations, {manifest['table_format']})"
+    )
+    for entry in manifest["files"]:
+        console.print(
+            f"  {entry['name']:<24} {entry['bytes']:>9} B  sha256 {entry['sha256'][:16]}…"
+        )
+    console.print(
+        f"  manifest.json            checksums of the above; git {manifest['git_commit'][:12]}"
+    )
+
+
+@prediction_data_app.command("verify-artifacts")
+def prediction_data_verify_artifacts(
+    path: str = typer.Argument(..., help="Bundle directory."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON."),
+) -> None:
+    """Re-check every checksum in an artifact bundle. Never repairs."""
+    from enzyme_x.reproducibility.artifacts import verify_artifacts
+
+    report = verify_artifacts(Path(path))
+    if as_json:
+        console.print_json(data=report)
+    else:
+        for entry in report["files"]:
+            mark = "[green]ok[/green]" if entry["sha256_matches"] else "[red]MISMATCH[/red]"
+            console.print(f"{mark:<18} {entry['name']:<24} {entry['bytes']:>9} B")
+        for issue in report["issues"]:
+            console.print(f"[red]{issue}[/red]")
+        console.print(
+            "[green]bundle verified[/green]" if report["ok"] else "[red]bundle failed[/red]"
+        )
+    if not report["ok"]:
+        raise typer.Exit(code=1)
 
 
 @prediction_data_app.command("list")
@@ -5095,6 +5593,11 @@ def harness_tui(
     once: bool = typer.Option(
         False, "--once", help="Render one frame and exit (no live loop, no cursor tricks)."
     ),
+    layout: str = typer.Option(
+        "auto",
+        "--layout",
+        help="Placement of runs/approvals: auto (wide terminals get two columns), wide or stack.",
+    ),
 ) -> None:
     """Live terminal board: readiness, runs, approvals and provenance.
 
@@ -5107,12 +5610,25 @@ def harness_tui(
 
     from enzyme_x.harness.tui import HarnessTui, TuiState
 
+    if layout not in {"auto", "wide", "stack"}:
+        _fail(
+            f"unknown layout {layout!r}",
+            hint="use --layout auto, --layout wide or --layout stack",
+            code=2,
+        )
     settings = _settings()
     _, factory = _session_factory()
     board = HarnessTui(
         factory,
         settings,
-        state=TuiState(run_id=run_id, session_id=session_id, limit=limit, interval=interval),
+        state=TuiState(
+            run_id=run_id,
+            session_id=session_id,
+            limit=limit,
+            interval=interval,
+            layout=layout,
+            watch=not once,
+        ),
     )
     if once or not sys.stdout.isatty():
         console.print(board.render())
@@ -5984,6 +6500,11 @@ eval_app = typer.Typer(
 )
 app.add_typer(eval_app, name="eval")
 
+kaggle_app = typer.Typer(
+    help="Kaggle 2×T4 hardware evidence: measure the box, verify what came back."
+)
+app.add_typer(kaggle_app, name="kaggle")
+
 
 def _evaluation_suite(suite_path: str | None = None):  # type: ignore[no-untyped-def]
     from enzyme_x.evaluation.suite import load_suite
@@ -6456,3 +6977,94 @@ def benchmark(
                 f"--min-completion {min_completion}[/red]"
             )
             raise typer.Exit(code=1)
+
+
+@kaggle_app.command("preflight")
+def kaggle_preflight(
+    as_json: bool = typer.Option(
+        False, "--json", help="Raw JSON (the manifest's preflight block)."
+    ),
+    no_benchmark: bool = typer.Option(
+        False, "--no-benchmark", help="Skip the measured matmul throughput on each GPU."
+    ),
+) -> None:
+    """Measure this machine: GPUs, VRAM, fp16, cross-device copy, throughput.
+
+    Exit code 0 only when every required check measured something. A box without a GPU exits 2
+    with the reasons — that is the honest answer, not a failure of the tool.
+    """
+    from enzyme_x.kaggle import collect_preflight
+
+    report = collect_preflight(run_benchmark=not no_benchmark)
+    if as_json:
+        console.print_json(data=report)
+    else:
+        table = Table(title="Kaggle 2xT4 preflight")
+        for col in ("Check", "Status", "Detail"):
+            table.add_column(col)
+        for check in report["checks"]:
+            style = {"ok": "green", "failed": "red", "skipped": "yellow"}.get(check["status"], "")
+            table.add_row(check["name"], f"[{style}]{check['status']}[/{style}]", check["detail"])
+        console.print(table)
+        for gpu in report["gpus"]:
+            console.print(
+                f"  cuda:{gpu['index']}  {gpu['name']}  {gpu['total_memory_gib']} GiB  "
+                f"CC {gpu['capability']}"
+            )
+        for device, measured in (report.get("throughput") or {}).items():
+            console.print(
+                f"  {device}: {measured['tflops']} TFLOP/s fp16 "
+                f"({measured['size']}^3, best of {measured['reps']})"
+            )
+        console.print(
+            "[green]gpu_verified[/green]"
+            if report["gpu_verified"]
+            else "[yellow]gpu_verified: false[/yellow]"
+        )
+        for note in report["notes"]:
+            console.print(f"  - {note}")
+    raise typer.Exit(code=0 if report["gpu_verified"] else 2)
+
+
+@kaggle_app.command("verify")
+def kaggle_verify(
+    bundle: str = typer.Argument(..., help="Downloaded results directory or .zip."),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON verdict."),
+) -> None:
+    """Verify a returned Kaggle bundle: hardware, stages, commit, checksums, declared verdict.
+
+    Exit codes: 0 verified, 3 ran but not GPU-verified, 1 damaged or contradictory.
+    """
+    from enzyme_x.kaggle import verify_bundle
+
+    verdict = verify_bundle(Path(bundle))
+    if as_json:
+        console.print_json(data=verdict)
+    else:
+        style = {"verified": "green", "partial": "yellow", "damaged": "red"}.get(
+            verdict["verdict"], "white"
+        )
+        bundle_label = verdict.get("bundle")
+        console.print(
+            f"[bold]bundle[/bold] {bundle_label} -> [{style}]{verdict['verdict']}[/{style}]"
+        )
+        table = Table(title="Evidence")
+        for col in ("Check", "Status", "Detail"):
+            table.add_column(col)
+        for check in verdict["checks"]:
+            check_style = {"ok": "green", "failed": "red", "skipped": "yellow"}.get(
+                check["status"], ""
+            )
+            table.add_row(
+                check["name"], f"[{check_style}]{check['status']}[/{check_style}]", check["detail"]
+            )
+        console.print(table)
+        package = verdict.get("package") or {}
+        if package:
+            console.print(
+                f"  produced by enzyme-x {package.get('version')} at commit "
+                f"{package.get('commit')} on {verdict.get('generated_at')}"
+            )
+        for reason in verdict["reasons"]:
+            console.print(f"  [yellow]why:[/yellow] {reason}")
+    raise typer.Exit(code={"verified": 0, "partial": 3}.get(verdict["verdict"], 1))

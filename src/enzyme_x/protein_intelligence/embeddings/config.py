@@ -26,6 +26,8 @@ class EmbeddingModelConfig(NormalizedModel):
     window_overlap: int = Field(default=128, ge=0)
     pooling: str = "mean"
     layer: int | None = None
+    # WP1: refuse to embed with a moving reference ('latest') when an artifact will be written.
+    strict_revision: bool = False
     save_residue_embeddings: bool = False
     local_files_only: bool = False
     cache_dir: Path | None = None
@@ -53,7 +55,32 @@ class EmbeddingModelConfig(NormalizedModel):
             raise ValueError("device must be auto | cpu | cuda | cuda:N")
         if self.dtype not in {"auto", "float32", "float16", "bfloat16"}:
             raise ValueError("dtype must be auto | float32 | float16 | bfloat16")
+        if self.strict_revision:
+            # Strict mode is the "this run must be reproducible" switch: only commit hashes pass.
+            from enzyme_x.protein_intelligence.embeddings.pinning import (
+                InvalidPinError,
+                validate_revision,
+            )
+
+            if not self.revision:
+                raise ValueError(
+                    f"strict_revision is on but {self.model_id} has no revision; "
+                    "pin one in configs/model_pins.json (see embeddings.pinning)"
+                )
+            try:
+                validate_revision(self.model_id, self.revision)
+            except InvalidPinError as exc:
+                raise ValueError(str(exc)) from exc
         return self
+
+    def revision_limitations(self) -> list[str]:
+        """Limitations to carry wherever this configuration's provenance is written."""
+
+        from enzyme_x.protein_intelligence.embeddings.pinning import (
+            revision_limitations,
+        )
+
+        return revision_limitations(self.model_id, self.revision)
 
     @classmethod
     def from_settings(cls, settings: Any = None, **overrides: Any) -> EmbeddingModelConfig:
@@ -75,6 +102,7 @@ class EmbeddingModelConfig(NormalizedModel):
             "local_files_only": effective.protein_local_files_only,
             "cache_dir": effective.protein_models_dir,
             "trust_remote_code": getattr(effective, "saprot_trust_remote_code", False),
+            "strict_revision": getattr(effective, "protein_require_pinned_revision", False),
         }
         values.update({k: v for k, v in overrides.items() if v is not None})
         instance = cls(**values)

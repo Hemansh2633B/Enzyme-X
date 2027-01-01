@@ -8,9 +8,48 @@ export interface Page<T> {
   items: T[];
 }
 
+/**
+ * A failed API call, with the machine-readable parts the backend now returns:
+ * `code`, `hint` and `request_id` sit beside `detail`, so the UI can show a remediation
+ * sentence instead of guessing one from a status code.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly path: string;
+  readonly code: string | null;
+  readonly hint: string | null;
+  readonly requestId: string | null;
+
+  constructor(path: string, status: number, detail: string, extra: { code?: unknown; hint?: unknown; request_id?: unknown }) {
+    super(`${path} -> HTTP ${status}: ${detail}`);
+    this.name = "ApiError";
+    this.path = path;
+    this.status = status;
+    this.code = typeof extra.code === "string" ? extra.code : null;
+    this.hint = typeof extra.hint === "string" && extra.hint.trim() ? extra.hint : null;
+    this.requestId = typeof extra.request_id === "string" ? extra.request_id : null;
+  }
+}
+
+/** The remediation sentence the server attached to a failure, if any. */
+export function errorHint(error: unknown): string | null {
+  return error instanceof ApiError ? error.hint : null;
+}
+
+/** A short, human classification of a failure, used as the badge on the error box. */
+export function errorKind(error: unknown): string {
+  if (!(error instanceof ApiError)) return "Network";
+  if (error.status === 401 || error.status === 403) return "Not allowed";
+  if (error.status === 404) return "Missing";
+  if (error.status === 422) return "Invalid request";
+  if (error.status === 429) return "Rate limited";
+  if (error.status >= 500) return "Server error";
+  return `HTTP ${error.status}`;
+}
+
 export async function apiGet<T>(path: string): Promise<T> {
   const res = await fetch(path, { headers: { Accept: "application/json" } });
-  if (!res.ok) throw new Error(await errorText(res, path));
+  if (!res.ok) throw await errorFrom(res, path);
   return (await res.json()) as T;
 }
 
@@ -20,17 +59,22 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(await errorText(res, path));
+  if (!res.ok) throw await errorFrom(res, path);
   return (await res.json()) as T;
 }
 
-async function errorText(res: Response, path: string): Promise<string> {
+async function errorFrom(res: Response, path: string): Promise<ApiError> {
   try {
-    const data = (await res.json()) as { detail?: unknown };
+    const data = (await res.json()) as {
+      detail?: unknown;
+      code?: unknown;
+      hint?: unknown;
+      request_id?: unknown;
+    };
     const detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail ?? data);
-    return `${path} -> HTTP ${res.status}: ${detail}`;
+    return new ApiError(path, res.status, detail, data);
   } catch {
-    return `${path} -> HTTP ${res.status}`;
+    return new ApiError(path, res.status, res.statusText || "no response body", {});
   }
 }
 

@@ -125,3 +125,64 @@ class _open:  # noqa: N801 - mimics a context manager from Session
 
     def __exit__(self, *exc: object) -> bool:
         return False
+
+
+def test_the_headline_strip_counts_what_the_snapshot_actually_holds(
+    db, settings, egir_session
+) -> None:
+    service = HarnessService(db, settings)
+    run = service.create_run("Two steps", session_id=egir_session.id, steps=READ_ONLY_STEPS)
+    service.execute(run.run_id)
+
+    text = _render(_board(db_session_factory(db), settings))
+    assert "steps" in text and "tool calls" in text
+    assert "2/2" in text  # both planned steps completed
+    assert "needs approval" in text and "checks" in text
+
+
+def test_a_wide_terminal_puts_runs_and_approvals_side_by_side(db, settings) -> None:
+    text = _render(_board(db_session_factory(db), settings, layout="wide"))
+    paired = [line for line in text.splitlines() if "Runs" in line and "Approvals" in line]
+    assert paired, "wide layout must share one row between runs and approvals"
+
+
+def test_a_stacked_layout_keeps_them_on_separate_rows(db, settings) -> None:
+    text = _render(_board(db_session_factory(db), settings, layout="stack"))
+    assert not [line for line in text.splitlines() if "Runs" in line and "Approvals" in line]
+
+
+def test_a_broken_query_becomes_a_named_section_not_a_traceback(settings) -> None:
+    """A database without tables fails every query; the board must still render."""
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine("sqlite://")
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    text = _render(HarnessTui(factory, settings, state=TuiState()))
+    assert "Sections that failed" in text
+    assert "readiness" in text or "runs" in text
+    assert "Traceback" not in text
+    # Every failing section names a command that can fix or explain it.
+    assert "enzyme-x doctor" in text
+
+
+def test_relative_ages_are_human() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from enzyme_x.harness.tui import _ago
+
+    now = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+    assert _ago(now - timedelta(seconds=5), now=now) == "5 s ago"
+    assert _ago(now - timedelta(minutes=7), now=now) == "7 m ago"
+    assert _ago(now - timedelta(hours=5), now=now) == "5 h ago"
+    assert _ago(now - timedelta(days=4), now=now) == "2026-12-25"
+    assert _ago(None) == "—"
+
+
+def test_the_footer_names_the_decision_command_and_the_dashboard(db, settings) -> None:
+    text = _render(_board(db_session_factory(db), settings))
+    assert "harness approve" in text
+    assert "make frontend" in text
+    assert "--once" in text

@@ -6,11 +6,13 @@ import importlib.util
 import sys
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from enzyme_x import __version__
 from enzyme_x.api.evaluation_routes import router as evaluation_router
@@ -20,6 +22,7 @@ from enzyme_x.api.policy_routes import router as policy_router
 from enzyme_x.api.routes import router
 from enzyme_x.api.security import SecurityMiddleware, render_metrics
 from enzyme_x.config import Settings, get_settings
+from enzyme_x.core.exceptions import EnzymeXError
 from enzyme_x.logging import get_logger
 
 _LOG = get_logger("enzyme_x.api")
@@ -57,6 +60,99 @@ def _database_ready(app: FastAPI) -> bool:
         return True
     except Exception:  # noqa: BLE001 - probe must report, not raise
         return False
+
+
+_HTTP_STATUS_FOR_EXIT_CODE = {2: 422, 3: 503, 4: 404}
+
+
+def _request_id(request: Request) -> str | None:
+    return request.headers.get("x-request-id") or request.headers.get("X-Request-ID")
+
+
+def _error_response(
+    status_code: int,
+    *,
+    message: str,
+    hint: str | None = None,
+    code: str = "error",
+    request: Request | None = None,
+    extra: dict[str, Any] | None = None,
+) -> JSONResponse:
+    """One error shape everywhere: ``detail`` for humans, plus ``code``/``hint``/``request_id``.
+
+    ``detail`` stays the primary field because every existing client (and FastAPI convention)
+    reads it; the extra keys are additive, so a dashboard can show the hint without guessing.
+    """
+
+    payload: dict[str, Any] = {"detail": message, "code": code, "hint": hint}
+    if request is not None:
+        payload["request_id"] = _request_id(request)
+    if extra:
+        payload.update(extra)
+    return JSONResponse(status_code=status_code, content=payload)
+
+
+def _install_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(EnzymeXError)
+    async def _enzymex_error(request: Request, exc: EnzymeXError) -> JSONResponse:
+        payload = exc.error_payload()
+        status = _HTTP_STATUS_FOR_EXIT_CODE.get(int(payload["exit_code"]), 500)
+        _LOG.info("api error %s: %s", payload["code"], payload["message"])
+        return _error_response(
+            status,
+            message=payload["message"],
+            hint=payload["hint"],
+            code=payload["code"],
+            request=request,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        problems = [
+            {
+                "field": ".".join(str(part) for part in error.get("loc", [])[1:]) or "body",
+                "message": error.get("msg", "invalid value"),
+            }
+            for error in exc.errors()[:8]
+        ]
+        return _error_response(
+            422,
+            message="the request did not validate: "
+            + "; ".join(f"{problem['field']}: {problem['message']}" for problem in problems),
+            hint="check the field names and types in /docs (OpenAPI) for this endpoint",
+            code="validation_error",
+            request=request,
+            extra={"fields": problems},
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        hints = {
+            401: "send X-API-Key (see ENZYME_X_API_KEYS_JSON) or Authorization: Bearer",
+            403: "this role is not allowed to do that; ask an operator for a grant",
+            404: "list the collection first; ids are UUIDs, not names",
+            405: "this endpoint does not accept that method",
+            429: "slow down: the security middleware rate-limits per key",
+        }
+        return _error_response(
+            exc.status_code,
+            message=str(exc.detail),
+            hint=hints.get(exc.status_code),
+            code=f"http_{exc.status_code}",
+            request=request,
+        )
+
+    @app.exception_handler(Exception)
+    async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
+        # Never leak a traceback or a record payload to a client; keep it in the log.
+        _LOG.exception("unhandled API error on %s", request.url.path)
+        return _error_response(
+            500,
+            message="internal error; the details are in the server log",
+            hint="retry once; if it repeats, attach the server log and `X-Request-ID` to a report",
+            code=type(exc).__name__,
+            request=request,
+        )
 
 
 def create_app(
@@ -161,6 +257,8 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - an exporter must not fail
             _LOG.warning("harness metrics unavailable: %s", exc)
         return PlainTextResponse(text)
+
+    _install_error_handlers(app)
 
     @app.get("/api/v1/meta/version", include_in_schema=False)
     def meta_version() -> dict:

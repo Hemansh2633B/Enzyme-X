@@ -15,6 +15,8 @@ Current release: **1.0.0rc1** (release candidate). See `CHANGELOG.md`.
 ## Current scientific status (Sprint 8 — read before citing results)
 
 Canonical status: [`docs/science/ENZYME_X_EVIDENCE_STATUS.md`](docs/science/ENZYME_X_EVIDENCE_STATUS.md).
+The 2026-12-28 science push (WP1–WP8: what ran, what is blocked, what is next) is indexed in
+[`docs/science/WP1_WP8_SUMMARY.md`](docs/science/WP1_WP8_SUMMARY.md).
 In brief, from the measured Kaggle real-data run (2026-12-27): the
 12,201-record PAZy corpus is imported and governed; 317 proteins carry
 ESM-2 embeddings; the `tpa_release` modelling set (190 obs / 41
@@ -26,6 +28,178 @@ multi-node execution remain unverified (harness in
 `docs/hpc/REAL_GPU_BENCHMARKS.md`). Enzyme-X today is a validated
 evidence pipeline whose predictive claims await the representation
 experiments in `docs/science/REPRESENTATION_EXPERIMENTS.md`.
+
+## Quickstart — clone to a live dashboard in about 5 minutes
+
+The core path needs **Python ≥ 3.11 and `git`** only — no GPU, no API key and no external data
+service. (Step 1 needs the package index; steps 2–6 run offline against SQLite.) Node ≥ 20 is
+needed for the dashboard in step 6. Optional extras (`protein`, `structure`, `prediction`, …) are
+listed under [Installation profiles](#installation-profiles-extras) and are not required here.
+
+### 1. Install (≈90 s)
+
+```bash
+git clone https://github.com/Hemansh2633/Enzyme-X && cd Enzyme-X
+uv sync --extra dev            # or: python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
+enzyme-x --version             # 1.0.0rc1
+```
+
+`uv sync` installs the package in editable mode, so `enzyme-x` is the CLI from this checkout.
+
+### 2. Create the database (≈10 s)
+
+```bash
+enzyme-x init
+# INFO  [alembic.runtime.migration] Running upgrade ... -> 8b41f2c9d7ae
+# Database migrations applied (alembic upgrade head).
+# Enzyme-X initialized. Run: enzyme-x doctor
+```
+
+`init` is idempotent: it creates the data directory and applies migrations, and re-running it is
+safe. State lives in `data/` (SQLite by default); nothing leaves the machine.
+
+### 3. Check the install (≈5 s)
+
+```bash
+enzyme-x doctor
+# ┌────────────────────┬────────┬───────────────────────────────────┐
+# │ Python >= 3.11     │ OK     │ 3.11.2                            │
+# │ Data directories   │ OK     │ /path/to/Enzyme-X/data            │
+# │ Database reachable │ OK     │ sqlite:////path/to/enzyme_x.db    │
+# │ Optional LLM       │ OK     │ disabled (optional)               │
+# └────────────────────┴────────┴───────────────────────────────────┘
+```
+
+The exit status is `0` when every **required** check passes. `enzyme-x doctor --json` is the
+machine-readable form, and each failing check prints what to do about it.
+
+### 4. Prove it works, offline (≈20 s)
+
+```bash
+enzyme-x smoke --out smoke-report.txt
+# [PASS] database · research session · harness run · run report · terminal board · api · policy
+#        · tool registry · cli
+# 9 passed, 0 failed, 0 skipped
+
+enzyme-x harness demo --no-report
+# demo session=<uuid>
+# run <uuid> state=completed engine=deterministic
+# steps=3
+```
+
+`smoke` writes a report you can paste into a review. It states what it could **not** verify on this
+host (GPU, provider engines) instead of skipping silently.
+
+### 5. Talk to the orchestrator (`enzyme-x chat`)
+
+A small shell over the same orchestrator the CLI calls: say what you want in plain English and it
+plans; executing needs a named human.
+
+```bash
+enzyme-x chat
+```
+
+```
+╭─ Enzyme-X chat v1.0.0rc1 ─────────────────────────────────────────╮
+│ orchestrator: workforce (8 roles) + research harness               │
+│ types /help for commands · Ctrl-D leaves · nothing executes        │
+│ without /run and a named approver                                  │
+╰────────────────────────────────────────────────────────────────────╯
+❯ [no approver yet] which PETase variants deserve the next assay?
+╭─ Plan wf-1a57135d1cab ────────────────────────────────────────────╮
+│ Task            Role                    Output schema              │
+│ t1-literature   literature_scientist    LiteratureMapPayload       │
+│ t2-evidence     evidence_curator        EvidenceReviewPayload      │
+│ t9-audit        reproducibility_auditor CritiquePayload            │
+│ skipped: protein_scientist: no protein identifier was supplied ... │
+│ plan only — nothing has run. /run executes it once a human approves│
+╰────────────────────────────────────────────────────────────────────╯
+❯ [no approver yet] /run
+Approver (your name, recorded on the decision): Ada Lovelace
+╭─ Run status ──────────────────────────────────────────────────────╮
+│ wf-8def6db0f606  completed                                        │
+│ critique: pass_with_findings · nothing blocking                   │
+│ a synthesis is a hypothesis graded by its evidence — not a result │
+╰────────────────────────────────────────────────────────────────────╯
+```
+
+| In the shell | What it does |
+|---|---|
+| `<plain text>` or `/plan <text>` | turns the objective into delegations; **runs nothing** |
+| `/run` | executes the pending plan; asks for an approver if none is set |
+| `/status [run]`, `/runs` | state, tasks, critique verdict, synthesis claims, limitations |
+| `/approvals`, `/approve <run> <step>`, `/reject …` | the harness queue; decisions still name a human |
+| `/context <key> <value>` (`protein`, `dataset`, `workload`, `target`) | supplies the ids that would otherwise make a specialist be skipped |
+| `/roles`, `/help`, `/clear`, `/quit` | the roster, the command list, reset, leave |
+
+Tab completes commands; history is kept in `data/chat_history.txt`. It needs a terminal, so scripts
+use one-shot mode instead:
+
+```bash
+enzyme-x chat --objective "Map the evidence for PETase kinetics"                # plan only
+enzyme-x chat --objective "…" --approver "Ada Lovelace"                        # plan + execute
+```
+
+No API key is needed: the deterministic engine plans and executes offline, and each specialist whose
+input is missing is listed as *skipped*, not silently dropped. `ENZYME_X_LLM_BASE_URL` /
+`ENZYME_X_LLM_MODEL` enable an advisory LLM planner; verification stays deterministic.
+
+#### Watching a run in the terminal
+
+```bash
+enzyme-x harness tui                  # live board: readiness, runs, approvals, provenance
+enzyme-x harness tui --once           # one frame, for a log or a screenshot
+enzyme-x harness tui --run <run-id>   # focus one run
+enzyme-x harness tui --layout stack   # force one column on a narrow terminal
+```
+
+The board refreshes every 3 s (`--interval 1.5` to speed it up), shows a headline strip of run and
+step counts, puts runs and the approval queue side by side on wide terminals, and ends every empty
+panel with the command that fills it. It is **read-only by design**: decisions are made with
+`enzyme-x harness approve|reject`, which require a named human.
+
+### 6. Open the dashboard
+
+Two terminals, both from the repository root:
+
+```bash
+# terminal A — the API on 127.0.0.1:8000 (docs at /docs)
+enzyme-x serve
+
+# terminal B — the React dashboard on 127.0.0.1:5173
+cd frontend && npm ci && npm run dev
+```
+
+Then open <http://localhost:5173>. Vite proxies `/api` to the API, so the browser stays
+same-origin. The Operations and Research Harness panes poll automatically (2–30 s, default 10 s
+and 5 s): the header shows a freshness dot, a **Refresh** button, a **Pause** toggle and the poll
+interval. If a refresh fails, the last good numbers stay on screen behind a banner that says how
+old they are — the board never silently shows stale data as current.
+
+To serve the built assets from any static host instead of Vite:
+
+```bash
+cd frontend && npm ci && npm run build     # -> frontend/dist/ (static, no server code)
+```
+
+### 7. If something goes wrong
+
+Every CLI failure is one line plus a `Hint:` line, and the exit code says which kind of failure it
+was: `1` the operation failed · `2` the request was invalid · `3` a precondition or upstream is
+missing/blocked · `4` the record does not exist · `130` cancelled. `ENZYME_X_DEBUG=1` adds the
+traceback; `--json` (where offered) keeps the output machine-readable.
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `Error: port 8000 on 127.0.0.1 is already in use` (exit 3) | another process owns the port | stop it, or `enzyme-x serve --port 8001` and point the dashboard's Vite proxy at it |
+| `Database reachable  FAIL` from `enzyme-x doctor` | the database URL is wrong or unreachable | `enzyme-x init`, then check `ENZYME_X_DATABASE_URL` |
+| Dashboard badge **Network**, no data | the API is not running (Vite proxies `/api` to `127.0.0.1:8000`) | `enzyme-x serve` in another terminal, then **Retry** |
+| Dashboard badge **Missing** with a hint | the API answered `404`; the hint names the list command | follow the hint — ids are UUIDs, not names |
+| `harness` panes say *degraded* | optional extras (MCP, providers) are absent; each row names its fix | install the extra named in **What to do**, or ignore it — the deterministic engine needs none |
+| No colour in the TUI | the terminal is not a TTY, or `NO_COLOR` is set | use `--once` when piping into a file |
+
+The dashboard states its own failures the same way: a red box carries the HTTP status, the server's
+`hint` and a **Retry**; a rendering bug is caught per pane and never blanks the other eleven.
 
 ## Scientific objectives
 
@@ -107,6 +281,9 @@ knowledge graph is a rebuildable projection of it. Details:
 
 ## Installation
 
+New here? The [quickstart](#quickstart--clone-to-a-live-dashboard-in-about-5-minutes) above is the
+short version of this section.
+
 Requires Python ≥ 3.11.
 
 ```bash
@@ -117,6 +294,7 @@ uv sync --extra dev
 
 enzyme-x init        # create data dir + apply migrations
 enzyme-x doctor      # configuration/dependency health report
+enzyme-x smoke       # prove it works; prints a report you can paste into a review
 enzyme-x --help
 ```
 
@@ -365,10 +543,19 @@ readonly < researcher < reviewer < admin (see
 cd frontend && npm ci && npm run dev   # http://localhost:5173
 ```
 
-Views: Overview · Protein Explorer · Knowledge Graph (Cytoscape) ·
-Publications · Experimental Evidence · Predictions · Research Sessions ·
-Active Learning · Evidence Imports. Or use the Docker profile
-(`docs/production/docker.md`).
+Views: **Operations** · **Research Harness** · Overview · Protein Explorer ·
+Knowledge Graph (Cytoscape) · Publications · Experimental Evidence ·
+Predictions · Research Sessions · Active Learning · Evidence Imports ·
+Models & HPC. `←`/`→` move between panes; the theme toggle persists in
+`localStorage`. Or use the Docker profile (`docs/production/docker.md`).
+
+The Operations and Research Harness panes are live: they poll the API
+(2–30 s, pause/resume, manual refresh), keep the last good payload behind a
+stale-data banner when a refresh fails, and show the server's remediation
+`hint` on a failed request. Each pane is wrapped in an error boundary, so one
+broken view does not take the others down. The dashboard itself is unverified
+in a browser here — it is type-checked and built (`make frontend`), not
+clicked through.
 
 ## Data sources & attribution
 

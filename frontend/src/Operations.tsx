@@ -1,7 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { fmt, qs } from "./api";
-import { BarChart, ErrorBox, Kv, Loading, Sparkline, StatCard } from "./components";
-import { useFetch } from "./useApi";
+import {
+  BarChart, EmptyState, ErrorBox, Kv, LiveBar, Loading, Skeleton, Sparkline, StaleBanner, StatCard,
+} from "./components";
+import { useLive } from "./useLive";
 
 /*
  * Operations: the page a human opens to answer "where is this project, what is proven, what
@@ -271,13 +273,26 @@ function metricText(item: MetricValue | undefined, unit = ""): ReactNode {
 export default function OperationsView() {
   const [historyLimit, setHistoryLimit] = useState(12);
   const [trendMetric, setTrendMetric] = useState("task_completion");
-  const summary = useFetch<OperationsSummary>(
+  const summary = useLive<OperationsSummary>(
     `/api/v1/operations/summary${qs({ history_limit: historyLimit })}`,
     [historyLimit],
+    { intervalMs: 10_000 },
   );
 
-  if (summary.error) return <ErrorBox message={summary.error} />;
-  if (!summary.data) return <Loading label="Loading the operations board…" />;
+  // A failed refresh does not blank the board: the last good payload stays, behind a banner that
+  // says how old it is. A failure with no payload at all is the error box.
+  if (!summary.data) {
+    return (
+      <div>
+        <h2 className="ops-title">Operations</h2>
+        {summary.error ? (
+          <ErrorBox message={summary.error} error={summary.error} onRetry={summary.refresh} />
+        ) : (
+          <Skeleton lines={6} />
+        )}
+      </div>
+    );
+  }
 
   const { product, readiness, evaluation, policy, data } = summary.data;
   const stale = summary.loading ? "refreshing…" : summary.asOf ? `as of ${summary.asOf.toLocaleTimeString()}` : "";
@@ -294,11 +309,25 @@ export default function OperationsView() {
         </div>
         <div className="flex">
           <span className="mut mono">{stale}</span>
-          <button type="button" className="btn secondary" onClick={summary.reload} disabled={summary.loading}>
-            Refresh
-          </button>
+          <LiveBar
+            ageSeconds={summary.ageSeconds}
+            loading={summary.loading}
+            error={summary.error}
+            paused={summary.paused}
+            intervalMs={summary.intervalMs}
+            onPause={summary.setPaused}
+            onInterval={summary.setIntervalMs}
+            onRefresh={summary.refresh}
+            label="live · operations"
+          />
         </div>
       </div>
+
+      {summary.error && summary.data ? (
+        <StaleBanner ageSeconds={summary.ageSeconds} error={summary.error} onRetry={summary.refresh} />
+      ) : summary.stale ? (
+        <StaleBanner ageSeconds={summary.ageSeconds} onRetry={summary.refresh} />
+      ) : null}
 
       <ProductStrip product={product} />
 
@@ -307,6 +336,15 @@ export default function OperationsView() {
         Each area is decided from evidence on this page, not from a checklist somebody typed.
         “Blocked” means a claim is withheld until a human does something; the next action names it.
       </p>
+      {readiness.length === 0 ? (
+        <EmptyState
+          title="No readiness areas were reported."
+          command="enzyme-x init && enzyme-x doctor"
+        >
+          The API returned an empty readiness list, which usually means the database has no tables
+          yet. Initialise it, then reload this pane.
+        </EmptyState>
+      ) : null}
       <div className="grid cols-2">
         {readiness.map((row) => (
           <section className="panel readiness" key={row.area}>
