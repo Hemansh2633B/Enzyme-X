@@ -173,14 +173,15 @@ def test_build_dataset_eligibility_aggregation_and_exclusions(prediction_service
     )
     assert summary["status"] == "ready"
     assert summary["is_synthetic"] is True
-    # 16 proteins x 2 conditions = 32 aggregated rows (replicate merged).
-    assert summary["observation_count"] == 32
+    # 16 proteins x 2 conditions = 32 aggregated rows (replicate merged), plus
+    # the governed mg/L TPA row recovered by WP2's fixed-molar-mass conversion.
+    assert summary["observation_count"] == 33
     assert summary["protein_count"] == 16
     assert summary["publication_count"] == 4
     assert summary["cluster_count"] == 16
     assert summary["embedding_coverage"] == pytest.approx(1.0)
     reasons = summary["summary"]["exclusion_reasons"]
-    assert reasons.get("dimension_mismatch") == 1  # mg/L TPA row
+    assert reasons.get("dimension_mismatch") is None  # mg/L TPA row is now governed
     assert reasons.get("non_numeric_or_missing_value") == 1  # "<0.1" row
     assert reasons.get("material_category_ineligible") == 1  # oligomer MHET row
 
@@ -189,6 +190,178 @@ def test_build_mass_loss_dataset_reports_unknown_unit_exclusion(prediction_servi
     summary = prediction_service.build_dataset("pet_mass_loss")
     assert summary["status"] == "not_eligible"
     assert summary["summary"]["exclusion_reasons"].get("unknown_unit") == 1
+
+
+def _add_semantics_experiment(db, synthetic, **overrides):
+    """Add one explicitly synthetic row for unit/rate semantics tests."""
+    protein = synthetic["proteins"][0]
+    publication = synthetic["publications"][0]
+    substrate = db.query(Substrate).first()
+    defaults = {
+        "endpoint": "TPA_concentration",
+        "value": 1.0,
+        "unit": "mM",
+        "material_name": "PET film",
+        "material_category": "polymer",
+        "substrate_id": substrate.id,
+        "publication_id": publication.id,
+        "source": "synthetic_test",
+        "source_record_id": f"semantics-{db.query(Experiment).count() + 1}",
+        "evidence_status": "experimental",
+        "evidence_type": "experimental",
+        "temperature_c": 30.0,
+        "ph": 7.0,
+        "duration_value": 24.0,
+        "duration_unit": "h",
+    }
+    defaults.update(overrides)
+    experiment = Experiment(protein_id=protein.id, **defaults)
+    db.add(experiment)
+    db.commit()
+    return experiment
+
+
+def test_mass_concentration_tpa_row_recovers_with_method(prediction_service, db) -> None:
+    from enzyme_x.database.prediction_models import PredictionDataset
+    from enzyme_x.prediction.data.builder import load_dataset_rows
+
+    summary = prediction_service.build_dataset("tpa_release")
+    dataset = db.get(PredictionDataset, summary["id"])
+    rows = load_dataset_rows(db, prediction_service.settings, dataset)
+    row = next(r for r in rows if r["value_raw"] == 150.0 and r["unit_raw"] == "mg/L")
+    assert row["y"] == pytest.approx(150.0 / 166.13)
+    assert row["conversion_method"] == "mass_to_molar_via_molar_mass_166.13"
+    assert row["unit_raw"] == "mg/L"
+
+
+def test_umol_per_ml_provenance_survives_dataset_artifact(
+    prediction_service, db, synthetic
+) -> None:
+    from enzyme_x.database.prediction_models import PredictionDataset
+    from enzyme_x.prediction.data.builder import load_dataset_rows
+
+    _add_semantics_experiment(db, synthetic, value=140.0, unit="µmol/mL")
+    summary = prediction_service.build_dataset("tpa_release")
+    dataset = db.get(PredictionDataset, summary["id"])
+    rows = load_dataset_rows(db, prediction_service.settings, dataset)
+    row = next(r for r in rows if r["unit_raw"] == "µmol/mL")
+    assert row["y"] == pytest.approx(140.0)
+    assert row["conversion_method"] == "micromolar_per_ml_to_millimolar"
+    assert row["conversion_method_description"] == "µmol/mL = mmol/L = mM"
+
+
+def test_rate_targets_derive_from_one_base_endpoint(prediction_service, db) -> None:
+    from enzyme_x.database.prediction_models import PredictionDataset
+    from enzyme_x.prediction.data.builder import load_dataset_rows
+
+    for target_id, formula, per_enzyme in (
+        ("tpa_release_rate", "tpa_release_mM / duration_hours", False),
+        (
+            "tpa_per_enzyme_rate",
+            "tpa_release_mM / duration_hours / enzyme_loading_mg_ml",
+            True,
+        ),
+    ):
+        summary = prediction_service.build_dataset(target_id)
+        assert summary["status"] == "ready"
+        assert summary["observation_count"] == 32
+        assert summary["summary"]["exclusion_reasons"]["missing_duration_for_rate"] == 1
+        dataset = db.get(PredictionDataset, summary["id"])
+        assert dataset.manifest["derivation_formula"] == formula
+        assert dataset.manifest["derived_from_target"] == "tpa_release"
+        rows = load_dataset_rows(db, prediction_service.settings, dataset)
+        assert rows
+        for row in rows:
+            duration = row["prerequisite_values"]["duration_hours"]
+            expected = row["base_value_normalized"] / duration
+            if per_enzyme:
+                expected /= row["prerequisite_values"]["enzyme_loading_mg_ml"]
+            assert row["y"] == pytest.approx(expected)
+            assert row["derived_from_target"] == "tpa_release"
+            assert row["derivation_formula"] == formula
+            aggregated_base = row["aggregation"]["target_derivation"][
+                "base_value_normalized"
+            ]
+            assert aggregated_base == pytest.approx(row["base_value_normalized"])
+
+
+def test_rate_targets_exclude_missing_prerequisites_without_imputation(
+    prediction_service, db, synthetic
+) -> None:
+    _add_semantics_experiment(
+        db,
+        synthetic,
+        # Duration is present, but mass loading is deliberately absent.
+        enzyme_concentration_value=None,
+        enzyme_concentration_unit=None,
+    )
+    summary = prediction_service.build_dataset("tpa_per_enzyme_rate")
+    assert summary["summary"]["exclusion_reasons"]["missing_enzyme_loading_for_rate"] == 1
+    assert summary["observation_count"] == 32
+
+
+def test_uncached_on_the_fly_mw_does_not_fill_mass_loading(
+    prediction_service, db, synthetic, monkeypatch
+) -> None:
+    from enzyme_x.prediction.data.builder import DatasetBuilder
+
+    original = DatasetBuilder._descriptors_for
+
+    def computed_only(self, protein):
+        descriptors, _ = original(self, protein)
+        descriptors = dict(descriptors)
+        descriptors["molecular_weight"] = 30000.0
+        return descriptors, "computed_on_fly"
+
+    monkeypatch.setattr(DatasetBuilder, "_descriptors_for", computed_only)
+    _add_semantics_experiment(
+        db,
+        synthetic,
+        enzyme_concentration_value=1.0,
+        enzyme_concentration_unit="uM",
+    )
+    summary = prediction_service.build_dataset("tpa_per_enzyme_rate")
+    assert summary["summary"]["exclusion_reasons"]["missing_enzyme_loading_for_rate"] == 1
+    assert summary["observation_count"] == 32
+
+
+def test_mhet_and_mass_loss_rates_keep_endpoints_distinct(
+    prediction_service, db, synthetic
+) -> None:
+    from enzyme_x.database.prediction_models import PredictionDataset
+    from enzyme_x.prediction.data.builder import load_dataset_rows
+
+    _add_semantics_experiment(
+        db,
+        synthetic,
+        endpoint="MHET_concentration",
+        value=0.2,
+        unit="mM",
+        duration_value=10.0,
+    )
+    _add_semantics_experiment(
+        db,
+        synthetic,
+        endpoint="mass_loss_percent",
+        value=10.0,
+        unit="%",
+        duration_value=20.0,
+    )
+    for target_id, base_id, formula, expected in (
+        ("mhet_release_rate", "mhet_release", "mhet_release_mM / duration_hours", 0.02),
+        ("pet_mass_loss_rate", "pet_mass_loss", "pet_mass_loss_percent / duration_hours", 0.5),
+    ):
+        summary = prediction_service.build_dataset(target_id)
+        # The single synthetic row is retained, but the unchanged eligibility
+        # gates still make this tiny fixture not eligible for modelling.
+        assert summary["status"] == "not_eligible"
+        assert summary["observation_count"] == 1
+        dataset = db.get(PredictionDataset, summary["id"])
+        row = load_dataset_rows(db, prediction_service.settings, dataset)[0]
+        assert row["y"] == pytest.approx(expected)
+        assert row["derived_from_target"] == base_id
+        assert row["derivation_formula"] == formula
+        assert dataset.manifest["derivation_formula"] == formula
 
 
 # -- training + registry ----------------------------------------------------------------
@@ -215,8 +388,11 @@ def test_training_beats_dummy_and_retains_runs(prediction_service) -> None:
     )
     result = _train_small(prediction_service)
     assert result["status"] == "completed"
+    assert result["requested_target_transform"] == "auto"
+    assert result["resolved_target_transform"] == "log1p"
     runs = result["runs"]
     assert len(runs) == 9
+    assert all(run["target_transform"] == "log1p" for run in runs)
     assert all(r["status"] == "completed" for r in runs)
     dummy_rmse = min(r["oof_metrics"]["rmse"] for r in runs if r["model_key"] == "dummy_mean")
     learned_rmse = min(
@@ -368,3 +544,10 @@ def test_cli_prediction_targets_and_audit(cli_env) -> None:
     result = runner.invoke(cli_app, ["prediction", "audit"])
     assert result.exit_code == 0, result.output
     assert "total_experiments" in result.output
+
+
+def test_cli_prediction_train_exposes_target_transform(cli_env) -> None:
+    result = CliRunner().invoke(cli_app, ["prediction", "train", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "--target-transform" in result.output
+    assert "auto" in result.output

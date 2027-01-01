@@ -3702,7 +3702,12 @@ def prediction_train(
     models: str | None = typer.Option(None, "--models", help="Comma-separated model keys."),
     configs: str | None = typer.Option(None, "--configs", help="Comma-separated config ids A-H."),
     strategy: str = typer.Option("sequence_cluster", "--strategy"),
-    transform: str = typer.Option("identity", "--transform", help="identity | log1p."),
+    transform: str = typer.Option(
+        "auto",
+        "--target-transform",
+        "--transform",
+        help="auto | identity | log1p; auto uses the target registry default.",
+    ),
     seed: int | None = typer.Option(None, "--seed"),
     locked_test_fraction: float = typer.Option(0.0, "--locked-test-fraction"),
     evaluate_locked_test: bool = typer.Option(False, "--evaluate-locked-test"),

@@ -16,7 +16,9 @@ import pandas as pd
 from enzyme_x.prediction.data.conditions import (
     CONDITION_CATEGORICAL_FEATURES,
     CONDITION_NUMERIC_FEATURES,
+    canonicalize_conditions,
 )
+from enzyme_x.prediction.features.derived import DERIVED_FEATURE_NAMES, derive_features
 from enzyme_x.prediction.features.groups import (
     BLOCK_CONDITIONS,
     BLOCK_DESCRIPTORS,
@@ -42,15 +44,24 @@ def assemble_matrix(
     data: dict[str, list[Any]] = {}
 
     if BLOCK_CONDITIONS in blocks:
+        condition_rows = [canonicalize_conditions(r.get("conditions") or {}) for r in rows]
+        derived_rows = [
+            derive_features(conditions, r.get("descriptors") or {})
+            for conditions, r in zip(condition_rows, rows, strict=True)
+        ]
         cols = []
         for name in CONDITION_NUMERIC_FEATURES:
             col = f"cond_{name}"
             cols.append(col)
-            data[col] = [r["conditions"].get(name) for r in rows]
+            data[col] = [conditions.get(name) for conditions in condition_rows]
+        for name in DERIVED_FEATURE_NAMES:
+            col = f"cond_derived_{name}"
+            cols.append(col)
+            data[col] = [derived[name] for derived in derived_rows]
         for name in CONDITION_CATEGORICAL_FEATURES:
             col = f"cond_{name}"
             cols.append(col)
-            data[col] = [r["conditions"].get(name) for r in rows]
+            data[col] = [conditions.get(name) for conditions in condition_rows]
         columns[BLOCK_CONDITIONS] = cols
 
     if BLOCK_DESCRIPTORS in blocks:

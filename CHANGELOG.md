@@ -4,6 +4,39 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — prediction unit semantics v3 and governed rate targets
+
+### Added
+- **WP1 unit governance**: governed mass/molar/length/molar-mass/specific-surface-area
+  conversions, including TPA/MHET mass↔molar paths through fixed analyte molar masses. Raw
+  values, raw units, dimensions, canonical units and conversion methods remain in provenance;
+  unknown or ambiguous units are not guessed.
+- **WP2 target registry**: TPA (166.13 g/mol) and MHET (194.18 g/mol, C10H10O5) mass-unit
+  recovery, with recorded `mass_to_molar_via_molar_mass_*` methods. Existing molar-unit methods
+  are unchanged; endpoints remain distinct.
+- **WP3 `exp-conditions-v3`**: separate mass/molar/percent loading fields, canonical particle,
+  material and crystallinity fields, and v2 read-time fallback. New builds emit v3; old datasets
+  are never edited.
+- **WP4 derived interactions**: row-wise `cond_derived_*` features with no fitted statistics.
+- **WP5 rate targets**: `tpa_release_rate`, `tpa_per_enzyme_rate`, `mhet_release_rate` and
+  `pet_mass_loss_rate`, each derived from one base endpoint with formula and prerequisite
+  provenance. Rate and endpoint datasets are alternative targets, never independent rows in one
+  dataset.
+- **WP6 modelling options**: `auto`/`identity`/`log1p` target transforms, original-scale metrics,
+  and `pls`/`knn` catalogue entries.
+
+### Changed
+- `tpa_release` and `mhet_release` default to `log1p` for new training runs; `auto` records the
+  resolved transform. Log1p predictions are inverse-transformed with `expm1`, and negative
+  inverse predictions are clipped to zero on the original non-negative target scale.
+- Existing datasets built on `exp-conditions-v2` used mixed-dimension loading features and are
+  **not comparable** to v3 builds. Replicate groups may change on a v3 rebuild; this is expected.
+  Historical Sprint-8 numbers stand as recorded; no locked test was evaluated for this work.
+
+### Notes
+- No database migration or new runtime dependency was introduced. Real-data rebuilds require a
+  host with the Kaggle-derived database and PAZy corpus.
+
 ## [Unreleased] — `enzyme-x chat`: an interactive shell over the orchestrator
 
 ### Added

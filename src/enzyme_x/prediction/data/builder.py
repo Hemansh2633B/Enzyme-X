@@ -25,6 +25,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import math
 import re
 import statistics
 from collections import Counter
@@ -46,13 +47,17 @@ from enzyme_x.prediction.data.conditions import (
 )
 from enzyme_x.prediction.data.units import convert
 from enzyme_x.prediction.splits.clustering import cluster_sequences
-from enzyme_x.prediction.targets.registry import get_target, map_endpoint
+from enzyme_x.prediction.targets.registry import (
+    get_target,
+    map_endpoint,
+    rate_derivation_formula,
+)
 from enzyme_x.protein_intelligence.sequence.validation import (
     normalize_sequence_for_analysis,
     sequence_sha256,
 )
 
-BUILDER_VERSION = "prediction-dataset-1.0.0"
+BUILDER_VERSION = "prediction-dataset-2.0.0"
 AGGREGATIONS = ("median", "mean", "first")
 
 
@@ -107,6 +112,14 @@ def _replicate_key(
     def rounded(value: Any) -> Any:
         return round(float(value), 6) if isinstance(value, (int, float)) else value
 
+    def loading_value(*keys: str) -> Any:
+        # Do not use `or`: a real zero is a value, not a missing field.
+        for key in keys:
+            value = conditions.get(key)
+            if value is not None:
+                return rounded(value)
+        return None
+
     signature = {
         "protein_id": protein_id,
         "publication_id": publication_id or "unknown_publication",
@@ -114,12 +127,20 @@ def _replicate_key(
         "ph": rounded(conditions.get("ph")),
         "duration_hours": rounded(conditions.get("duration_hours")),
         "enzyme_loading": (
-            rounded(conditions.get("enzyme_loading_normalized")),
-            conditions.get("enzyme_loading_unit"),
+            loading_value(
+                "enzyme_loading_mg_ml",
+                "enzyme_loading_molar_mm",
+                "enzyme_loading_percent",
+            ),
+            conditions.get("enzyme_loading_dimension"),
         ),
         "substrate_concentration": (
-            rounded(conditions.get("substrate_concentration_normalized")),
-            conditions.get("substrate_concentration_unit"),
+            loading_value(
+                "substrate_loading_mass_mg_ml",
+                "substrate_loading_molar_mm",
+                "substrate_loading_percent",
+            ),
+            conditions.get("substrate_loading_dimension"),
         ),
         "assay_method": conditions.get("assay_method"),
         "material_name": conditions.get("material_name"),
@@ -135,6 +156,64 @@ def _aggregate(values: list[float], method: str) -> float:
     if method == "first":
         return float(values[0])
     return float(statistics.median(values))
+
+
+def _derive_rate_value(
+    *,
+    target: Any,
+    base_target: Any,
+    base_value: float,
+    base_conversion_method: str,
+    conditions: dict[str, Any],
+) -> tuple[float | None, str | None, dict[str, Any] | None]:
+    """Derive one rate from a single base endpoint, or return an exclusion."""
+
+    formula = rate_derivation_formula(target)
+    if formula is None:
+        return None, "unknown_rate_derivation", None
+    try:
+        numeric_base = float(base_value)
+    except (TypeError, ValueError):
+        return None, "non_numeric_or_missing_value", None
+    if not math.isfinite(numeric_base):
+        return None, "non_numeric_or_missing_value", None
+
+    duration = conditions.get("duration_hours")
+    if duration is None:
+        return None, "missing_duration_for_rate", None
+    try:
+        duration = float(duration)
+    except (TypeError, ValueError):
+        return None, "missing_duration_for_rate", None
+    if not math.isfinite(duration) or duration <= 0.0:
+        return None, "invalid_duration_for_rate", None
+    prerequisites: dict[str, float] = {"duration_hours": duration}
+    derived = numeric_base / duration
+    if "enzyme_loading_mg_ml" in target.rate_requires:
+        loading = conditions.get("enzyme_loading_mg_ml")
+        if loading is None:
+            return None, "missing_enzyme_loading_for_rate", None
+        try:
+            loading = float(loading)
+        except (TypeError, ValueError):
+            return None, "missing_enzyme_loading_for_rate", None
+        if not math.isfinite(loading) or loading <= 0.0:
+            return None, "invalid_enzyme_loading_for_rate", None
+        prerequisites["enzyme_loading_mg_ml"] = loading
+        derived = derived / loading
+    derivation = {
+        "derived_from_target": base_target.id,
+        "rate_target": target.id,
+        "derivation_formula": formula,
+        "base_value_normalized": numeric_base,
+        "base_unit_canonical": base_target.canonical_unit,
+        "base_conversion_method": base_conversion_method,
+        "prerequisite_values": prerequisites,
+        # A short alias is convenient for artifact consumers; both names carry
+        # the same immutable values, never a second interpretation.
+        "prerequisites": prerequisites,
+    }
+    return derived, None, derivation
 
 
 class DatasetBuilder:
@@ -278,6 +357,12 @@ class DatasetBuilder:
         target = get_target(target_key)
         if target is None or not target.enabled:
             raise EnzymeXError(f"unknown or disabled prediction target {target_key!r}")
+        endpoint_target = get_target(target.rate_of) if target.rate_of else target
+        if endpoint_target is None or not endpoint_target.enabled:
+            raise EnzymeXError(f"unknown or disabled base target for {target_key!r}")
+        derivation_formula = rate_derivation_formula(target) if target.rate_of else None
+        if target.rate_of and derivation_formula is None:
+            raise EnzymeXError(f"rate target {target_key!r} has no recorded derivation formula")
         if aggregation not in AGGREGATIONS:
             raise EnzymeXError(f"unsupported aggregation {aggregation!r}; expected {AGGREGATIONS}")
         threshold = (
@@ -322,13 +407,14 @@ class DatasetBuilder:
             )
             if mapped is None:
                 if reason.startswith("material_category_ineligible") or (
-                    mapped is None and _looks_like_target_endpoint(experiment.endpoint, target)
+                    mapped is None
+                    and _looks_like_target_endpoint(experiment.endpoint, endpoint_target)
                 ):
                     exclude(experiment, reason)
                 else:
                     other_target_count += 1
                 continue
-            if mapped.id != target.id:
+            if mapped.id != endpoint_target.id:
                 other_target_count += 1
                 continue
             evidence_type = str(experiment.evidence_type or "").lower()
@@ -342,8 +428,9 @@ class DatasetBuilder:
             conversion = convert(
                 value,
                 unit,
-                expected_dimension=target.dimension,
-                expected_canonical_unit=target.canonical_unit,
+                expected_dimension=endpoint_target.dimension,
+                expected_canonical_unit=endpoint_target.canonical_unit,
+                molar_mass_g_mol=endpoint_target.molar_mass_g_mol,
             )
             if not conversion.ok:
                 exclude(experiment, conversion.reason or "unit_conversion_failed")
@@ -356,18 +443,49 @@ class DatasetBuilder:
             if not normalized_seq:
                 exclude(experiment, "missing_sequence")
                 continue
-            conditions = extract_conditions(experiment)
-            prepared.append(
-                {
-                    "experiment": experiment,
-                    "protein": protein,
-                    "sequence": normalized_seq,
-                    "sequence_sha256": sequence_sha256(normalized_seq),
-                    "value_normalized": conversion.normalized_value,
-                    "conversion_method": conversion.method,
-                    "conditions": conditions,
-                }
+            # Reuse the same per-protein descriptor cache for the v3 condition
+            # derivation.  In particular, no MW is inferred from an accession.
+            descriptors, descriptor_source = self._descriptors_for(protein)
+            # A sequence-derived MW is not a cached experimental descriptor.
+            # Use it for the loading derivation only when the descriptor artifact
+            # was actually stored; retain on-the-fly descriptors for other features.
+            protein_mw = (
+                descriptors.get("molecular_weight")
+                if descriptor_source == "stored_feature_set"
+                else None
             )
+            conditions = extract_conditions(
+                experiment,
+                protein_molecular_weight_da=protein_mw,
+            )
+            value_normalized = conversion.normalized_value
+            derivation = None
+            if target.rate_of:
+                value_normalized, rate_exclusion, derivation = _derive_rate_value(
+                    target=target,
+                    base_target=endpoint_target,
+                    base_value=float(conversion.normalized_value),
+                    base_conversion_method=conversion.method_id,
+                    conditions=conditions,
+                )
+                if rate_exclusion:
+                    exclude(experiment, rate_exclusion)
+                    continue
+            prepared_item = {
+                "experiment": experiment,
+                "protein": protein,
+                "sequence": normalized_seq,
+                "sequence_sha256": sequence_sha256(normalized_seq),
+                "value_normalized": value_normalized,
+                "conversion_method": conversion.method_id,
+                "conversion_method_description": conversion.method_description,
+                "conditions": conditions,
+                "descriptors": descriptors,
+                "descriptor_source": descriptor_source,
+            }
+            if derivation is not None:
+                prepared_item["derivation"] = derivation
+            prepared.append(prepared_item)
 
         # Pass 2: replicate grouping + aggregation.
         groups: dict[str, list[dict[str, Any]]] = {}
@@ -389,32 +507,56 @@ class DatasetBuilder:
             values = [float(i["value_normalized"]) for i in items]
             first = items[0]
             experiment = first["experiment"]
-            descriptors, descriptor_source = self._descriptors_for(first["protein"])
-            aggregated.append(
-                {
-                    "replicate_group_key": key,
-                    "protein": first["protein"],
-                    "sequence": first["sequence"],
-                    "sequence_sha256": first["sequence_sha256"],
-                    "publication_id": experiment.publication_id,
-                    "value_normalized": _aggregate(values, aggregation),
-                    "conversion_method": first["conversion_method"],
-                    "endpoint_raw": experiment.endpoint,
-                    "value_raw": experiment.value,
-                    "unit_raw": experiment.unit,
-                    "conditions": first["conditions"],
-                    "descriptors": descriptors,
-                    "descriptor_source": descriptor_source,
-                    "structure": self._structure_for(experiment.protein_id),
-                    "aggregation": {
-                        "method": aggregation,
-                        "n_replicates": len(items),
-                        "values": values,
-                        "experiment_ids": [i["experiment"].id for i in items],
-                    },
-                    "experiment_id": experiment.id,
-                }
-            )
+            descriptors = first.get("descriptors")
+            descriptor_source = first.get("descriptor_source")
+            if descriptors is None or descriptor_source is None:
+                descriptors, descriptor_source = self._descriptors_for(first["protein"])
+            derivation = first.get("derivation")
+            aggregation_info = {
+                "method": aggregation,
+                "n_replicates": len(items),
+                "values": values,
+                "experiment_ids": [i["experiment"].id for i in items],
+            }
+            if first.get("conversion_method_description"):
+                aggregation_info["conversion_method_description"] = first[
+                    "conversion_method_description"
+                ]
+            if derivation is not None:
+                derivation = dict(derivation)
+                base_values = [
+                    float(item["derivation"]["base_value_normalized"]) for item in items
+                ]
+                derivation["base_value_normalized"] = _aggregate(base_values, aggregation)
+                derivation["base_values"] = base_values
+                derivation["base_conversion_methods"] = [
+                    item["derivation"]["base_conversion_method"] for item in items
+                ]
+                aggregation_info["target_derivation"] = derivation
+            aggregated_row = {
+                "replicate_group_key": key,
+                "protein": first["protein"],
+                "sequence": first["sequence"],
+                "sequence_sha256": first["sequence_sha256"],
+                "publication_id": experiment.publication_id,
+                "value_normalized": _aggregate(values, aggregation),
+                "conversion_method": first["conversion_method"],
+                "conversion_method_description": first.get(
+                    "conversion_method_description", ""
+                ),
+                "endpoint_raw": experiment.endpoint,
+                "value_raw": experiment.value,
+                "unit_raw": experiment.unit,
+                "conditions": first["conditions"],
+                "descriptors": descriptors,
+                "descriptor_source": descriptor_source,
+                "structure": self._structure_for(experiment.protein_id),
+                "aggregation": aggregation_info,
+                "experiment_id": experiment.id,
+            }
+            if derivation is not None:
+                aggregated_row["derivation"] = derivation
+            aggregated.append(aggregated_row)
         # Publication years (additive; enables chronological evaluation).
         _pub_ids = {r["publication_id"] for r in aggregated if r.get("publication_id")}
         _pub_years: dict[str, int | None] = {}
@@ -587,29 +729,34 @@ class DatasetBuilder:
         out_dir.mkdir(parents=True, exist_ok=True)
         artifact_rows = []
         for index, row in enumerate(aggregated):
-            artifact_rows.append(
-                {
-                    "row_index": index,
-                    "protein_id": row["protein"].id,
-                    "protein_accession": row["protein"].uniprot_accession,
-                    "publication_id": row["publication_id"],
-                    "experiment_id": row["experiment_id"],
-                    "sequence_sha256": row["sequence_sha256"],
-                    "cluster_key": clustering["assignments"].get(row["protein"].id),
-                    "replicate_group_key": row["replicate_group_key"],
-                    "y": float(row["value_normalized"]),
-                    "unit_canonical": target.canonical_unit,
-                    "endpoint_raw": row["endpoint_raw"],
-                    "value_raw": row["value_raw"],
-                    "unit_raw": row["unit_raw"],
-                    "conversion_method": row["conversion_method"],
-                    "aggregation": row["aggregation"],
-                    "conditions": row["conditions"],
-                    "descriptors": row["descriptors"],
-                    "structure": row["structure"],
-                    "has_embedding": bool(row.get("has_embedding")),
-                }
-            )
+            artifact_row = {
+                "row_index": index,
+                "protein_id": row["protein"].id,
+                "protein_accession": row["protein"].uniprot_accession,
+                "publication_id": row["publication_id"],
+                "experiment_id": row["experiment_id"],
+                "sequence_sha256": row["sequence_sha256"],
+                "cluster_key": clustering["assignments"].get(row["protein"].id),
+                "replicate_group_key": row["replicate_group_key"],
+                "y": float(row["value_normalized"]),
+                "unit_canonical": target.canonical_unit,
+                "endpoint_raw": row["endpoint_raw"],
+                "value_raw": row["value_raw"],
+                "unit_raw": row["unit_raw"],
+                "conversion_method": row["conversion_method"],
+                "conversion_method_description": row.get("conversion_method_description", ""),
+                "aggregation": row["aggregation"],
+                "conditions": row["conditions"],
+                "descriptors": row["descriptors"],
+                "structure": row["structure"],
+                "has_embedding": bool(row.get("has_embedding")),
+            }
+            if row.get("derivation") is not None:
+                artifact_row["derivation"] = row["derivation"]
+                # Top-level aliases make the derivation visible to existing artifact readers;
+                # the nested object retains the complete, non-duplicated provenance document.
+                artifact_row.update(row["derivation"])
+            artifact_rows.append(artifact_row)
         # Sprint 1 (Task 5): complete versioning/provenance for the manifest.
         source_versions = Counter(
             str(e.dataset_version) if e.dataset_version else "unknown" for e in experiments
@@ -627,6 +774,11 @@ class DatasetBuilder:
             "builder_version": BUILDER_VERSION,
             "transformation_version": BUILDER_VERSION,
             "feature_schema_version": CONDITION_FEATURE_SCHEMA_VERSION,
+            "conditions_schema_version": CONDITION_FEATURE_SCHEMA_VERSION,
+            "replicate_grouping_note": (
+                "exp-conditions-v3 rebuilds may regroup replicates relative to v2; "
+                "this is expected because loading dimensions are now fingerprinted explicitly"
+            ),
             "source_version": source_versions.most_common(1)[0][0] if source_versions else None,
             "source_versions": dict(source_versions),
             "source_checksums": source_checksums,
@@ -635,6 +787,10 @@ class DatasetBuilder:
                 "source_checksums": source_checksums,
                 "builder_version": BUILDER_VERSION,
                 "feature_schema_version": CONDITION_FEATURE_SCHEMA_VERSION,
+                "conditions_schema_version": CONDITION_FEATURE_SCHEMA_VERSION,
+                "replicate_grouping_note": (
+                    "v3 rebuilds may regroup replicates versus v2; expected, not a bug"
+                ),
             },
             "included_observation_count": len(aggregated),
             "excluded_count": len(exclusions),
@@ -652,6 +808,24 @@ class DatasetBuilder:
             "is_synthetic": is_synthetic,
             "row_count": len(artifact_rows),
         }
+        if target.rate_of:
+            manifest.update(
+                {
+                    "derived_from_target": endpoint_target.id,
+                    "rate_target": target.id,
+                    "derivation_formula": derivation_formula,
+                    "rate_requires": list(target.rate_requires),
+                    "base_target": endpoint_target.id,
+                    "base_target_definition": endpoint_target.model_dump(mode="json"),
+                }
+            )
+            manifest["provenance"].update(
+                {
+                    "derived_from_target": endpoint_target.id,
+                    "derivation_formula": derivation_formula,
+                    "rate_requires": list(target.rate_requires),
+                }
+            )
         artifact_path = out_dir / "dataset.json.gz"
         payload = json.dumps({"manifest": manifest, "rows": artifact_rows}, sort_keys=True).encode(
             "utf-8"
@@ -746,6 +920,9 @@ def load_dataset_rows(
                 "value_raw": obs.value_raw,
                 "unit_raw": obs.unit_raw,
                 "conversion_method": obs.conversion_method,
+                "conversion_method_description": (obs.aggregation or {}).get(
+                    "conversion_method_description", ""
+                ),
                 "aggregation": obs.aggregation,
                 "conditions": obs.conditions,
                 "descriptors": obs.descriptors,
@@ -754,6 +931,11 @@ def load_dataset_rows(
             }
             for obs in observations
         ]
+        for row, obs in zip(rows, observations, strict=True):
+            derivation = (obs.aggregation or {}).get("target_derivation")
+            if derivation is not None:
+                row["derivation"] = derivation
+                row.update(derivation)
     # Attach embeddings by row order.
     matrix: np.ndarray | None = None
     if dataset.embedding_artifact_path:

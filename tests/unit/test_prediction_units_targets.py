@@ -12,7 +12,16 @@ def test_registry_defines_the_pet_targets() -> None:
     # WP2 added `aromatic_release_total` as a separate, governed target (an explicit-sum endpoint);
     # nothing was merged into the concentration targets.
     ids = {t.id for t in list_targets(enabled_only=True)}
-    assert ids == {"pet_mass_loss", "tpa_release", "mhet_release", "aromatic_release_total"}
+    assert ids == {
+        "pet_mass_loss",
+        "tpa_release",
+        "mhet_release",
+        "aromatic_release_total",
+        "tpa_release_rate",
+        "tpa_per_enzyme_rate",
+        "mhet_release_rate",
+        "pet_mass_loss_rate",
+    }
     assert get_target("pet_mass_loss").canonical_unit == "percent"
     assert get_target("tpa_release").dimension == "molar_concentration"
     assert get_target("unknown_target") is None

@@ -20,6 +20,7 @@ from enzyme_x.prediction.evaluation.metrics import (
     regression_metrics,
     residual_analysis,
 )
+from enzyme_x.prediction.models.pipelines import predict_original_scale
 
 
 def run_cross_validation(
@@ -30,6 +31,7 @@ def run_cross_validation(
     *,
     cluster_groups: list[str] | None = None,
     publication_groups: list[str] | None = None,
+    target_transform: str = "identity",
 ) -> dict[str, Any]:
     """Fit per-fold pipelines; return OOF predictions + metric bundles."""
     oof = np.full(len(y), np.nan, dtype=float)
@@ -38,7 +40,9 @@ def run_cross_validation(
     for fold_index, (train_idx, test_idx) in enumerate(splits):
         pipeline = make_pipeline(int(len(train_idx)))
         pipeline.fit(X.iloc[train_idx], y[train_idx])
-        predictions = np.asarray(pipeline.predict(X.iloc[test_idx]), dtype=float)
+        predictions = predict_original_scale(
+            pipeline, X.iloc[test_idx], target_transform=target_transform
+        )
         oof[test_idx] = predictions
         metrics = regression_metrics(y[test_idx], predictions)
         fold_metrics.append(metrics)
@@ -52,6 +56,8 @@ def run_cross_validation(
         )
     observed = np.isfinite(oof)
     result: dict[str, Any] = {
+        "target_transform": target_transform,
+        "prediction_scale": "original_target_units",
         "oof_predictions": oof,
         "fold_metrics": fold_records,
         "fold_summary": aggregate_fold_metrics(fold_metrics),

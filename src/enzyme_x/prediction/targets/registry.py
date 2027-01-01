@@ -13,6 +13,9 @@ Endpoint mapping policy (auditable, in order):
    explicit sum marker** → aromatic_release_total).
 3. Otherwise unmapped → excluded with reason (never guessed).
 
+Rate and endpoint datasets are alternative targets — never train on both as
+independent rows in one dataset.
+
 WP2 added `aromatic_release_total` (a *new* target, never merged into
 `tpa_release`/`mhet_release`): an endpoint that mentions both products is only
 eligible when the endpoint itself says it is a sum ("total", "sum", "+",
@@ -38,6 +41,12 @@ class TargetDefinition(BaseModel):
     canonical_unit: str
     supported_units: list[str] = Field(default_factory=list)
     permitted_transformations: list[str] = Field(default_factory=lambda: ["identity"])
+    # Concentration targets can declare a governed default; rate targets use
+    # rate_of/rate_requires to derive one base endpoint without blending.
+    default_transformation: str | None = None
+    molar_mass_g_mol: float | None = None
+    rate_of: str | None = None
+    rate_requires: tuple[str, ...] = ()
     endpoint_aliases: list[str] = Field(default_factory=list)
     # Material categories eligible for this target. Oligomer assays are
     # never eligible for polymer-degradation targets (Phase 1 invariant).
@@ -46,6 +55,25 @@ class TargetDefinition(BaseModel):
     scientific_interpretation: str = ""
     limitations: str = ""
     enabled: bool = True
+
+
+RATE_TARGET_GOVERNANCE_NOTE = (
+    "Rate and endpoint datasets are alternative targets — never train on both as independent "
+    "rows in one dataset."
+)
+
+RATE_DERIVATION_FORMULAS: dict[str, str] = {
+    "tpa_release_rate": "tpa_release_mM / duration_hours",
+    "tpa_per_enzyme_rate": (
+        "tpa_release_mM / duration_hours / enzyme_loading_mg_ml"
+    ),
+    "mhet_release_rate": "mhet_release_mM / duration_hours",
+    "pet_mass_loss_rate": "pet_mass_loss_percent / duration_hours",
+}
+
+
+def rate_derivation_formula(target: TargetDefinition) -> str | None:
+    return RATE_DERIVATION_FORMULAS.get(target.id) if target.rate_of else None
 
 
 def _pet_target(**kw: object) -> TargetDefinition:
@@ -71,6 +99,7 @@ TARGET_REGISTRY: dict[str, TargetDefinition] = {
         canonical_unit="percent",
         supported_units=["%", "percent", "pct", "fraction"],
         permitted_transformations=["identity"],
+        default_transformation="identity",
         endpoint_aliases=[
             "mass_loss_percent",
             "mass loss %",
@@ -107,8 +136,35 @@ TARGET_REGISTRY: dict[str, TargetDefinition] = {
         ),
         dimension="molar_concentration",
         canonical_unit="mM",
-        supported_units=["M", "mM", "uM", "µM", "nM", "mmol/L", "umol/L", "nmol/L"],
+        supported_units=[
+            "M",
+            "mM",
+            "uM",
+            "µM",
+            "nM",
+            "mmol/L",
+            "umol/L",
+            "nmol/L",
+            "mg/L",
+            "mg/mL",
+            "ug/L",
+            "ug/l",
+            "ug/mL",
+            "g/L",
+            "g/mL",
+            "g/ml",
+            "umol/mL",
+            "umol/ml",
+            "µmol/mL",
+            "µmol/ml",
+            "nmol/mL",
+            "nmol/ml",
+            "mmol/mL",
+            "mmol/ml",
+        ],
         permitted_transformations=["identity", "log1p"],
+        default_transformation="log1p",
+        molar_mass_g_mol=166.13,
         endpoint_aliases=[
             "tpa_concentration",
             "tpa concentration",
@@ -119,9 +175,10 @@ TARGET_REGISTRY: dict[str, TargetDefinition] = {
             "tpa",
         ],
         eligibility_notes=(
-            "Requires polymer-category PET and a molar concentration unit "
-            "convertible to mM. Mass-concentration units (mg/L, ug/mL) are "
-            "rejected: conversion needs the product molar mass convention."
+            "Requires polymer-category PET and a concentration unit convertible "
+            "to mM. Mass units convert through the fixed TPA molar mass "
+            "166.13 g/mol; the mass_to_molar_via_molar_mass_166.13 method is "
+            "recorded in row and manifest provenance."
         ),
         scientific_interpretation=(
             "Soluble monomer release measured at assay endpoint; depends on "
@@ -141,8 +198,35 @@ TARGET_REGISTRY: dict[str, TargetDefinition] = {
         ),
         dimension="molar_concentration",
         canonical_unit="mM",
-        supported_units=["M", "mM", "uM", "µM", "nM", "mmol/L", "umol/L", "nmol/L"],
+        supported_units=[
+            "M",
+            "mM",
+            "uM",
+            "µM",
+            "nM",
+            "mmol/L",
+            "umol/L",
+            "nmol/L",
+            "mg/L",
+            "mg/mL",
+            "ug/L",
+            "ug/l",
+            "ug/mL",
+            "g/L",
+            "g/mL",
+            "g/ml",
+            "umol/mL",
+            "umol/ml",
+            "µmol/mL",
+            "µmol/ml",
+            "nmol/mL",
+            "nmol/ml",
+            "mmol/mL",
+            "mmol/ml",
+        ],
         permitted_transformations=["identity", "log1p"],
+        default_transformation="log1p",
+        molar_mass_g_mol=194.18,
         endpoint_aliases=[
             "mhet_concentration",
             "mhet concentration",
@@ -151,9 +235,10 @@ TARGET_REGISTRY: dict[str, TargetDefinition] = {
             "mhet",
         ],
         eligibility_notes=(
-            "Requires polymer-category PET and a molar concentration unit "
-            "convertible to mM. MHET measured in oligomer-substrate assays "
-            "(material_category != polymer) is ineligible for this target."
+            "Requires polymer-category PET and a concentration unit convertible "
+            "to mM. Mass units convert through the fixed MHET molar mass "
+            "194.18 g/mol (C10H10O5), with the method recorded in provenance. "
+            "MHET measured in oligomer-substrate assays is ineligible."
         ),
         scientific_interpretation=(
             "Intermediate product accumulation from PET polymer; MHET is "
@@ -163,6 +248,84 @@ TARGET_REGISTRY: dict[str, TargetDefinition] = {
             "Net accumulation, not gross production; sensitive to downstream "
             "MHETase-type activity and reaction duration."
         ),
+    ),
+    # Rate targets are derived views of one base endpoint, never additional raw
+    # endpoint aliases.  They remain separate dataset targets and are never blended.
+    "tpa_release_rate": _pet_target(
+        id="tpa_release_rate",
+        name="TPA release rate",
+        description="TPA molar concentration accumulated per reported reaction hour.",
+        dimension="molar_concentration_per_time",
+        canonical_unit="mM/h",
+        supported_units=[],
+        permitted_transformations=["identity"],
+        default_transformation="identity",
+        rate_of="tpa_release",
+        rate_requires=("duration_hours",),
+        endpoint_aliases=[],
+        eligibility_notes=(
+            "Derived only from tpa_release with a positive reported duration. "
+            "Missing duration is excluded as missing_duration_for_rate."
+        ),
+        scientific_interpretation="Rate derived from one TPA endpoint; not a blended endpoint.",
+        limitations="Requires a positive duration and retains the base TPA provenance.",
+    ),
+    "tpa_per_enzyme_rate": _pet_target(
+        id="tpa_per_enzyme_rate",
+        name="TPA release rate per enzyme loading",
+        description="TPA molar release rate normalized by mass-concentration enzyme loading.",
+        dimension="molar_concentration_per_massconc_time",
+        canonical_unit="mM/h per mg/mL",
+        supported_units=[],
+        permitted_transformations=["identity"],
+        default_transformation="identity",
+        rate_of="tpa_release",
+        rate_requires=("duration_hours", "enzyme_loading_mg_ml"),
+        endpoint_aliases=[],
+        eligibility_notes=(
+            "Derived only from tpa_release with positive duration and a present, positive "
+            "enzyme_loading_mg_ml value. Molar loading alone is not substituted for mass loading."
+        ),
+        scientific_interpretation="TPA rate per mg/mL enzyme loading from one base endpoint.",
+        limitations="Missing or non-positive mass loading is excluded, never imputed.",
+    ),
+    "mhet_release_rate": _pet_target(
+        id="mhet_release_rate",
+        name="MHET release rate",
+        description="MHET molar concentration accumulated per reported reaction hour.",
+        dimension="molar_concentration_per_time",
+        canonical_unit="mM/h",
+        supported_units=[],
+        permitted_transformations=["identity"],
+        default_transformation="identity",
+        rate_of="mhet_release",
+        rate_requires=("duration_hours",),
+        endpoint_aliases=[],
+        eligibility_notes=(
+            "Derived only from mhet_release with a positive reported duration. "
+            "Missing duration is excluded as missing_duration_for_rate."
+        ),
+        scientific_interpretation="Rate derived from one MHET endpoint; not a blended endpoint.",
+        limitations="Requires a positive duration and retains the base MHET provenance.",
+    ),
+    "pet_mass_loss_rate": _pet_target(
+        id="pet_mass_loss_rate",
+        name="PET mass-loss rate",
+        description="PET percent mass loss accumulated per reported reaction hour.",
+        dimension="percent_per_time",
+        canonical_unit="%/h",
+        supported_units=[],
+        permitted_transformations=["identity"],
+        default_transformation="identity",
+        rate_of="pet_mass_loss",
+        rate_requires=("duration_hours",),
+        endpoint_aliases=[],
+        eligibility_notes=(
+            "Derived only from pet_mass_loss with a positive reported duration. "
+            "Missing duration is excluded as missing_duration_for_rate."
+        ),
+        scientific_interpretation="Mass-loss rate derived from one PET mass-loss endpoint.",
+        limitations="Requires a positive duration; mass loss and soluble products stay distinct.",
     ),
     # -- WP2: new governed targets. Registered separately; never merged. ------------------
     "aromatic_release_total": _pet_target(
@@ -261,6 +424,27 @@ def get_target(target_id: str) -> TargetDefinition | None:
     return TARGET_REGISTRY.get(target_id)
 
 
+def resolve_target_transform(
+    target: TargetDefinition | None, requested: str
+) -> str:
+    """Resolve ``auto`` without changing an explicitly requested transform.
+
+    The registry default is preferred; if a target has none, its first
+    permitted transform is used.  Missing target metadata safely falls back to
+    identity for old artifacts.
+    """
+
+    if requested != "auto":
+        return requested
+    if target is None:
+        return "identity"
+    return target.default_transformation or (
+        target.permitted_transformations[0]
+        if target.permitted_transformations
+        else "identity"
+    )
+
+
 def normalize_endpoint(endpoint: str | None) -> str:
     return " ".join(str(endpoint or "").strip().lower().replace("_", " ").split())
 
@@ -277,7 +461,8 @@ def map_endpoint(
         return None, "missing_endpoint"
     # 1. Exact alias match.
     for target in TARGET_REGISTRY.values():
-        if not target.enabled:
+        # Rate definitions are derived dataset targets, not raw endpoint aliases.
+        if not target.enabled or target.rate_of:
             continue
         aliases = {normalize_endpoint(a) for a in target.endpoint_aliases}
         if normalized in aliases:

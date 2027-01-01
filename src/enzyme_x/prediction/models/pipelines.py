@@ -44,6 +44,52 @@ def _categorical_block():
     )
 
 
+def inverse_transform_predictions(
+    predictions: Any, target_transform: str = "identity"
+) -> np.ndarray:
+    """Return predictions on the original target scale.
+
+    Log1p targets are concentrations/rates and therefore non-negative.  A
+    negative ``expm1`` prediction is clipped to zero; this is an explicit
+    prediction constraint, not a target-value imputation.  Identity predictions
+    are returned unchanged.
+    """
+
+    values = np.asarray(predictions, dtype=float)
+    if target_transform == "identity":
+        return values
+    if target_transform == "log1p":
+        return np.maximum(np.expm1(values), 0.0)
+    raise ValueError(f"unsupported target_transform {target_transform!r}")
+
+
+def _inverse_log1p(values: Any) -> np.ndarray:
+    # Top-level function keeps the fitted pipeline pickleable.
+    return inverse_transform_predictions(values, "log1p")
+
+
+def predict_original_scale(
+    pipeline: Any, X: Any, *, target_transform: str = "identity"
+) -> np.ndarray:
+    """Predict in original units without double-inverting TTR pipelines."""
+
+    predictions = np.asarray(pipeline.predict(X), dtype=float)
+    if predictions.ndim > 1 and predictions.shape[1] == 1:
+        predictions = predictions[:, 0]
+    if target_transform == "log1p":
+        try:
+            from sklearn.compose import TransformedTargetRegressor
+        except ImportError:  # pragma: no cover - sklearn is required for fitting
+            transformed = False
+        else:
+            transformed = isinstance(pipeline, TransformedTargetRegressor)
+        if not transformed:
+            predictions = inverse_transform_predictions(predictions, "log1p")
+    elif target_transform != "identity":
+        raise ValueError(f"unsupported target_transform {target_transform!r}")
+    return predictions
+
+
 def build_pipeline(
     model_key: str,
     *,
@@ -94,7 +140,7 @@ def build_pipeline(
         return TransformedTargetRegressor(
             regressor=pipeline,
             func=np.log1p,
-            inverse_func=np.expm1,
+            inverse_func=_inverse_log1p,
             check_inverse=False,
         )
     raise ValueError(f"unsupported target_transform {target_transform!r}")
@@ -109,7 +155,12 @@ def safe_pca_components(embedding_dim: int, n_train: int, *, cap: int = 32) -> i
 
 
 def fit_predict_fold(
-    pipeline: Any, X_train: pd.DataFrame, y_train: np.ndarray, X_test: pd.DataFrame
+    pipeline: Any,
+    X_train: pd.DataFrame,
+    y_train: np.ndarray,
+    X_test: pd.DataFrame,
+    *,
+    target_transform: str = "identity",
 ) -> np.ndarray:
     pipeline.fit(X_train, y_train)
-    return np.asarray(pipeline.predict(X_test), dtype=float)
+    return predict_original_scale(pipeline, X_test, target_transform=target_transform)
