@@ -139,9 +139,13 @@ def extract_conditions(
             if molar_conv.ok:
                 enz_molar = molar_conv.normalized_value
                 enz_molar_method = molar_conv.method
-                if _positive_finite(protein_molecular_weight_da):
+                if (
+                    enz_molar is not None
+                    and protein_molecular_weight_da is not None
+                    and _positive_finite(protein_molecular_weight_da)
+                ):
                     mw = float(protein_molecular_weight_da)
-                    enz_mass = float(enz_molar) * mw / 1000.0
+                    enz_mass = enz_molar * mw / 1000.0
                     enz_mass_method = (
                         f"{molar_conv.method}+molar_to_mass_via_protein_molecular_weight_"
                         f"{_mw_label(mw)}"
@@ -155,6 +159,10 @@ def extract_conditions(
     # The primary legacy value and its dimension describe the value in that
     # alias, not necessarily the original reported unit.  Separate source and
     # per-field methods below preserve both sides of a molar→mass derivation.
+    enz_legacy_value: float | None
+    enz_legacy_dimension: str | None
+    enz_legacy_canonical: str | None
+    enz_legacy_method: str | None
     if enz_mass is not None:
         enz_legacy_value = enz_mass
         enz_legacy_dimension = "mass_concentration"
@@ -226,6 +234,10 @@ def extract_conditions(
             if percent_conv.ok:
                 sub_percent = percent_conv.normalized_value
                 sub_percent_method = percent_conv.method
+    sub_legacy_value: float | None
+    sub_legacy_dimension: str | None
+    sub_legacy_canonical: str | None
+    sub_legacy_method: str | None
     if sub_mass is not None:
         sub_legacy_value = sub_mass
         sub_legacy_dimension = "mass_concentration"
@@ -256,9 +268,11 @@ def extract_conditions(
             conditions, "crystallinity_percent", "crystallinity_fraction", "crystallinity"
         )
     crystallinity = _as_float(crys_value)
-    crys_unit = _pick(substrate_props, "crystallinity_unit") or _pick(
-        substrate_props, f"{crys_key}_unit" if crys_key else "crystallinity_unit"
-    ) or _pick(conditions, "crystallinity_unit")
+    crys_unit = (
+        _pick(substrate_props, "crystallinity_unit")
+        or _pick(substrate_props, f"{crys_key}_unit" if crys_key else "crystallinity_unit")
+        or _pick(conditions, "crystallinity_unit")
+    )
     crys_percent = None
     crys_method = None
     crys_dimension = None
@@ -338,11 +352,11 @@ def extract_conditions(
     mn_da, mn_dimension, mn_canonical, mn_method = material_conversion(
         mn_value, mn_unit, "molar_mass"
     )
-    thickness_um, thickness_dimension, thickness_canonical, thickness_method = (
-        material_conversion(thickness_value, thickness_unit, "length")
+    thickness_um, thickness_dimension, thickness_canonical, thickness_method = material_conversion(
+        thickness_value, thickness_unit, "length"
     )
-    surface_area_m2_g, surface_dimension, surface_canonical, surface_method = (
-        material_conversion(surface_area_value, surface_area_unit, "specific_surface_area")
+    surface_area_m2_g, surface_dimension, surface_canonical, surface_method = material_conversion(
+        surface_area_value, surface_area_unit, "specific_surface_area"
     )
 
     morphology = _pick(substrate_props, "morphology") or _pick(conditions, "morphology")
@@ -418,9 +432,7 @@ def extract_conditions(
         "substrate_loading_source_conversion_method": (
             substrate_conv.method if substrate_conv else None
         ),
-        "substrate_loading_conversion_reason": (
-            substrate_conv.reason if substrate_conv else None
-        ),
+        "substrate_loading_conversion_reason": (substrate_conv.reason if substrate_conv else None),
         # Legacy raw material fields remain for provenance and v2 readers.
         "crystallinity": crystallinity,
         "crystallinity_raw": crystallinity,
@@ -522,9 +534,7 @@ def _legacy_dimension(
     return None, str(unit) if unit is not None else None
 
 
-def _legacy_loading_value(
-    value: Any, dimension: str | None, unit: str | None
-) -> float | None:
+def _legacy_loading_value(value: Any, dimension: str | None, unit: str | None) -> float | None:
     if value is None or dimension not in {
         "mass_concentration",
         "molar_concentration",

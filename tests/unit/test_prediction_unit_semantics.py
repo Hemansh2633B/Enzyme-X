@@ -122,9 +122,7 @@ def test_mass_to_molar_uses_recorded_analyte_molar_mass() -> None:
     assert result.method == "mass_to_molar_via_molar_mass_166.13"
     assert result.dimension == "molar_concentration"
     assert result.canonical_unit == "mM"
-    one = convert(
-        1.0, "mg/L", expected_dimension="molar_concentration", molar_mass_g_mol=166.13
-    )
+    one = convert(1.0, "mg/L", expected_dimension="molar_concentration", molar_mass_g_mol=166.13)
     assert one.normalized_value == pytest.approx(1.0 / 166.13)
 
 
@@ -175,9 +173,10 @@ def test_v3_molar_enzyme_loading_uses_only_supplied_protein_mw() -> None:
     with_mw = extract_conditions(experiment, protein_molecular_weight_da=30000.0)
     assert with_mw["enzyme_loading_molar_mm"] == pytest.approx(0.001)
     assert with_mw["enzyme_loading_mg_ml"] == pytest.approx(0.03)
-    assert "molar_to_mass_via_protein_molecular_weight" in with_mw[
-        "enzyme_loading_mass_conversion_method"
-    ]
+    assert (
+        "molar_to_mass_via_protein_molecular_weight"
+        in with_mw["enzyme_loading_mass_conversion_method"]
+    )
     assert with_mw["enzyme_loading_source_dimension"] == "molar_concentration"
     without_mw = extract_conditions(experiment)
     assert without_mw["enzyme_loading_molar_mm"] == pytest.approx(0.001)
@@ -239,9 +238,7 @@ def test_v3_explicit_crystallinity_percent_takes_precedence_over_generic_alias()
 
 def test_v3_substrate_percent_requires_a_literal_percent_unit() -> None:
     percent = extract_conditions(
-        _condition_experiment(
-            conditions={"substrate_loading": 10.0, "substrate_loading_unit": "%"}
-        )
+        _condition_experiment(conditions={"substrate_loading": 10.0, "substrate_loading_unit": "%"})
     )
     assert percent["substrate_loading_percent"] == pytest.approx(10.0)
     ambiguous = extract_conditions(
@@ -362,49 +359,78 @@ def test_derived_features_propagate_none_and_invalid_zero_cases() -> None:
     assert derived_features.log_duration_hours({"duration_hours": 0.0}) is None
     assert derived_features.log_enzyme_loading_mg_ml({"enzyme_loading_mg_ml": -1.0}) is None
     assert derived_features.log_particle_size_um({"particle_size_um": 0.0}) is None
-    assert derived_features.enzyme_exposure_mg_ml_h(
-        {"enzyme_loading_mg_ml": 2.0, "duration_hours": 0.0}
-    ) == 0.0
-    assert derived_features.enzyme_exposure_mg_ml_h(
-        {"enzyme_loading_mg_ml": -2.0, "duration_hours": 2.0}
-    ) is None
-    assert derived_features.enzyme_per_substrate(
-        {"enzyme_loading_mg_ml": 2.0, "substrate_loading_mass_mg_ml": 0.0}
-    ) is None
-    assert derived_features.substrate_per_enzyme(
-        {"enzyme_loading_mg_ml": 0.0, "substrate_loading_mass_mg_ml": 2.0}
-    ) is None
-    assert derived_features.enzyme_per_substrate(
-        {"enzyme_loading_molar_mm": 2.0, "substrate_loading_mass_mg_ml": 2.0}
-    ) is None
+    assert (
+        derived_features.enzyme_exposure_mg_ml_h(
+            {"enzyme_loading_mg_ml": 2.0, "duration_hours": 0.0}
+        )
+        == 0.0
+    )
+    assert (
+        derived_features.enzyme_exposure_mg_ml_h(
+            {"enzyme_loading_mg_ml": -2.0, "duration_hours": 2.0}
+        )
+        is None
+    )
+    assert (
+        derived_features.enzyme_per_substrate(
+            {"enzyme_loading_mg_ml": 2.0, "substrate_loading_mass_mg_ml": 0.0}
+        )
+        is None
+    )
+    assert (
+        derived_features.substrate_per_enzyme(
+            {"enzyme_loading_mg_ml": 0.0, "substrate_loading_mass_mg_ml": 2.0}
+        )
+        is None
+    )
+    assert (
+        derived_features.enzyme_per_substrate(
+            {"enzyme_loading_molar_mm": 2.0, "substrate_loading_mass_mg_ml": 2.0}
+        )
+        is None
+    )
 
 
 def test_derived_zero_and_negative_guards_are_explicit() -> None:
-    assert derived_features.temp_duration(
-        {"temperature_c": 30.0, "duration_hours": 0.0}
-    ) == 0.0
-    assert derived_features.temp_duration(
-        {"temperature_c": 30.0, "duration_hours": -1.0}
-    ) is None
+    assert derived_features.temp_duration({"temperature_c": 30.0, "duration_hours": 0.0}) == 0.0
+    assert derived_features.temp_duration({"temperature_c": 30.0, "duration_hours": -1.0}) is None
     assert derived_features.ph_minus_pi({"ph": 7.0}, {}) is None
-    assert derived_features.crystallinity_surface_proxy(
-        {"crystallinity_percent": 0.0, "surface_area_m2_g": 2.0}
-    ) == 0.0
-    assert derived_features.crystallinity_surface_proxy(
-        {"crystallinity_percent": 50.0, "surface_area_m2_g": 0.0}
-    ) == 0.0
-    assert derived_features.crystallinity_surface_proxy(
-        {"crystallinity_percent": -1.0, "surface_area_m2_g": 2.0}
-    ) is None
-    assert derived_features.enzyme_per_substrate(
-        {"enzyme_loading_mg_ml": 0.0, "substrate_loading_mass_mg_ml": 2.0}
-    ) == 0.0
-    assert derived_features.substrate_per_enzyme(
-        {"enzyme_loading_mg_ml": 2.0, "substrate_loading_mass_mg_ml": 0.0}
-    ) == 0.0
-    assert derived_features.enzyme_per_substrate(
-        {"enzyme_loading_mg_ml": -1.0, "substrate_loading_mass_mg_ml": 2.0}
-    ) is None
+    assert (
+        derived_features.crystallinity_surface_proxy(
+            {"crystallinity_percent": 0.0, "surface_area_m2_g": 2.0}
+        )
+        == 0.0
+    )
+    assert (
+        derived_features.crystallinity_surface_proxy(
+            {"crystallinity_percent": 50.0, "surface_area_m2_g": 0.0}
+        )
+        == 0.0
+    )
+    assert (
+        derived_features.crystallinity_surface_proxy(
+            {"crystallinity_percent": -1.0, "surface_area_m2_g": 2.0}
+        )
+        is None
+    )
+    assert (
+        derived_features.enzyme_per_substrate(
+            {"enzyme_loading_mg_ml": 0.0, "substrate_loading_mass_mg_ml": 2.0}
+        )
+        == 0.0
+    )
+    assert (
+        derived_features.substrate_per_enzyme(
+            {"enzyme_loading_mg_ml": 2.0, "substrate_loading_mass_mg_ml": 0.0}
+        )
+        == 0.0
+    )
+    assert (
+        derived_features.enzyme_per_substrate(
+            {"enzyme_loading_mg_ml": -1.0, "substrate_loading_mass_mg_ml": 2.0}
+        )
+        is None
+    )
 
 
 def test_conditions_matrix_includes_derived_interaction_block() -> None:
@@ -562,6 +588,6 @@ def test_percent_fraction_bounds_are_retained() -> None:
         0.25, "fraction", expected_dimension="percent"
     ).normalized_value == pytest.approx(25.0)
     assert not convert(1.5, "fraction", expected_dimension="percent").ok
-    assert convert(
-        150.0, "%", expected_dimension="percent"
-    ).normalized_value == pytest.approx(150.0)
+    assert convert(150.0, "%", expected_dimension="percent").normalized_value == pytest.approx(
+        150.0
+    )

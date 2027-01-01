@@ -435,6 +435,9 @@ class DatasetBuilder:
             if not conversion.ok:
                 exclude(experiment, conversion.reason or "unit_conversion_failed")
                 continue
+            if conversion.normalized_value is None:
+                exclude(experiment, "missing_normalized_value")
+                continue
             protein: Any = experiment.protein
             if protein is None:
                 exclude(experiment, "missing_protein")
@@ -458,7 +461,7 @@ class DatasetBuilder:
                 experiment,
                 protein_molecular_weight_da=protein_mw,
             )
-            value_normalized = conversion.normalized_value
+            value_normalized: float | None = conversion.normalized_value
             derivation = None
             if target.rate_of:
                 value_normalized, rate_exclusion, derivation = _derive_rate_value(
@@ -507,10 +510,10 @@ class DatasetBuilder:
             values = [float(i["value_normalized"]) for i in items]
             first = items[0]
             experiment = first["experiment"]
-            descriptors = first.get("descriptors")
-            descriptor_source = first.get("descriptor_source")
-            if descriptors is None or descriptor_source is None:
-                descriptors, descriptor_source = self._descriptors_for(first["protein"])
+            group_descriptors: dict[str, float] | None = first.get("descriptors")
+            group_descriptor_source: str | None = first.get("descriptor_source")
+            if group_descriptors is None or group_descriptor_source is None:
+                group_descriptors, group_descriptor_source = self._descriptors_for(first["protein"])
             derivation = first.get("derivation")
             aggregation_info = {
                 "method": aggregation,
@@ -524,9 +527,7 @@ class DatasetBuilder:
                 ]
             if derivation is not None:
                 derivation = dict(derivation)
-                base_values = [
-                    float(item["derivation"]["base_value_normalized"]) for item in items
-                ]
+                base_values = [float(item["derivation"]["base_value_normalized"]) for item in items]
                 derivation["base_value_normalized"] = _aggregate(base_values, aggregation)
                 derivation["base_values"] = base_values
                 derivation["base_conversion_methods"] = [
@@ -541,15 +542,13 @@ class DatasetBuilder:
                 "publication_id": experiment.publication_id,
                 "value_normalized": _aggregate(values, aggregation),
                 "conversion_method": first["conversion_method"],
-                "conversion_method_description": first.get(
-                    "conversion_method_description", ""
-                ),
+                "conversion_method_description": first.get("conversion_method_description", ""),
                 "endpoint_raw": experiment.endpoint,
                 "value_raw": experiment.value,
                 "unit_raw": experiment.unit,
                 "conditions": first["conditions"],
-                "descriptors": descriptors,
-                "descriptor_source": descriptor_source,
+                "descriptors": group_descriptors,
+                "descriptor_source": group_descriptor_source,
                 "structure": self._structure_for(experiment.protein_id),
                 "aggregation": aggregation_info,
                 "experiment_id": experiment.id,

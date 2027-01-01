@@ -328,9 +328,7 @@ def convert(
     if method == "fraction_to_percent" and not (0.0 <= float(value) <= 1.0):
         return ConversionResult(False, None, canonical, dimension, method, "fraction_out_of_range")
     method_description = (
-        "µmol/mL = mmol/L = mM"
-        if lower == "umol/ml" and dimension == "molar_concentration"
-        else ""
+        "µmol/mL = mmol/L = mM" if lower == "umol/ml" and dimension == "molar_concentration" else ""
     )
     return ConversionResult(
         True,

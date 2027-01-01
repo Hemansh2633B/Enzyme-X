@@ -1408,9 +1408,10 @@ def _request_conditions(payload: dict[str, Any]) -> dict[str, Any]:
             out["enzyme_loading_unit"] = conversion.canonical_unit
             out["enzyme_loading_dimension"] = conversion.dimension
             out["enzyme_loading_canonical_unit"] = conversion.canonical_unit
-    if out["substrate_concentration_normalized"] is None and payload.get(
-        "substrate_loading_value"
-    ) is not None:
+    if (
+        out["substrate_concentration_normalized"] is None
+        and payload.get("substrate_loading_value") is not None
+    ):
         conversion = unit_convert(
             float(payload["substrate_loading_value"]),
             payload.get("substrate_loading_unit"),

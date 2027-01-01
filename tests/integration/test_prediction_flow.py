@@ -279,9 +279,7 @@ def test_rate_targets_derive_from_one_base_endpoint(prediction_service, db) -> N
             assert row["y"] == pytest.approx(expected)
             assert row["derived_from_target"] == "tpa_release"
             assert row["derivation_formula"] == formula
-            aggregated_base = row["aggregation"]["target_derivation"][
-                "base_value_normalized"
-            ]
+            aggregated_base = row["aggregation"]["target_derivation"]["base_value_normalized"]
             assert aggregated_base == pytest.approx(row["base_value_normalized"])
 
 

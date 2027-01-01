@@ -58,13 +58,7 @@ def enzyme_exposure_mg_ml_h(conditions: dict[str, Any]) -> float | None:
 def enzyme_per_substrate(conditions: dict[str, Any]) -> float | None:
     enzyme = _number(conditions, "enzyme_loading_mg_ml")
     substrate = _number(conditions, "substrate_loading_mass_mg_ml")
-    if (
-        enzyme is None
-        or substrate is None
-        or enzyme < 0.0
-        or substrate < 0.0
-        or substrate == 0.0
-    ):
+    if enzyme is None or substrate is None or enzyme < 0.0 or substrate < 0.0 or substrate == 0.0:
         return None
     return enzyme / substrate
 
@@ -72,13 +66,7 @@ def enzyme_per_substrate(conditions: dict[str, Any]) -> float | None:
 def substrate_per_enzyme(conditions: dict[str, Any]) -> float | None:
     enzyme = _number(conditions, "enzyme_loading_mg_ml")
     substrate = _number(conditions, "substrate_loading_mass_mg_ml")
-    if (
-        enzyme is None
-        or substrate is None
-        or enzyme < 0.0
-        or substrate < 0.0
-        or enzyme == 0.0
-    ):
+    if enzyme is None or substrate is None or enzyme < 0.0 or substrate < 0.0 or enzyme == 0.0:
         return None
     return substrate / enzyme
 
@@ -104,12 +92,7 @@ def ph_minus_pi(
 def crystallinity_surface_proxy(conditions: dict[str, Any]) -> float | None:
     crystallinity = _number(conditions, "crystallinity_percent")
     surface_area = _number(conditions, "surface_area_m2_g")
-    if (
-        crystallinity is None
-        or surface_area is None
-        or crystallinity < 0.0
-        or surface_area < 0.0
-    ):
+    if crystallinity is None or surface_area is None or crystallinity < 0.0 or surface_area < 0.0:
         return None
     return crystallinity * surface_area
 

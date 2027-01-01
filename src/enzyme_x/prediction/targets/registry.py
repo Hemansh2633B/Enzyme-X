@@ -64,9 +64,7 @@ RATE_TARGET_GOVERNANCE_NOTE = (
 
 RATE_DERIVATION_FORMULAS: dict[str, str] = {
     "tpa_release_rate": "tpa_release_mM / duration_hours",
-    "tpa_per_enzyme_rate": (
-        "tpa_release_mM / duration_hours / enzyme_loading_mg_ml"
-    ),
+    "tpa_per_enzyme_rate": ("tpa_release_mM / duration_hours / enzyme_loading_mg_ml"),
     "mhet_release_rate": "mhet_release_mM / duration_hours",
     "pet_mass_loss_rate": "pet_mass_loss_percent / duration_hours",
 }
@@ -424,9 +422,7 @@ def get_target(target_id: str) -> TargetDefinition | None:
     return TARGET_REGISTRY.get(target_id)
 
 
-def resolve_target_transform(
-    target: TargetDefinition | None, requested: str
-) -> str:
+def resolve_target_transform(target: TargetDefinition | None, requested: str) -> str:
     """Resolve ``auto`` without changing an explicitly requested transform.
 
     The registry default is preferred; if a target has none, its first
@@ -439,9 +435,7 @@ def resolve_target_transform(
     if target is None:
         return "identity"
     return target.default_transformation or (
-        target.permitted_transformations[0]
-        if target.permitted_transformations
-        else "identity"
+        target.permitted_transformations[0] if target.permitted_transformations else "identity"
     )
 
 
