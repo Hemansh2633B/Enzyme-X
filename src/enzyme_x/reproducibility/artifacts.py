@@ -104,16 +104,35 @@ def _identity_table(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return table
 
 
+def pyarrow_problem() -> str | None:
+    """Why a parquet table cannot be written here, or ``None`` when it can.
+
+    ``importlib`` cannot answer this: a pyarrow that is installed but built for NumPy ≥ 2 raises
+    ``ImportError`` on import ("pyarrow requires NumPy 2.0 or newer"). Reporting "not installed"
+    for that case sends the reader to the wrong fix, so the probe imports it and quotes the reason.
+    """
+
+    try:
+        import pyarrow  # noqa: F401
+        import pyarrow.parquet  # noqa: F401
+    except ImportError as exc:
+        message = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+        return message
+    return None
+
+
 def _write_table(table: list[dict[str, Any]], out_dir: Path, fmt: str) -> tuple[Path, str]:
     if fmt == "parquet":
-        try:
-            import pyarrow as pa
-            import pyarrow.parquet as pq
-        except ImportError as exc:  # pragma: no cover - exercised by the CSV fallback test
+        problem = pyarrow_problem()
+        if problem is not None:
             raise ArtifactError(
-                "parquet requested but pyarrow is not installed "
-                "(install `enzyme-x[artifacts]` or pass --table-format csv)"
-            ) from exc
+                f"parquet requested but pyarrow cannot be used here ({problem}); "
+                "install `enzyme-x[artifacts]` (pyarrow needs NumPy >= 2) "
+                "or pass --table-format csv"
+            )
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
         path = out_dir / f"{TABLE_STEM}.parquet"
         columns: dict[str, list[Any]] = {}
         for record in table:

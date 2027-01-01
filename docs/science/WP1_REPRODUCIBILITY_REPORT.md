@@ -13,8 +13,9 @@ identified by a commit hash rather than "latest", CPU-sized embedding backends, 
 
 | Item | Status | Evidence |
 |---|---|---|
-| Dataset → versioned bundle (`dataset.npz`, `observations.parquet`, `manifest.json`, `datasheet.md`) | **Done and executed** | §2 below; `tests/integration/test_repro_artifacts.py` (7 tests) |
+| Dataset → versioned bundle (`dataset.npz`, `observations.parquet`, `manifest.json`, `datasheet.md`) | **Done and executed** | §2 below; `tests/integration/test_repro_artifacts.py` (8 tests) |
 | Bundle verification / tamper detection / pickle refusal | **Done and executed** | §3; same test module |
+| Parquet table without pyarrow | **Refuses with the real reason** | `pyarrow_problem()` quotes pyarrow's own `ImportError` (e.g. *"pyarrow requires NumPy 2.0 or newer"*) and names `--table-format csv`; the tests run on whatever table format the host can actually write |
 | `make repro-artifacts` target for a fresh clone | **Done** | `make repro-artifacts DATASET_ID=… OUT=…` (export + verify) |
 | Pin ESM-2 revisions, fail on "latest" | **Machinery done; pins empty (blocked)** | §4; `configs/model_pins.json` lists three checkpoints with `revision: null` |
 | CPU-friendly backends (`esm2_t12_35M`, `esm2_t30_150M`) | **Already present; verified, not re-built** | `protein_intelligence/embeddings/registry.py` defines `esm2-35m`/`esm2-150m`; embeddings are stored per `(model_name, model_revision)` (`protein_embeddings` unique `cache_key`) |
@@ -36,6 +37,11 @@ holds 0 experiments. Consequences, stated plainly:
 
 Seeded 16 synthetic proteins × 2 condition blocks × 3 synthetic publications, fixture embeddings,
 built with the unchanged builder (`median` aggregation, `fixture-test` embeddings), then:
+
+The table defaults to **parquet**, which needs the optional `artifacts` extra (pyarrow on NumPy ≥ 2).
+Where pyarrow is absent or unusable the export **refuses** with the reason and the `--table-format
+csv` fallback, rather than silently writing a different file; CI (no pyarrow) therefore exercises
+the CSV path, and the parquet assertions only run on hosts where pyarrow imports.
 
 ```bash
 export ENZYME_X_DATA_DIR=/tmp/wp1/data ENZYME_X_DATABASE_URL=sqlite:////tmp/wp1/wp1.db

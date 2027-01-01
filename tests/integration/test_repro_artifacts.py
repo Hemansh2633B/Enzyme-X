@@ -19,11 +19,19 @@ from enzyme_x.reproducibility.artifacts import (
     ArtifactError,
     export_dataset_artifacts,
     load_artifacts,
+    pyarrow_problem,
     verify_artifacts,
 )
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 N_PROTEINS = 16
+
+# pyarrow ships in the optional ``artifacts`` extra, so the default parquet table only exists when
+# it is installed *and* usable (pyarrow needs NumPy >= 2). These tests exercise what this
+# environment can actually write instead of assuming it.
+HAVE_PYARROW = pyarrow_problem() is None
+TABLE_FORMAT = "parquet" if HAVE_PYARROW else "csv"
+TABLE_NAME = f"observations.{TABLE_FORMAT}"
 
 
 def _sequence(seed: int) -> str:
@@ -125,12 +133,14 @@ def synthetic_dataset(db, settings):
 
 def test_export_writes_four_checksummed_files(synthetic_dataset, db, settings, tmp_path) -> None:
     bundle = tmp_path / "bundle"
-    manifest = export_dataset_artifacts(db, settings, synthetic_dataset["id"], bundle)
+    manifest = export_dataset_artifacts(
+        db, settings, synthetic_dataset["id"], bundle, table_format=TABLE_FORMAT
+    )
 
     names = {path.name for path in bundle.iterdir()}
-    assert names == {"dataset.npz", "observations.parquet", "manifest.json", "datasheet.md"}
+    assert names == {"dataset.npz", TABLE_NAME, "manifest.json", "datasheet.md"}
     assert manifest["schema"] == "enzyme-x.dataset-artifacts/1"
-    assert manifest["table_format"] == "parquet"
+    assert manifest["table_format"] == TABLE_FORMAT
     assert manifest["counts"]["observations"] == synthetic_dataset["observation_count"]
     assert {entry["name"] for entry in manifest["files"]} == names - {"manifest.json"}
     for entry in manifest["files"]:
@@ -140,7 +150,9 @@ def test_export_writes_four_checksummed_files(synthetic_dataset, db, settings, t
 
 def test_the_npz_round_trips_without_pickle(synthetic_dataset, db, settings, tmp_path) -> None:
     bundle = tmp_path / "bundle"
-    export_dataset_artifacts(db, settings, synthetic_dataset["id"], bundle)
+    export_dataset_artifacts(
+        db, settings, synthetic_dataset["id"], bundle, table_format=TABLE_FORMAT
+    )
     payload = load_artifacts(bundle)
     arrays = payload["npz"]
     assert arrays["y"].dtype == np.float64
@@ -159,7 +171,9 @@ def test_the_datasheet_says_synthetic_and_names_the_gates(
     synthetic_dataset, db, settings, tmp_path
 ) -> None:
     bundle = tmp_path / "bundle"
-    manifest = export_dataset_artifacts(db, settings, synthetic_dataset["id"], bundle)
+    manifest = export_dataset_artifacts(
+        db, settings, synthetic_dataset["id"], bundle, table_format=TABLE_FORMAT
+    )
     text = (bundle / "datasheet.md").read_text(encoding="utf-8")
     assert "SYNTHETIC — not a scientific dataset" in text
     assert manifest["scientific_use"] is False
@@ -172,19 +186,23 @@ def test_tampering_is_detected_and_loading_refuses(
     synthetic_dataset, db, settings, tmp_path
 ) -> None:
     bundle = tmp_path / "bundle"
-    export_dataset_artifacts(db, settings, synthetic_dataset["id"], bundle)
-    target = bundle / "observations.parquet"
+    export_dataset_artifacts(
+        db, settings, synthetic_dataset["id"], bundle, table_format=TABLE_FORMAT
+    )
+    target = bundle / TABLE_NAME
     target.write_bytes(target.read_bytes() + b"\x00")
     report = verify_artifacts(bundle)
     assert report["ok"] is False
-    assert any("checksum mismatch for observations.parquet" in issue for issue in report["issues"])
+    assert any(f"checksum mismatch for {TABLE_NAME}" in issue for issue in report["issues"])
     with pytest.raises(ArtifactError, match="failed verification"):
         load_artifacts(bundle)
 
 
 def test_a_pickled_npz_is_rejected(synthetic_dataset, db, settings, tmp_path) -> None:
     bundle = tmp_path / "bundle"
-    export_dataset_artifacts(db, settings, synthetic_dataset["id"], bundle)
+    export_dataset_artifacts(
+        db, settings, synthetic_dataset["id"], bundle, table_format=TABLE_FORMAT
+    )
     # Re-write the NPZ with an object array, then update the manifest so only the pickle is wrong.
     np.savez_compressed(
         bundle / "dataset.npz", y=np.array([{"a": 1}], dtype=object), row_index=np.array([0])
@@ -201,6 +219,18 @@ def test_a_pickled_npz_is_rejected(synthetic_dataset, db, settings, tmp_path) ->
     report = verify_artifacts(bundle)
     assert report["ok"] is False
     assert any("not loadable without pickle" in issue for issue in report["issues"])
+
+
+@pytest.mark.skipif(HAVE_PYARROW, reason="pyarrow is installed, so the refusal cannot be exercised")
+def test_parquet_without_pyarrow_names_the_extra_instead_of_writing_something_else(
+    synthetic_dataset, db, settings, tmp_path
+) -> None:
+    bundle = tmp_path / "bundle"
+    with pytest.raises(ArtifactError, match=r"pyarrow cannot be used here.*artifacts"):
+        export_dataset_artifacts(
+            db, settings, synthetic_dataset["id"], bundle, table_format="parquet"
+        )
+    assert not (bundle / "observations.parquet").exists(), "no half-written table on refusal"
 
 
 def test_csv_fallback_is_declared_not_hidden(synthetic_dataset, db, settings, tmp_path) -> None:
