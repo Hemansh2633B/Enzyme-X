@@ -37,7 +37,10 @@ FEATURE_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
     "A_conditions_only": FeatureConfiguration(
         id="A_conditions_only",
         name="A — experimental conditions only",
-        description="Assay conditions (temperature, pH, duration, loadings, method).",
+        description=(
+            "Assay conditions (temperature, pH, duration, loadings, method) plus "
+            "row-wise derived interactions; no fitted statistics are used."
+        ),
         blocks=[BLOCK_CONDITIONS],
     ),
     "B_descriptors_only": FeatureConfiguration(
@@ -149,7 +152,11 @@ FUSION_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
     ),
     "cfg_conditions_only": FeatureConfiguration(
         id="cfg_conditions_only",
-        name="Experimental context only",
+        name="Experimental context only (including row-wise derived interactions)",
+        description=(
+            "Conditions-only arm includes canonical v3 fields and row-wise derived "
+            "interactions; imputation remains inside training folds."
+        ),
         blocks=[BLOCK_CONDITIONS],
     ),
     "cfg_sequence_descriptors": FeatureConfiguration(

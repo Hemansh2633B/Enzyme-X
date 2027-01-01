@@ -944,7 +944,7 @@ class TrainRequest(BaseModel):
     model_keys: list[str] | None = None
     feature_config_ids: list[str] | None = None
     split_strategy: str = "sequence_cluster"
-    target_transform: str = "identity"
+    target_transform: str = "auto"
     seed: int | None = None
     n_splits: int = 5
     locked_test_fraction: float = 0.0

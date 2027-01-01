@@ -35,6 +35,7 @@ from enzyme_x.database.prediction_models import (
 from enzyme_x.database.repositories import PredictionRepository
 from enzyme_x.prediction.data.audit import audit_experiments
 from enzyme_x.prediction.data.builder import DatasetBuilder, dataset_summary, load_dataset_rows
+from enzyme_x.prediction.data.conditions import canonicalize_conditions
 from enzyme_x.prediction.data.units import convert as unit_convert
 from enzyme_x.prediction.domain.applicability import assess_domain, build_domain_reference
 from enzyme_x.prediction.evaluation.metrics import regression_metrics
@@ -50,10 +51,18 @@ from enzyme_x.prediction.models.catalog import (
     is_available,
     list_model_specs,
 )
-from enzyme_x.prediction.models.pipelines import build_pipeline, safe_pca_components
+from enzyme_x.prediction.models.pipelines import (
+    build_pipeline,
+    predict_original_scale,
+    safe_pca_components,
+)
 from enzyme_x.prediction.models.training import run_cross_validation
 from enzyme_x.prediction.splits.strategies import make_cv_splits, make_holdout_split, row_groups
-from enzyme_x.prediction.targets.registry import get_target, list_targets
+from enzyme_x.prediction.targets.registry import (
+    get_target,
+    list_targets,
+    resolve_target_transform,
+)
 from enzyme_x.prediction.uncertainty.conformal import (
     apply_interval,
     conformal_half_width,
@@ -239,7 +248,7 @@ class PredictionService:
         model_keys: Sequence[str] | None = None,
         feature_config_ids: Sequence[str] | None = None,
         split_strategy: str = "sequence_cluster",
-        target_transform: str = "identity",
+        target_transform: str = "auto",
         seed: int | None = None,
         n_splits: int = 5,
         locked_test_fraction: float = 0.0,
@@ -250,10 +259,14 @@ class PredictionService:
         target = get_target(target_key)
         if target is None:
             raise EnzymeXError(f"unknown prediction target {target_key!r}")
+        requested_target_transform = target_transform
+        target_transform = resolve_target_transform(target, target_transform)
         if target_transform not in ("identity", "log1p"):
-            raise EnzymeXError("target_transform must be 'identity' or 'log1p'")
-        if target_transform == "log1p" and "log1p" not in target.permitted_transformations:
-            raise EnzymeXError(f"target {target_key!r} does not permit log1p transformation")
+            raise EnzymeXError("target_transform must be 'auto', 'identity', or 'log1p'")
+        if target_transform not in target.permitted_transformations:
+            raise EnzymeXError(
+                f"target {target_key!r} does not permit {target_transform} transformation"
+            )
         self.register_targets()
         dataset = self._resolve_dataset(target_key, dataset_id, dataset_version)
         rows = load_dataset_rows(self.session, self.settings, dataset)
@@ -269,6 +282,8 @@ class PredictionService:
             "dataset": dataset_summary(dataset, self.session),
             "split_strategy": split_strategy,
             "target_transform": target_transform,
+            "requested_target_transform": requested_target_transform,
+            "resolved_target_transform": target_transform,
             "seed": seed,
             "warnings": warnings,
             "skipped_configs": [],
@@ -405,6 +420,7 @@ class PredictionService:
                     embedding_cols=embedding_cols,
                     split_strategy=split_strategy,
                     target_transform=target_transform,
+                    requested_target_transform=requested_target_transform,
                     seed=seed,
                     alpha=alpha,
                     cluster_groups=cluster_groups,
@@ -496,6 +512,7 @@ class PredictionService:
                 kw["splits"],
                 cluster_groups=kw["cluster_groups"],
                 publication_groups=kw["publication_groups"],
+                target_transform=kw["target_transform"],
             )
             oof = cv["oof_predictions"]
             conformal = conformal_half_width(kw["y"], oof, alpha=float(kw["alpha"]))
@@ -523,7 +540,11 @@ class PredictionService:
                 # Align columns to training X (assemble order is deterministic
                 # per config, but be explicit for safety).
                 X_locked = X_locked.reindex(columns=kw["X"].columns)
-                locked_pred = np.asarray(final_pipeline.predict(X_locked), dtype=float)
+                locked_pred = predict_original_scale(
+                    final_pipeline,
+                    X_locked,
+                    target_transform=kw["target_transform"],
+                )
                 locked_summary = {
                     "metrics": regression_metrics(kw["y_all"][kw["locked_idx"]], locked_pred),
                     "n": int(len(kw["locked_idx"])),
@@ -573,6 +594,9 @@ class PredictionService:
                 "embedding_dim": dataset.embedding_dim,
                 "split_strategy": kw["split_strategy"],
                 "target_transform": kw["target_transform"],
+                "requested_target_transform": kw.get("requested_target_transform"),
+                "resolved_target_transform": kw["target_transform"],
+                "prediction_scale": "original_target_units",
                 "seed": seed,
                 "conformal": conformal,
                 "oof_metrics": cv["oof_metrics"],
@@ -1241,7 +1265,14 @@ class PredictionService:
             columns=list(manifest.get("numeric_cols") or [])
             + list(manifest.get("categorical_cols") or [])
         )
-        prediction = float(np.asarray(pipeline.predict(X))[0])
+        prediction_transform = manifest.get("target_transform") or "identity"
+        prediction_transform = resolve_target_transform(
+            get_target(model.target_key), prediction_transform
+        )
+        prediction_values = predict_original_scale(
+            pipeline, X, target_transform=prediction_transform
+        )
+        prediction = float(prediction_values[0])
         conformal = manifest.get("conformal") or {}
         half_width = conformal.get("half_width")
         lower, upper = apply_interval(prediction, half_width)
@@ -1332,11 +1363,12 @@ def pd_isna(value: Any) -> bool:
 
 
 def _request_conditions(payload: dict[str, Any]) -> dict[str, Any]:
-    """Map API/CLI condition inputs onto canonical condition features.
+    """Map API/CLI condition inputs onto canonical v3 condition features.
 
     Missing inputs stay ``None`` (imputed inside fold-fit pipelines at
     training time; at prediction time the fitted imputer applies). No
-    standard assay conditions are assumed.
+    standard assay conditions are assumed.  Explicit v3 inputs are retained;
+    legacy normalized inputs use the same safe fallback as v2 artifacts.
     """
     out: dict[str, Any] = {
         "temperature_c": payload.get("temperature_c"),
@@ -1354,6 +1386,10 @@ def _request_conditions(payload: dict[str, Any]) -> dict[str, Any]:
         "buffer": payload.get("buffer"),
         "material_name": payload.get("material_name"),
     }
+    # Preserve explicitly supplied v3 fields and their provenance as well as
+    # raw fields used by the legacy conversion path below.
+    for key, value in payload.items():
+        out.setdefault(key, value)
     if out["duration_hours"] is None and payload.get("duration_value") is not None:
         conversion = unit_convert(
             float(payload["duration_value"]),
@@ -1370,4 +1406,19 @@ def _request_conditions(payload: dict[str, Any]) -> dict[str, Any]:
         if conversion.ok:
             out["enzyme_loading_normalized"] = conversion.normalized_value
             out["enzyme_loading_unit"] = conversion.canonical_unit
-    return out
+            out["enzyme_loading_dimension"] = conversion.dimension
+            out["enzyme_loading_canonical_unit"] = conversion.canonical_unit
+    if (
+        out["substrate_concentration_normalized"] is None
+        and payload.get("substrate_loading_value") is not None
+    ):
+        conversion = unit_convert(
+            float(payload["substrate_loading_value"]),
+            payload.get("substrate_loading_unit"),
+        )
+        if conversion.ok:
+            out["substrate_concentration_normalized"] = conversion.normalized_value
+            out["substrate_concentration_unit"] = conversion.canonical_unit
+            out["substrate_concentration_dimension"] = conversion.dimension
+            out["substrate_loading_dimension"] = conversion.dimension
+    return canonicalize_conditions(out)
