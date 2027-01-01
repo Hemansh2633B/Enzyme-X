@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 
+import click
 import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
@@ -547,5 +548,7 @@ def test_cli_prediction_targets_and_audit(cli_env) -> None:
 def test_cli_prediction_train_exposes_target_transform(cli_env) -> None:
     result = CliRunner().invoke(cli_app, ["prediction", "train", "--help"])
     assert result.exit_code == 0, result.output
-    assert "--target-transform" in result.output
-    assert "auto" in result.output
+    # Rich may emit ANSI styling and truncate secondary aliases at CI widths.
+    output = click.unstyle(result.output)
+    assert "--target-transform" in output
+    assert "auto" in output
