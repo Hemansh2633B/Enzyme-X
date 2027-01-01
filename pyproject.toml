@@ -77,7 +77,7 @@ modeling = [
 optuna = [
     # Hyperparameter optimisation (Sprint 5C). Optional: the sklearn
     # randomized-search fallback works without it.
-    "optuna>=3.6,<5.0",
+    "optuna>=3.6,<6.0",
 ]
 research = [
     # Literature retrieval + research orchestration run on core deps
