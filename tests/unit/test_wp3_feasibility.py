@@ -58,9 +58,7 @@ def test_an_identical_duplicate_is_not_a_variant() -> None:
 
 def test_unrelated_enzymes_mean_t2_is_infeasible() -> None:
     rng = random.Random(7)
-    sequences = {
-        f"S{index}": "".join(rng.choice(AA) for _ in range(120)) for index in range(12)
-    }
+    sequences = {f"S{index}": "".join(rng.choice(AA) for _ in range(120)) for index in range(12)}
     report = variant_audit(sequences)
     assert report["decision"] == "infeasible"
     assert report["qualifying_parents"] == 0
