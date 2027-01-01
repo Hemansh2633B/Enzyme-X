@@ -60,7 +60,7 @@ jobs:
 
       - name: Upload coverage report
         if: matrix.python-version == '3.11'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-xml
           path: coverage.xml
@@ -192,7 +192,7 @@ jobs:
           uv venv /tmp/smoke-env --python 3.11 -q
           VIRTUAL_ENV=/tmp/smoke-env uv pip install -q dist/*.whl
           ENZYME_X_DATA_DIR=/tmp/smoke-data /tmp/smoke-env/bin/enzyme-x init
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-artifacts
           path: dist/
