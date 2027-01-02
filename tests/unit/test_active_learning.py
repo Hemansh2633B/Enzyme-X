@@ -8,9 +8,15 @@ import pytest
 
 from enzyme_x.active_learning.acquisition.functions import rank_candidates, score_candidates
 from enzyme_x.active_learning.candidates import build_candidate_pool, kmer_set, sequence_distance
+from enzyme_x.active_learning.computation import submit_candidate_simulations
 from enzyme_x.active_learning.service import recommend, review_candidate, run_summary
 from enzyme_x.active_learning.simulation import run_simulation
+from enzyme_x.database.intelligence_models import ActiveLearningCandidate
 from enzyme_x.database.models import Experiment, Protein, Publication, Substrate
+from enzyme_x.database.simulation_models import SimulationRun
+from enzyme_x.simulation.backends import BackendRegistry
+from enzyme_x.simulation.backends.mock import MockBackend
+from enzyme_x.simulation.service import SimulationService
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 
@@ -230,3 +236,99 @@ def test_simulation_completed_on_synthetic_history(db) -> None:
         assert history[0]["revealed_proteins"] < history[-1]["revealed_proteins"]
         assert "mae" in history[-1] and "rmse" in history[-1]
     assert set(result["comparison_vs_random"]) == {"random", "uncertainty", "diversity", "combined"}
+
+
+def test_default_recommend_queues_every_valid_candidate_not_only_batch(
+    db, pool_db, settings
+) -> None:
+    run = recommend(
+        db,
+        settings,
+        target_key="tpa_release",
+        batch_size=1,
+        use_predictions=False,
+        execute_simulations=False,
+    )
+    summary = run_summary(db, run.id)
+    assert run.selected_count == 1
+    assert len(summary["candidates"]) == 7
+    computations = [c["computation"] for c in summary["candidates"]]
+    assert all(item is not None for item in computations)
+    queued = [item for item in computations if item["status"] == "queued"]
+    # Six stored proteins have sequences; the no-sequence candidate is an
+    # explicit failure rather than a silent omission.  Unselected candidates
+    # are included because batch_size is only the acquisition shortlist.
+    assert len(queued) == 6
+    assert len({run_id for item in queued for run_id in item["run_ids"]}) == 6
+    assert any(
+        not candidate["selected"] and candidate["computation"]["status"] == "queued"
+        for candidate in summary["candidates"]
+    )
+    assert all(item["optimization_valid"] for item in computations if item["status"] == "queued")
+    assert db.query(SimulationRun).count() == 6
+
+
+def test_recommend_executes_candidate_runs_by_default_with_mock(db, pool_db, settings) -> None:
+    settings.simulation_auto_execute = True
+    settings.simulation_engine = "mock"
+    run = recommend(
+        db,
+        settings,
+        target_key="tpa_release",
+        batch_size=1,
+        use_predictions=False,
+    )
+    summary = run_summary(db, run.id)
+    completed = [
+        candidate["computation"]
+        for candidate in summary["candidates"]
+        if candidate["computation"]["status"] == "completed"
+    ]
+    assert len(completed) == 6
+    assert all(item["optimization_valid"] for item in completed)
+    assert all(row.status == "completed" for row in db.query(SimulationRun).all())
+
+
+def test_candidate_computation_rejects_invalid_score_and_executes_mock(
+    db, pool_db, settings
+) -> None:
+    run = recommend(
+        db,
+        settings,
+        target_key="tpa_release",
+        batch_size=1,
+        use_predictions=False,
+        auto_simulate=False,
+    )
+    candidates = list(
+        db.query(ActiveLearningCandidate)
+        .filter(ActiveLearningCandidate.run_id == run.id)
+        .order_by(ActiveLearningCandidate.rank, ActiveLearningCandidate.id)
+        .all()
+    )
+    candidates[0].components = {**candidates[0].components, "combined_score": None}
+    db.commit()
+    registry = BackendRegistry()
+    registry.register(MockBackend())
+    service = SimulationService(db, settings, registry=registry)
+    outcomes = submit_candidate_simulations(
+        db,
+        candidates,
+        service=service,
+        execute=True,
+        engine="mock",
+    )
+    assert outcomes[0]["status"] == "invalid_optimization"
+    assert outcomes[0]["run_ids"] == []
+    completed = [item for item in outcomes if item["status"] == "completed"]
+    # One sequence candidate was deliberately given an invalid score; the
+    # remaining five sequence candidates execute, and the no-sequence row fails
+    # input validation explicitly.
+    assert len(completed) == 5
+    rows = [db.get(SimulationRun, run_id) for item in completed for run_id in item["run_ids"]]
+    assert len(rows) == 5
+    assert all(row is not None for row in rows)
+    assert all(row.record_type == "computational_prediction" for row in rows if row is not None)
+    assert all(
+        row.provenance["experimental_validation"] is False for row in rows if row is not None
+    )

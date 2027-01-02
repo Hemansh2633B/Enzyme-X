@@ -45,6 +45,11 @@ def recommend(
     max_per_cluster: int | None = None,
     cost_budget: float | None = None,
     seed: int = 42,
+    auto_simulate: bool = True,
+    execute_simulations: bool | None = None,
+    simulation_engine: str | None = None,
+    simulation_num_samples: int | None = None,
+    simulation_service: Any | None = None,
 ) -> AcquisitionRun:
     pool = build_candidate_pool(
         session,
@@ -126,7 +131,11 @@ def recommend(
             f"experiments={candidate.get('experiment_count', 0)}",
             f"cluster={candidate.get('cluster_id')} (size {candidate.get('cluster_size')})",
         ]
-        comps = candidate.get("components") or {}
+        # Persist the optimization/acquisition result alongside its components;
+        # it is needed by the default computational follow-through even when
+        # no champion prediction is available.
+        comps = dict(candidate.get("components") or {})
+        comps["combined_score"] = candidate.get("combined_score")
         rationale_bits.append(
             "components: "
             + ", ".join(f"{k}={v}" for k, v in comps.items() if isinstance(v, (float, int)))
@@ -165,6 +174,50 @@ def recommend(
     run.result_checksum = _checksum([c["protein_id"] for c in selected])
     session.commit()
     session.refresh(run)
+
+    if auto_simulate:
+        # Batch size controls only the acquisition shortlist.  Computational
+        # follow-through considers the complete scored pool, with no top-N or
+        # score threshold.  Execution is automatic in the default runtime
+        # settings; queue-only deployments can explicitly disable it.
+        from enzyme_x.active_learning.computation import submit_candidate_simulations
+
+        execute = (
+            bool(getattr(settings, "simulation_auto_execute", True))
+            if execute_simulations is None
+            else execute_simulations
+        )
+        engine = simulation_engine or str(
+            getattr(settings, "simulation_engine", "bioemu") or "bioemu"
+        )
+        samples = (
+            int(getattr(settings, "simulation_num_samples", 1))
+            if simulation_num_samples is None
+            else simulation_num_samples
+        )
+        persisted_candidates = list(
+            session.query(ActiveLearningCandidate)
+            .filter(ActiveLearningCandidate.run_id == run.id)
+            .order_by(ActiveLearningCandidate.rank, ActiveLearningCandidate.id)
+            .all()
+        )
+        outcomes = submit_candidate_simulations(
+            session,
+            persisted_candidates,
+            settings=settings,
+            service=simulation_service,
+            execute=execute,
+            engine=engine,
+            num_samples=samples,
+        )
+        outcomes_by_id = {outcome["candidate_id"]: outcome for outcome in outcomes}
+        for stored_candidate in persisted_candidates:
+            context = dict(stored_candidate.graph_context or {})
+            context["candidate_computation"] = outcomes_by_id.get(stored_candidate.id)
+            stored_candidate.graph_context = context
+        run.summary = {**run.summary, "candidate_computation": outcomes}
+        session.commit()
+        session.refresh(run)
     return run
 
 
@@ -202,6 +255,7 @@ def run_summary(session: Session, run_id: str) -> dict[str, Any]:
         "result_checksum": run.result_checksum,
         "config": run.config,
         "summary": run.summary,
+        "candidate_computation": run.summary.get("candidate_computation", []),
         "candidates": [
             {
                 "id": c.id,
@@ -216,6 +270,7 @@ def run_summary(session: Session, run_id: str) -> dict[str, Any]:
                 "evidence_status": c.evidence_status,
                 "review_status": c.review_status,
                 "graph_context": c.graph_context,
+                "computation": (c.graph_context or {}).get("candidate_computation"),
             }
             for c in candidates
         ],

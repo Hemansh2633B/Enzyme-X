@@ -18,8 +18,11 @@ uv run pytest --cov=src/enzyme_x --cov-report=term-missing
 uv run python scripts/demo_offline.py   # offline end-to-end demo
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of the above on Python 3.11/3.12,
-plus an Alembic `upgrade head` check against an empty database.
+CI (`.github/workflows/ci.yml`) runs the quality gates and offline tests on
+Python 3.11 and 3.12, plus an Alembic `upgrade head` check against an empty
+database. Python 3.13 is not currently claimed: the locked dependency set needs
+a separate compatibility review and refresh before another interpreter job is
+added.
 
 ## Tests
 
@@ -32,8 +35,9 @@ plus an Alembic `upgrade head` check against an empty database.
   UniProt / Europe PMC response schemas. Live-network tests must be marked
   `@pytest.mark.network` and are excluded from default runs.
 
-Coverage target: ≥80% for core business logic and source normalization
-(current total ≈82%).
+Coverage target: ≥80% for core business logic and source normalization. CI
+publishes an XML coverage report; use the report from the current run rather
+than relying on a hard-coded percentage in this guide.
 
 ## Making changes
 

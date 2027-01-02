@@ -118,6 +118,14 @@ def test_cli_init_doctor_status_export_and_evidence(tmp_path, monkeypatch) -> No
     result = runner.invoke(cli_app, ["doctor"], env=env)
     assert result.exit_code == 0, result.output
 
+    result = runner.invoke(cli_app, ["doctor", "--json"], env=env)
+    assert result.exit_code == 0, result.output
+    import json
+
+    report = json.loads(result.output)
+    assert report["ok"] is True
+    assert any(check["name"] == "Python >= 3.11" for check in report["checks"])
+
     result = runner.invoke(cli_app, ["database", "status"], env=env)
     assert result.exit_code == 0, result.output
     assert "proteins" in result.output

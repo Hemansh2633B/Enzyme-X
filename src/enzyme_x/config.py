@@ -137,6 +137,25 @@ class Settings(BaseSettings):
     structure_tool_timeout_seconds: float = Field(
         default=3600.0, description="Timeout for OpenFold3/Boltz subprocess runs"
     )
+    # External simulation executables. Python engines are core dependencies;
+    # these paths are only used by subprocess adapters and doctor checks.
+    vina_path: str | None = Field(default=None, description="AutoDock Vina executable")
+    gromacs_path: str | None = Field(default=None, description="GROMACS gmx/gmx_mpi executable")
+    simulation_timeout_seconds: float = Field(
+        default=3600.0, description="Default timeout for simulation subprocesses"
+    )
+    # Candidate recommendations automatically attempt computational follow-up
+    # by default.  Queue-only deployments and offline CPU tests can disable
+    # execution without disabling run persistence.
+    simulation_auto_execute: bool = Field(
+        default=True, description="Execute candidate simulation runs automatically"
+    )
+    simulation_engine: str = Field(
+        default="bioemu", description="Default engine for candidate computation"
+    )
+    simulation_num_samples: int = Field(
+        default=1, ge=1, le=100_000, description="BioEmu samples per candidate test"
+    )
 
     # Sprint 2/3 foundation/structure/interaction providers (all optional).
     esmc_model_id: str | None = Field(
@@ -1072,6 +1091,20 @@ class Settings(BaseSettings):
     @property
     def structures_dir(self) -> Path:
         return self.derived_dir / "structures"
+
+    @property
+    def simulation_dir(self) -> Path:
+        """Root for simulation runs, caches and exported HPC bundles."""
+
+        return self.derived_dir / "simulation"
+
+    @property
+    def simulation_cache_dir(self) -> Path:
+        return self.simulation_dir / "cache"
+
+    @property
+    def simulation_runs_dir(self) -> Path:
+        return self.simulation_dir / "runs"
 
     @property
     def feature_sets_dir(self) -> Path:

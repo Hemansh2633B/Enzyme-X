@@ -12,9 +12,16 @@ Components:
 |---|---|
 | `candidates.py` | candidate pool construction from existing proteins |
 | `acquisition/functions.py` | scoring components, strategies, ranking |
-| `service.py` | persisted runs (`AcquisitionRun`, `ActiveLearningCandidate`), reviews |
+| `service.py` | persisted runs (`AcquisitionRun`, `ActiveLearningCandidate`), reviews, default candidate computation |
+| `computation.py` | all-valid-candidate simulation submission/execution and provenance linkage |
 | `simulation.py` | offline true-label-reveal simulation |
 
 Entry points: `POST /api/v1/active-learning/recommend`,
 `GET /api/v1/active-learning/candidates`,
 `enzyme-x active-learning candidates|recommend|simulate|history`.
+
+Recommendation automatically attempts computational follow-up for every
+finite-score candidate, not only the selected batch. There is no score cutoff or
+top-N simulation limit; missing input and invalid optimization results are
+recorded explicitly. Queue-only mode is available through the runtime setting
+or API/CLI execution flag. See `docs/simulation/README.md` for details.

@@ -44,6 +44,7 @@ def create_engine_and_sessionmaker(
         prediction_models,  # noqa: F401
         protein_models,  # noqa: F401
         research_models,  # noqa: F401
+        simulation_models,  # noqa: F401
     )
 
     effective = settings or get_settings()

@@ -8,11 +8,13 @@ from enzyme_x.prediction.data.conditions import (
     CONDITION_CATEGORICAL_FEATURES,
     CONDITION_NUMERIC_FEATURES,
 )
+from enzyme_x.simulation.features import FEATURE_NAMES as SIMULATION_FEATURE_NAMES
 
 BLOCK_CONDITIONS = "conditions"
 BLOCK_DESCRIPTORS = "descriptors"
 BLOCK_EMBEDDING = "embedding"
 BLOCK_STRUCTURE = "structure"
+BLOCK_SIMULATION = "simulation"
 
 
 class FeatureConfiguration(BaseModel):
@@ -86,6 +88,18 @@ FEATURE_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
             BLOCK_STRUCTURE,
         ],
     ),
+    # Simulation is opt-in: existing A–H runs keep their original feature set.
+    "I_simulation": FeatureConfiguration(
+        id="I_simulation",
+        name="I — simulation mechanistic features",
+        description="Versioned computational predictions with explicit availability masks.",
+        blocks=[BLOCK_SIMULATION],
+        optional_blocks=[BLOCK_SIMULATION],
+        missing_value_policy=(
+            "missing simulation values remain NaN and carry sim_available/sim_missing masks; "
+            "no zero imputation at assembly time"
+        ),
+    ),
 }
 
 
@@ -99,6 +113,10 @@ def list_feature_configurations() -> list[FeatureConfiguration]:
 
 # Structural feature keys (kept namespace-separated: pLDDT vs B-factor).
 STRUCTURE_FEATURES = ["structure_coverage", "mean_plddt", "bfactor_mean"]
+# Availability columns accompany every simulation value. They are numeric
+# indicators, not replacements for missing values.
+SIMULATION_AVAILABILITY_FEATURES = [f"sim_available_{name}" for name in SIMULATION_FEATURE_NAMES]
+SIMULATION_MISSING_FEATURES = [f"sim_missing_{name}" for name in SIMULATION_FEATURE_NAMES]
 CONDITION_FEATURES = CONDITION_NUMERIC_FEATURES + CONDITION_CATEGORICAL_FEATURES
 
 

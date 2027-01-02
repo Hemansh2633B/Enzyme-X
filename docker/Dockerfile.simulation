@@ -1,0 +1,23 @@
+# Optional CUDA simulation image. Not used by the lightweight API build.
+# Select a CUDA base tag compatible with the target driver and tested stack.
+FROM nvidia/cuda:12.4.1-base-ubuntu24.04
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    ENZYME_X_DATA_DIR=/data \
+    PATH="/opt/venv/bin:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3 python3-pip python3-venv git \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/venv
+
+WORKDIR /opt/enzyme-x
+COPY pyproject.toml README.md LICENSE ./
+COPY src ./src
+RUN python -m pip install --no-cache-dir '.[sim-all]'
+
+RUN mkdir -p /data
+VOLUME ["/data"]
+EXPOSE 8000
+CMD ["uvicorn", "enzyme_x.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

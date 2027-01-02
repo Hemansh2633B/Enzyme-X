@@ -23,7 +23,10 @@ from enzyme_x.prediction.features.groups import (
     BLOCK_CONDITIONS,
     BLOCK_DESCRIPTORS,
     BLOCK_EMBEDDING,
+    BLOCK_SIMULATION,
     BLOCK_STRUCTURE,
+    SIMULATION_FEATURE_NAMES,
+    SIMULATION_MISSING_FEATURES,
     STRUCTURE_FEATURES,
 )
 
@@ -99,6 +102,44 @@ def assemble_matrix(
         for name, col in zip(STRUCTURE_FEATURES, cols, strict=True):
             data[col] = [(r.get("structure") or {}).get(name) for r in rows]
         columns[BLOCK_STRUCTURE] = cols
+
+    if BLOCK_SIMULATION in blocks:
+        value_cols = [f"sim_{name}" for name in SIMULATION_FEATURE_NAMES]
+        availability_cols = [f"sim_available_{name}" for name in SIMULATION_FEATURE_NAMES]
+        missing_cols = SIMULATION_MISSING_FEATURES
+        for name, value_col, availability_col, missing_col in zip(
+            SIMULATION_FEATURE_NAMES,
+            value_cols,
+            availability_cols,
+            missing_cols,
+            strict=True,
+        ):
+            values = []
+            availability = []
+            missing = []
+            for row in rows:
+                simulation = row.get("simulation") or {}
+                # ``structure_features`` is accepted only as a legacy input
+                # alias; new simulation rows stay in their own provenance block.
+                legacy = row.get("structure_features") or {}
+                key = f"sim_{name}"
+                available_key = f"sim_available_{name}"
+                missing_key = f"sim_missing_{name}"
+                value = simulation.get(key, legacy.get(key))
+                available = bool(simulation.get(available_key, legacy.get(available_key, False)))
+                is_missing = bool(
+                    simulation.get(missing_key, legacy.get(missing_key, not available))
+                )
+                # A value enters the matrix only when every provenance flag
+                # agrees.  In particular, zero is retained when it is real.
+                present = available and not is_missing and value is not None
+                values.append(value if present else None)
+                availability.append(present)
+                missing.append(not present)
+            data[value_col] = values
+            data[availability_col] = availability
+            data[missing_col] = missing
+        columns[BLOCK_SIMULATION] = value_cols + availability_cols + missing_cols
 
     frame = pd.DataFrame(data)
     return frame, columns

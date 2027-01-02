@@ -566,6 +566,144 @@ def recovery_by_embedding_dim(
     return rows
 
 
+def pca_width_sweep(
+    *,
+    design: GroupedDesign | None = None,
+    embedding_dim: int = 64,
+    widths: tuple[int | None, ...] = (2, 4, 8, 16, 32, 64, None),
+    signal: float = 0.6,
+    seed: int = 42,
+    n_seeds: int = 3,
+    n_perm: int = 100,
+    k: int = 3,
+) -> list[dict[str, Any]]:
+    """Sweep requested PCA widths with positive and shuffled-label controls.
+
+    Every width uses the same simulated rows, group assignments, and seed for a
+    paired comparison.  ``None`` means no PCA (the raw embedding width).  PCA is
+    still fitted inside each training fold by ``grouped_oof_predictions`` and is
+    capped by that fold's training size; the requested width is therefore not
+    misreported as the effective width on unusually small folds.
+
+    This is a synthetic pipeline control, not a real-corpus representation
+    experiment.  No locked partition is created or evaluated.
+    """
+    if embedding_dim < 1:
+        raise ValueError("embedding_dim must be positive")
+    if n_seeds < 1:
+        raise ValueError("n_seeds must be positive")
+    if n_perm < 1:
+        raise ValueError("n_perm must be positive for a controlled sweep")
+    if not widths:
+        raise ValueError("provide at least one PCA width or None for raw features")
+    if any(width is not None and width < 1 for width in widths):
+        raise ValueError("PCA widths must be positive integers or None for raw features")
+
+    design = design or GroupedDesign()
+    sized = GroupedDesign(
+        n_proteins=design.n_proteins,
+        n_publications=design.n_publications,
+        blocks_per_protein=design.blocks_per_protein,
+        proteins_per_publication=design.proteins_per_publication,
+        embedding_dim=embedding_dim,
+    )
+
+    def mean_finite(values: list[float]) -> float | None:
+        finite = [value for value in values if np.isfinite(value)]
+        return float(np.mean(finite)) if finite else None
+
+    rows: list[dict[str, Any]] = []
+    for width in widths:
+        positive_rhos: list[float] = []
+        positive_r2s: list[float] = []
+        positive_maes: list[float] = []
+        positive_p_values: list[float] = []
+        negative_rhos: list[float] = []
+        negative_r2s: list[float] = []
+        negative_p_values: list[float] = []
+        positive_passed = 0
+        negative_passed = 0
+        for offset in range(n_seeds):
+            run_seed = seed + offset
+            corpus = simulate_grouped_corpus(design=sized, signal=signal, seed=run_seed)
+            predictions = grouped_oof_predictions(
+                corpus["features"],
+                corpus["y"],
+                corpus["clusters"],
+                k=k,
+                pca_components=width,
+            )
+            positive = headline_metrics(corpus["y"], predictions, corpus["groups"], k=k)
+            positive_test = permutation_test(
+                corpus["y"], predictions, corpus["groups"], n_perm=n_perm, seed=run_seed, k=k
+            )
+            positive_rho = positive["within_block_spearman"]["value"]
+            positive_rhos.append(positive_rho)
+            positive_r2s.append(positive["r2"])
+            positive_maes.append(positive["mae"])
+            if positive_test.get("ok"):
+                positive_p_values.append(float(positive_test["p_value"]))
+            if _judge_positive(positive, signal, positive_test):
+                positive_passed += 1
+
+            # The negative arm uses the same features/folds but permuted labels.
+            shuffled_y = np.random.default_rng(run_seed + 10000).permutation(corpus["y"])
+            negative_predictions = grouped_oof_predictions(
+                corpus["features"], shuffled_y, corpus["clusters"], k=k, pca_components=width
+            )
+            negative = headline_metrics(shuffled_y, negative_predictions, corpus["groups"], k=k)
+            negative_test = permutation_test(
+                shuffled_y,
+                negative_predictions,
+                corpus["groups"],
+                n_perm=n_perm,
+                seed=run_seed,
+                k=k,
+            )
+            negative_rho = negative["within_block_spearman"]["value"]
+            negative_rhos.append(negative_rho)
+            negative_r2s.append(negative["r2"])
+            if negative_test.get("ok"):
+                negative_p_values.append(float(negative_test["p_value"]))
+            negative_ok = bool(
+                negative["r2"] <= 0.0
+                and (not negative_test.get("ok") or negative_test.get("p_value", 0.0) > 0.05)
+                and (not np.isfinite(negative_rho) or abs(negative_rho) < 0.35)
+            )
+            if negative_ok:
+                negative_passed += 1
+
+        rows.append(
+            {
+                "pca_components": width,
+                "embedding_dim": embedding_dim,
+                "seeds": n_seeds,
+                "n_perm": n_perm,
+                "positive_control": {
+                    "within_block_spearman": mean_finite(positive_rhos),
+                    "r2": mean_finite(positive_r2s),
+                    "mae": mean_finite(positive_maes),
+                    "permutation_p_values": positive_p_values,
+                    "recovered_fraction": round(positive_passed / n_seeds, 3),
+                    "recovered": positive_passed == n_seeds,
+                },
+                "negative_control": {
+                    "within_block_spearman": mean_finite(negative_rhos),
+                    "r2": mean_finite(negative_r2s),
+                    "permutation_p_values": negative_p_values,
+                    "passed_fraction": round(negative_passed / n_seeds, 3),
+                    "passed": negative_passed == n_seeds,
+                },
+                "width_note": (
+                    "raw features (no PCA)"
+                    if width is None
+                    else "requested width; capped by embedding dimension and each fold's n_train-1"
+                ),
+            }
+        )
+    return rows
+
+
 def power_analysis(
     *,
     design: GroupedDesign | None = None,

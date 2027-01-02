@@ -125,6 +125,26 @@ boltz = [
     # stack — deliberately NOT part of `all`/`full`.
     "boltz>=2.2,<3.0",
 ]
+sim-openmm = [
+    # Optional OpenMM adapter. PDBFixer and chemistry converters are not
+    # bundled; prepared inputs are required.
+    "openmm>=8.1,<9.0",
+]
+sim-bioemu = [
+    # Optional BioEmu 1.4 adapter. Keep this heavy ML stack isolated from
+    # default installs; bioemu[md] relaxation is not pulled in automatically.
+    "bioemu>=1.4.1,<1.5",
+]
+sim-docking = [
+    # Optional Vina adapter. An external CLI may also be configured.
+    "vina>=1.2,<2.0",
+]
+sim-all = [
+    # Aggregate for users who explicitly want all simulation Python engines.
+    "openmm>=8.1,<9.0",
+    "bioemu>=1.4.1,<1.5",
+    "vina>=1.2,<2.0",
+]
 openfold3 = [
     # OpenFold3 structure prediction (subprocess CLI, Apache-2.0);
     # deliberately NOT part of `all`/`full`.
