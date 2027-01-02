@@ -134,7 +134,7 @@ DB at the isolated path, rerun:
 ```bash
 ENZYME_X_DATA_DIR=/tmp/phase3-wp0/data enzyme-x prediction data endpoint-audit --out endpoint_audit.json
 ENZYME_X_DATA_DIR=/tmp/phase3-wp0/data enzyme-x prediction data variant-audit --out variant_audit.json
-ENZME_X_DATA_DIR=/tmp/phase3-wp0/data enzyme-x datasets audit
+ENZYME_X_DATA_DIR=/tmp/phase3-wp0/data enzyme-x datasets audit
 ```
 
 For a different corpus location, set `ENZYME_X_DATABASE_URL` to that database's
