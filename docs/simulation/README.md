@@ -102,6 +102,11 @@ enzyme-x sim export-gromacs --structure input.pdb --output-dir runs/petase \
 # Extract deterministic, versioned mechanistic features from a trajectory.
 enzyme-x sim features --input trajectory.json --output-dir features \
   --protein PROTEIN_ID --run-id RUN_ID
+
+# Summarize explicitly supplied observations without invoking an engine.
+# The input is {"observations": {"feature_name": [1.0, 2.0, null]}}.
+enzyme-x sim ensemble --input ensemble-observations.json --output-dir ensemble \
+  --protein PROTEIN_ID --run-id RUN_ID
 ```
 
 Use `enzyme-x sim <command> --help` for platform, loop-residue, output, and JSON
@@ -160,6 +165,15 @@ simulation blocks are opt-in (`I_simulation`); existing sequence-cluster,
 publication, and strict combined split audits remain in force. Missing
 publication ids are grouped explicitly as `unknown_publication`, not treated as
 different publications.
+
+Ensemble dispersion has a separate opt-in block (`J_ensemble_dispersion`). The
+schema-v2 payload retains per-feature means, sample standard deviations
+(`ddof=1`), sample/missing counts, availability flags, masks, and computational
+provenance. Only non-count mean/SD columns enter the ensemble matrix; counts,
+count-like features, masks, availability flags, and provenance remain audit
+metadata. `sim ensemble` is an explicit offline fixture/plumbing path, not a
+BioEmu or other live-engine execution. Real engine and real-corpus coverage
+remain subject to the WP0 environment gate.
 
 ## GPU and HPC
 

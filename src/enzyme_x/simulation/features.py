@@ -630,7 +630,7 @@ def extract_mechanistic_features(
 
 
 class MechanisticFeatureExtractor:
-    """Reusable configured extractor (a thin object-oriented facade)."""
+    """Compatibility facade; new callers should use ``extract_mechanistic_features``."""
 
     def __init__(self, config: FeatureExtractionConfig | None = None) -> None:
         self.config = config or FeatureExtractionConfig()
@@ -764,6 +764,21 @@ def write_phase2_features(
 
     from enzyme_x.database.simulation_models import SimulationFeatureSet, SimulationRun
 
+    if extraction.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+        raise SimulationValidationError(
+            "refusing to persist non-computational simulation features"
+        )
+    extraction_provenance = extraction.get("provenance") or {}
+    if not isinstance(extraction_provenance, Mapping):
+        raise SimulationValidationError("simulation feature provenance must be an object")
+    if (
+        extraction_provenance.get("record_type", PROVENANCE_RECORD_TYPE)
+        != PROVENANCE_RECORD_TYPE
+        or extraction_provenance.get("experimental_validation") is True
+    ):
+        raise SimulationValidationError(
+            "simulation features require computational, non-experimental provenance"
+        )
     features = dict(extraction.get("features") or {})
     availability = dict(extraction.get("availability") or {})
     masks = dict(extraction.get("masks") or {})
@@ -783,6 +798,17 @@ def write_phase2_features(
             raise SimulationValidationError(f"available feature {name!r} must have a value")
         if not available and value is not None:
             raise SimulationValidationError(f"unavailable feature {name!r} must have value=None")
+    ensemble_value = extraction.get("ensemble")
+    if ensemble_value is None:
+        ensemble = {}
+    elif not isinstance(ensemble_value, Mapping):
+        raise SimulationValidationError("ensemble feature payload must be an object")
+    else:
+        ensemble = dict(ensemble_value)
+    if ensemble:
+        from enzyme_x.simulation.ensemble import validate_ensemble_payload
+
+        validate_ensemble_payload(ensemble)
     metadata = {
         "record_type": PROVENANCE_RECORD_TYPE,
         "engine": engine,
@@ -793,6 +819,8 @@ def write_phase2_features(
         "features": features,
         "availability": availability,
         "masks": masks,
+        "ensemble": ensemble,
+        "provenance": dict(extraction_provenance),
         "extraction": dict(extraction.get("metadata") or {}),
         "warnings": list(extraction.get("warnings") or []),
     }
@@ -860,7 +888,11 @@ def simulation_row_features(extraction: Mapping[str, Any]) -> dict[str, Any]:
             "simulation row requires computational_prediction provenance"
         )
     provenance = extraction.get("provenance") or {}
-    if isinstance(provenance, dict) and provenance.get("experimental_validation") is True:
+    if not isinstance(provenance, Mapping):
+        raise SimulationValidationError("simulation provenance must be an object")
+    if provenance.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+        raise SimulationValidationError("simulation provenance has a non-computational record type")
+    if provenance.get("experimental_validation") is True:
         raise SimulationValidationError("simulation output cannot be experimentally validated")
     result: dict[str, Any] = {}
     features = extraction.get("features") or {}

@@ -23,12 +23,14 @@ from enzyme_x.prediction.features.groups import (
     BLOCK_CONDITIONS,
     BLOCK_DESCRIPTORS,
     BLOCK_EMBEDDING,
+    BLOCK_ENSEMBLE,
     BLOCK_SIMULATION,
     BLOCK_STRUCTURE,
     SIMULATION_FEATURE_NAMES,
     STRUCTURE_FEATURES,
 )
 from enzyme_x.protein_intelligence.features.static import static_feature_names
+from enzyme_x.simulation.ensemble import ensemble_feature_names
 
 
 def assemble_matrix(
@@ -161,6 +163,35 @@ def assemble_matrix(
                     values.append(None)
             data[value_col] = values
         columns[BLOCK_SIMULATION] = value_cols
+
+    if BLOCK_ENSEMBLE in blocks:
+        names = ensemble_feature_names(rows)
+        stats = ("mean", "sd")
+        value_cols = [f"ens_{name}.{stat}" for name in names for stat in stats]
+        for name in names:
+            for stat in stats:
+                row_key = f"ensemble_{name}.{stat}"
+                available_key = f"ensemble_available_{name}.{stat}"
+                missing_key = f"ensemble_missing_{name}.{stat}"
+                col = f"ens_{name}.{stat}"
+                ensemble_values: list[float | None] = []
+                for row in rows:
+                    ensemble = row.get("ensemble") or {}
+                    value = ensemble.get(row_key)
+                    available = ensemble.get(available_key, value is not None)
+                    missing = ensemble.get(missing_key, not available)
+                    if (
+                        available is True
+                        and missing is False
+                        and isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and np.isfinite(value)
+                    ):
+                        ensemble_values.append(float(value))
+                    else:
+                        ensemble_values.append(None)
+                data[col] = ensemble_values
+        columns[BLOCK_ENSEMBLE] = value_cols
 
     frame = pd.DataFrame(data)
     return frame, columns

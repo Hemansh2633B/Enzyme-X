@@ -55,6 +55,7 @@ class SimulationRunOut(BaseModel):
     artifacts: list[dict[str, Any]] = Field(default_factory=list)
     artifact_checksums: dict[str, str] = Field(default_factory=dict)
     features: dict[str, Any] = Field(default_factory=dict)
+    ensemble: dict[str, Any] = Field(default_factory=dict)
     feature_availability: dict[str, bool] = Field(default_factory=dict)
     feature_masks: dict[str, bool] = Field(default_factory=dict)
     feature_schema_version: str | None = None
@@ -74,6 +75,7 @@ class SimulationFeatureOut(BaseModel):
     schema_version: str | None = None
     record_type: str = "computational_prediction"
     features: dict[str, Any] = Field(default_factory=dict)
+    ensemble: dict[str, Any] = Field(default_factory=dict)
     availability: dict[str, bool] = Field(default_factory=dict)
     masks: dict[str, bool] = Field(default_factory=dict)
     artifact_checksums: dict[str, str] = Field(default_factory=dict)

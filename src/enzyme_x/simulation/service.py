@@ -7,7 +7,6 @@ records, while direct adapter calls still raise actionable exceptions.
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +20,7 @@ from enzyme_x.core.exceptions import NotFoundError
 from enzyme_x.database.models import Protein
 from enzyme_x.database.protein_models import ProteinStructure
 from enzyme_x.database.simulation_models import SimulationRun
+from enzyme_x.protein_intelligence.sequence.validation import sequence_sha256
 from enzyme_x.simulation.backends import BackendRegistry, get_backend, list_backends
 from enzyme_x.simulation.errors import ArtifactChecksumError, SimulationValidationError
 from enzyme_x.simulation.features import write_phase2_features
@@ -33,6 +33,7 @@ from enzyme_x.simulation.schemas import (
     PROVENANCE_RECORD_TYPE,
     SimulationConfig,
     SimulationResult,
+    sha256_bytes,
     sha256_file,
 )
 
@@ -42,9 +43,9 @@ def _utcnow() -> datetime:
 
 
 def _sequence_hash(sequence: str | None) -> str | None:
-    if not sequence:
-        return None
-    return hashlib.sha256(sequence.strip().encode("utf-8")).hexdigest()
+    # Use the same analysis-normalized digest as ProteinFeatureSet and dataset
+    # joins; raw whitespace/case must not create a different exact-digest row.
+    return sequence_sha256(sequence)
 
 
 def run_to_dict(row: SimulationRun) -> dict[str, Any]:
@@ -65,6 +66,7 @@ def run_to_dict(row: SimulationRun) -> dict[str, Any]:
         "artifacts": row.artifacts or [],
         "artifact_checksums": row.artifact_checksums or {},
         "features": row.features or {},
+        "ensemble": row.ensemble or {},
         "feature_availability": row.feature_availability or {},
         "feature_masks": row.feature_masks or {},
         "feature_schema_version": row.feature_schema_version,
@@ -226,6 +228,7 @@ class SimulationService:
             artifacts=[],
             artifact_checksums={},
             features={},
+            ensemble={},
             feature_availability={},
             feature_masks={},
             runtime_metrics={},
@@ -282,6 +285,7 @@ class SimulationService:
         row.artifacts = [artifact.model_dump(mode="json") for artifact in result.artifacts]
         row.artifact_checksums = result.artifact_checksums
         row.features = result.features
+        row.ensemble = result.ensemble
         row.feature_availability = result.feature_availability
         row.feature_masks = result.feature_masks
         row.feature_schema_version = result.feature_schema_version
@@ -296,7 +300,10 @@ class SimulationService:
             sequence_hash = _sequence_hash(protein.sequence if protein else None)
             if sequence_hash:
                 extraction = {
+                    "record_type": result.record_type,
+                    "provenance": result.provenance.model_dump(mode="json"),
                     "features": result.features,
+                    "ensemble": result.ensemble,
                     "availability": result.feature_availability,
                     "masks": result.feature_masks,
                     "metadata": {
@@ -385,6 +392,170 @@ class SimulationService:
             query = query.where(SimulationRun.status == status)
         return list(self._require_db().scalars(query))
 
+    def ensemble_fixture(
+        self,
+        observations: dict[str, Any],
+        *,
+        output_dir: str | Path,
+        protein_identifier: str | None = None,
+        run_id: str | None = None,
+        engine: str = "fixture",
+    ) -> dict[str, Any]:
+        """Summarize and optionally persist an explicit ensemble fixture.
+
+        This is an offline plumbing path, not an engine invocation.  The input
+        must be a mapping of feature names to observation iterables.  A
+        checksummed artifact is always written; persistence additionally
+        requires an existing protein or simulation run.
+        """
+
+        import json
+
+        from enzyme_x.simulation.ensemble import ensemble_schema_v2, validate_ensemble_payload
+        from enzyme_x.simulation.features import FEATURE_NAMES, FEATURE_SCHEMA_VERSION
+
+        payload = ensemble_schema_v2(observations)
+        validate_ensemble_payload(payload)
+        destination = Path(output_dir).expanduser().resolve()
+        destination.mkdir(parents=True, exist_ok=True)
+        persistence: dict[str, Any] | None = None
+        run_row: SimulationRun | None = None
+        extraction: dict[str, Any] | None = None
+        if protein_identifier or run_id:
+            db = self._require_db()
+            run_row = db.get(SimulationRun, run_id) if run_id else None
+            if run_id and run_row is None:
+                raise NotFoundError("SimulationRun", run_id)
+            if run_row is not None and not protein_identifier:
+                protein_identifier = run_row.protein_id
+            if not protein_identifier:
+                raise SimulationValidationError(
+                    "ensemble persistence requires --protein or a protein-linked run"
+                )
+            protein = self._protein(protein_identifier)
+            if protein is None or not protein.sequence:
+                raise SimulationValidationError("protein has no sequence for ensemble storage")
+            if run_row is not None and run_row.protein_id != protein.id:
+                raise SimulationValidationError("run and protein identifiers do not match")
+            digest = _sequence_hash(protein.sequence)
+            if digest is None:  # defensive: a non-empty sequence was checked above
+                raise SimulationValidationError(
+                    "protein has no sequence digest for ensemble storage"
+                )
+            # A fixture may be attached to a queued or already executed run.
+            # Preserve real scalar features when present; only the ensemble
+            # payload is replaced by this explicitly supplied observation set.
+            if run_row is not None and run_row.features:
+                scalar_features = dict(run_row.features)
+                scalar_availability = dict(run_row.feature_availability or {})
+                scalar_masks = dict(run_row.feature_masks or {})
+            else:
+                scalar_features = dict.fromkeys(FEATURE_NAMES)
+                scalar_availability = dict.fromkeys(FEATURE_NAMES, False)
+                scalar_masks = dict.fromkeys(FEATURE_NAMES, True)
+            fixture_provenance: dict[str, Any] = {
+                "record_type": PROVENANCE_RECORD_TYPE,
+                "experimental_validation": False,
+                "source": "explicit_ensemble_fixture",
+                "engine": engine,
+                "sequence_sha256": digest,
+            }
+            if run_row is not None:
+                fixture_provenance["run_id"] = run_row.id
+            payload["provenance"].update(fixture_provenance)
+            extraction = {
+                "record_type": PROVENANCE_RECORD_TYPE,
+                "features": scalar_features,
+                "availability": scalar_availability,
+                "masks": scalar_masks,
+                "ensemble": payload,
+                "metadata": {"engine": engine, "source": "explicit_ensemble_fixture"},
+                "warnings": [],
+                "provenance": fixture_provenance,
+            }
+        # Write only after provenance is final.  The artifact contains an
+        # explicit envelope; the nested ensemble payload remains schema-v2.
+        document = {
+            "record_type": PROVENANCE_RECORD_TYPE,
+            "ensemble": payload,
+            "provenance": payload["provenance"],
+        }
+        if extraction is not None:
+            document["simulation_features"] = {
+                "features": extraction["features"],
+                "availability": extraction["availability"],
+                "masks": extraction["masks"],
+                "metadata": extraction["metadata"],
+                "provenance": extraction["provenance"],
+            }
+        text = json.dumps(document, indent=2, sort_keys=True) + "\n"
+        checksum = sha256_bytes(text.encode("utf-8"))
+        artifact = destination / f"ensemble_{checksum[:20]}.json"
+        artifact.write_text(text, encoding="utf-8")
+        if extraction is not None:
+            # The extraction branch resolves both values above.
+            assert protein is not None and digest is not None
+            feature_row = write_phase2_features(
+                db,
+                protein_id=protein.id,
+                sequence_sha256=digest,
+                extraction=extraction,
+                artifact_path=str(artifact),
+                artifact_checksum=checksum,
+                engine=engine,
+                config_hash=run_row.config_hash if run_row is not None else None,
+                run_id=run_id,
+            )
+            persistence = {
+                "feature_set_id": feature_row.id,
+                "run_id": run_row.id if run_row is not None else None,
+                "artifact_path": str(artifact),
+                "artifact_checksum": checksum,
+            }
+            if run_row is not None:
+                # This is an explicitly named fixture execution, not a claim
+                # that a scientific engine ran.  Keep the run pollable and
+                # expose the same payload through run_to_dict/API responses.
+                run_row.ensemble = payload
+                run_row.features = extraction["features"]
+                run_row.feature_availability = extraction["availability"]
+                run_row.feature_masks = extraction["masks"]
+                run_row.feature_schema_version = FEATURE_SCHEMA_VERSION
+                run_row.artifacts = [
+                    item
+                    for item in (run_row.artifacts or [])
+                    if not isinstance(item, dict) or item.get("kind") != "ensemble"
+                ] + [
+                    {
+                        "kind": "ensemble",
+                        "path": str(artifact),
+                        "sha256": checksum,
+                        "bytes": artifact.stat().st_size,
+                    }
+                ]
+                run_row.artifact_checksums = {
+                    **(run_row.artifact_checksums or {}),
+                    "ensemble": checksum,
+                }
+                run_row.runtime_metrics = {
+                    **(run_row.runtime_metrics or {}),
+                    "ensemble_fixture": True,
+                }
+                run_row.provenance = {
+                    **(run_row.provenance or {}),
+                    **fixture_provenance,
+                    "evidence_type": "computational",
+                    "ensemble_schema_version": payload["schema_version"],
+                }
+                run_row.status = "completed"
+                run_row.error = None
+                run_row.finished_at = _utcnow()
+                db.commit()
+        payload["artifact"] = {"path": str(artifact), "sha256": checksum}
+        if persistence is not None:
+            payload["persistence"] = persistence
+        return payload
+
     def features(self, run_id: str) -> dict[str, Any]:
         row = self.get(run_id)
         self.verify_run_artifacts(row)
@@ -393,6 +564,7 @@ class SimulationService:
             "schema_version": row.feature_schema_version,
             "record_type": PROVENANCE_RECORD_TYPE,
             "features": row.features or {},
+            "ensemble": row.ensemble or {},
             "availability": row.feature_availability or {},
             "masks": row.feature_masks or {},
             "artifact_checksums": row.artifact_checksums or {},

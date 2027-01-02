@@ -8,6 +8,7 @@ from enzyme_x.prediction.data.conditions import (
     CONDITION_CATEGORICAL_FEATURES,
     CONDITION_NUMERIC_FEATURES,
 )
+from enzyme_x.simulation.ensemble import ensemble_feature_names
 from enzyme_x.simulation.features import FEATURE_NAMES as SIMULATION_FEATURE_NAMES
 
 BLOCK_CONDITIONS = "conditions"
@@ -15,6 +16,7 @@ BLOCK_DESCRIPTORS = "descriptors"
 BLOCK_EMBEDDING = "embedding"
 BLOCK_STRUCTURE = "structure"
 BLOCK_SIMULATION = "simulation"
+BLOCK_ENSEMBLE = "ensemble"
 
 
 class FeatureConfiguration(BaseModel):
@@ -99,6 +101,19 @@ FEATURE_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
             "only sim_* values are model inputs; missing values remain NaN. "
             "sim_available/sim_missing flags stay in row/artifact metadata, not the matrix; "
             "no zero imputation at assembly time"
+        ),
+    ),
+    # Ensemble dispersion is a separate opt-in block; counts and masks are
+    # metadata, not additional learned features.
+    "J_ensemble_dispersion": FeatureConfiguration(
+        id="J_ensemble_dispersion",
+        name="J — ensemble dispersion",
+        description="Schema-v2 ensemble mean and sample-SD computational predictions.",
+        blocks=[BLOCK_ENSEMBLE],
+        optional_blocks=[BLOCK_ENSEMBLE],
+        missing_value_policy=(
+            "only ensemble mean/SD values are model inputs; missing values remain NaN. "
+            "Counts, availability flags and provenance stay in row/artifact metadata"
         ),
     ),
 }
@@ -246,16 +261,33 @@ def describe_configuration(
         raise KeyError(f"unknown feature configuration {config_id!r}")
     n = len(rows)
     block_stats: dict[str, dict] = {}
-    for block_key in ("conditions", "descriptors", "embedding", "structure"):
+    for block_key in (
+        "conditions",
+        "descriptors",
+        "embedding",
+        "structure",
+        "simulation",
+        "ensemble",
+    ):
         present = 0
         for row in rows:
             value = row.get(block_key)
-            if block_key == "structure":
-                # Static availability/mask flags and provenance are metadata,
-                # not evidence of a populated structure feature block.
+            if block_key in {"structure", "simulation"}:
+                # Availability/mask flags and provenance are metadata, not
+                # evidence of a populated feature block.
                 value = any(
                     isinstance(item, (int, float)) and not isinstance(item, bool)
                     for item in (value or {}).values()
+                )
+            elif block_key == "ensemble":
+                dispersion_names = set(ensemble_feature_names([row]))
+                value = any(
+                    key.endswith((".mean", ".sd"))
+                    and key[len("ensemble_") :].rsplit(".", 1)[0] in dispersion_names
+                    and isinstance(item, (int, float))
+                    and not isinstance(item, bool)
+                    for key, item in (value or {}).items()
+                    if key.startswith("ensemble_")
                 )
             if value:
                 present += 1
