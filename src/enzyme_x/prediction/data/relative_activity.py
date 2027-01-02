@@ -22,6 +22,11 @@ Reference list is configuration, not code: ``relative_activity_references`` in s
 ``{"label": ..., "accession": ..., "sequence": ...}``) — e.g. IsPETase WT, LCC-ICCG, PHL7. It ships
 empty: no sequence was invented here, and an empty list means "nothing resolves", which is exactly
 what the report says.
+
+Phase-4 deprecation: this module has no production builder/CLI caller and its
+live relative-activity target is BLOCKED_LIVE under WP0.  It is retained only
+for the existing offline contract tests; do not use it to create or merge a
+real dataset target until WP4 supplies a verified corpus and governed references.
 """
 
 from __future__ import annotations

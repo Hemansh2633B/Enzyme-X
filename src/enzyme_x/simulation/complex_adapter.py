@@ -273,7 +273,12 @@ class ComplexAdapter:
 
 
 class ComplexPoseAdapter(ComplexAdapter):
-    """Complex resolver plus optional prepared-PDBQT Vina pose generation."""
+    """Compatibility wrapper for prepared-PDBQT Vina pose generation.
+
+    Deprecated for new Phase-4 callers: use the persistent ``sim dock`` service
+    path.  This class remains only to avoid breaking older imports; it is not a
+    second scientific execution path.
+    """
 
     def dock(self, config: Any) -> Any:
         from enzyme_x.simulation.backends import get_backend
