@@ -1151,6 +1151,75 @@ class ProteinIntelligenceService:
             "chains": [dict(c) for c in chain_results],
         }
 
+    def extract_static_geometry_features(
+        self,
+        identifier: str,
+        fixture: dict[str, Any],
+        *,
+        save: bool = True,
+        structure_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Extract and optionally persist an explicit static fixture.
+
+        The fixture is deliberately data-only: coordinates, motif patterns,
+        atom selection and optional reference sequences are supplied by the
+        caller.  No remote structure, family assignment, or experimental label
+        is created.  This is the service path used by the CLI and fixture tests.
+        """
+
+        from collections.abc import Mapping
+
+        from enzyme_x.protein_intelligence.features.static import build_static_feature_set
+        from enzyme_x.protein_intelligence.features.static_store import write_static_feature_set
+
+        if not isinstance(fixture, Mapping):
+            raise DataValidationError("static fixture must be a JSON object")
+        protein = self.get_protein(identifier)
+        normalized, digest = self._normalized_sequence(protein)
+        if not normalized or not digest:
+            raise DataValidationError(f"protein {identifier} has no sequence for static features")
+        structure = None
+        if structure_id:
+            structure = self.session.get(ProteinStructure, structure_id)
+            if structure is None or structure.protein_id != protein.id:
+                raise NotFoundError("ProteinStructure", structure_id)
+        payload = build_static_feature_set(
+            normalized,
+            coordinates=fixture.get("coordinates"),
+            motifs=fixture.get("motifs"),
+            atom_selection=fixture.get("atom_selection"),
+            references=fixture.get("references"),
+            metadata=fixture.get("metadata"),
+        )
+        supplied_provenance = fixture.get("provenance") or {}
+        if not isinstance(supplied_provenance, Mapping):
+            raise DataValidationError("static fixture provenance must be an object")
+        if (
+            supplied_provenance.get("record_type", "computational_prediction")
+            != "computational_prediction"
+            or supplied_provenance.get("experimental_validation") is True
+        ):
+            raise DataValidationError("static fixture provenance cannot be experimental")
+        payload["provenance"].update(supplied_provenance)
+        payload["provenance"]["sequence_sha256"] = digest
+        payload["provenance"]["record_type"] = "computational_prediction"
+        payload["provenance"]["experimental_validation"] = False
+        if save:
+            row = write_static_feature_set(
+                self.session,
+                self.settings,
+                protein=protein,
+                payload=payload,
+                structure=structure,
+            )
+            payload["persistence"] = {
+                "feature_set_id": row.id,
+                "feature_schema_version": row.feature_schema_version,
+                "artifact_path": row.artifact_path,
+                "artifact_checksum": row.artifact_checksum,
+            }
+        return payload
+
     # -- structural feature engine (Sprint 2/3 Phase H) ------------------------
 
     def _structure_path(self, row: Any) -> Path:

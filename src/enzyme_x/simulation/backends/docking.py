@@ -79,10 +79,9 @@ class DockingBackend(SimulationBackend):
                 "SMILES and named-ligand parameterization are not bundled; provide a "
                 "validated ligand PDBQT file"
             )
-        if not config.ligand_path or not Path(config.ligand_path).is_file():
-            raise SimulationValidationError("docking requires an existing ligand PDBQT file")
-        if Path(config.ligand_path).suffix.lower() != ".pdbqt":
-            raise SimulationValidationError("Vina ligand input must be prepared PDBQT")
+        from enzyme_x.simulation.parameterization import prepare_ligand_pdbqt
+
+        prepare_ligand_pdbqt(config, Path(config.output_dir or "."))
         if not config.docking_center or not config.docking_size:
             raise SimulationValidationError(
                 "Vina requires docking_center and docking_size (three values each)"

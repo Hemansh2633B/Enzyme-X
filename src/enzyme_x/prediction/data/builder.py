@@ -53,10 +53,19 @@ from enzyme_x.prediction.targets.registry import (
     map_endpoint,
     rate_derivation_formula,
 )
+from enzyme_x.protein_intelligence.features.static import (
+    STATIC_FEATURE_SCHEMA_VERSION,
+    static_row_features,
+)
+from enzyme_x.protein_intelligence.features.static_store import (
+    STATIC_FEATURE_CATEGORY,
+    load_static_feature_set,
+)
 from enzyme_x.protein_intelligence.sequence.validation import (
     normalize_sequence_for_analysis,
     sequence_sha256,
 )
+from enzyme_x.simulation.ensemble import ensemble_row_features
 from enzyme_x.simulation.features import FEATURE_NAMES as SIMULATION_FEATURE_NAMES
 from enzyme_x.simulation.features import FEATURE_SCHEMA_VERSION as SIMULATION_FEATURE_SCHEMA_VERSION
 from enzyme_x.simulation.features import simulation_row_features
@@ -231,9 +240,10 @@ class DatasetBuilder:
         self.prediction_repo = PredictionRepository(session)
         self.intelligence_repo = ProteinIntelligenceRepository(session)
         self._descriptor_cache: dict[str, tuple[dict[str, float], str]] = {}
-        self._structure_cache: dict[str, dict[str, Any]] = {}
+        self._structure_cache: dict[tuple[str, str], dict[str, Any]] = {}
         self._embedding_cache: dict[tuple[str, str], np.ndarray | None] = {}
         self._simulation_cache: dict[tuple[str, str], dict[str, Any]] = {}
+        self._static_cache: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- Phase 3 simulation lookup ---------------------------------------------
     def _simulation_for(self, protein_id: str, digest: str | None) -> dict[str, Any]:
@@ -252,6 +262,7 @@ class DatasetBuilder:
             "feature_schema_version": SIMULATION_FEATURE_SCHEMA_VERSION,
             "record_type": PROVENANCE_RECORD_TYPE,
             "features": {},
+            "ensemble": {},
             "availability": {},
             "masks": {},
             "metadata": {},
@@ -291,6 +302,7 @@ class DatasetBuilder:
                 "record_type": metadata.get("record_type", PROVENANCE_RECORD_TYPE),
                 "provenance": metadata.get("provenance") or {},
                 "features": metadata.get("features") or {},
+                "ensemble": metadata.get("ensemble") or {},
                 "availability": metadata.get("availability") or {},
                 "masks": metadata.get("masks") or {},
                 "metadata": metadata.get("extraction") or {},
@@ -300,12 +312,13 @@ class DatasetBuilder:
                 try:
                     if any(
                         not isinstance(extraction[key], dict)
-                        for key in ("features", "availability", "masks")
+                        for key in ("features", "ensemble", "availability", "masks")
                     ):
                         raise TypeError("feature payload maps must be JSON objects")
                     # Validate before selecting; never expose a partial or
                     # contradictory payload as a model-ready simulation block.
                     simulation_row_features(extraction)
+                    ensemble_row_features(extraction)
                 except (EnzymeXError, TypeError, ValueError) as exc:
                     reason = str(exc)
             if reason is not None:
@@ -316,6 +329,7 @@ class DatasetBuilder:
                 {
                     "feature_schema_version": candidate.feature_schema_version,
                     "features": extraction["features"],
+                    "ensemble": extraction["ensemble"],
                     "availability": extraction["availability"],
                     "masks": extraction["masks"],
                     "metadata": extraction["metadata"],
@@ -398,9 +412,81 @@ class DatasetBuilder:
         self._descriptor_cache[protein.id] = result
         return result
 
-    def _structure_for(self, protein_id: str) -> dict[str, Any]:
-        if protein_id in self._structure_cache:
-            return self._structure_cache[protein_id]
+    def _static_for(self, protein_id: str, digest: str | None) -> dict[str, Any]:
+        """Load the newest valid exact-digest static feature artifact."""
+
+        cache_key = (protein_id, digest or "")
+        if cache_key in self._static_cache:
+            return self._static_cache[cache_key]
+        missing: dict[str, Any] = {
+            "schema_version": STATIC_FEATURE_SCHEMA_VERSION,
+            "record_type": PROVENANCE_RECORD_TYPE,
+            "features": {},
+            "availability": {},
+            "masks": {},
+            "feature_names": [],
+            "metadata": {},
+            "provenance": {
+                "status": "missing",
+                "feature_set_id": None,
+                "sequence_sha256": digest,
+                "record_type": PROVENANCE_RECORD_TYPE,
+                "experimental_validation": False,
+            },
+        }
+        if not digest:
+            self._static_cache[cache_key] = missing
+            return missing
+        try:
+            candidates = self.intelligence_repo.feature_sets_for(protein_id)
+        except Exception:  # noqa: BLE001 - static block is optional
+            candidates = []
+        rejected: list[dict[str, str]] = []
+        for candidate in candidates:
+            if candidate.sequence_sha256 != digest or candidate.category != STATIC_FEATURE_CATEGORY:
+                continue
+            metadata = candidate.metadata_ if isinstance(candidate.metadata_, dict) else {}
+            if metadata.get("schema") != STATIC_FEATURE_SCHEMA_VERSION:
+                continue
+            try:
+                if metadata.get("record_type") != PROVENANCE_RECORD_TYPE:
+                    raise ValueError("non_computational_static_metadata")
+                if metadata.get("experimental_validation") is True:
+                    raise ValueError("experimental_static_validation_is_not_permitted")
+                payload = load_static_feature_set(candidate, self.settings, expected_digest=digest)
+                supplied = (payload.get("provenance") or {}).get("sequence_sha256")
+                if supplied is not None and supplied != digest:
+                    raise ValueError("static payload sequence digest mismatch")
+                static_row_features(payload)
+            except Exception as exc:  # noqa: BLE001 - reject only this optional artifact
+                rejected.append({"feature_set_id": candidate.id, "reason": str(exc)})
+                continue
+            provenance = dict(payload.get("provenance") or {})
+            provenance.update(
+                {
+                    "status": "loaded",
+                    "selection": "exact_protein_and_sequence_sha256_latest_valid",
+                    "feature_set_id": candidate.id,
+                    "artifact_path": candidate.artifact_path,
+                    "artifact_checksum": candidate.artifact_checksum,
+                    "record_type": PROVENANCE_RECORD_TYPE,
+                    "experimental_validation": False,
+                    "rejected_feature_sets": rejected,
+                }
+            )
+            payload["provenance"] = provenance
+            self._static_cache[cache_key] = payload
+            return payload
+        missing["provenance"].update(
+            {"status": "invalid" if rejected else "missing", "rejected_feature_sets": rejected}
+        )
+        self._static_cache[cache_key] = missing
+        return missing
+
+    def _structure_for(self, protein_id: str, digest: str | None = None) -> dict[str, Any]:
+        cache_key = (protein_id, digest or "")
+        if cache_key in self._structure_cache:
+            return self._structure_cache[cache_key]
         features: dict[str, Any] = {
             "structure_coverage": None,
             "mean_plddt": None,
@@ -425,7 +511,10 @@ class DatasetBuilder:
             elif summary.get("kind") == "bfactor" and isinstance(mean, (int, float)):
                 features["bfactor_mean"] = float(mean)
             break
-        self._structure_cache[protein_id] = features
+        static_payload = self._static_for(protein_id, digest)
+        features.update(static_row_features(static_payload))
+        features["static_provenance"] = static_payload.get("provenance") or {}
+        self._structure_cache[cache_key] = features
         return features
 
     def _embedding_for(
@@ -669,7 +758,7 @@ class DatasetBuilder:
                 "conditions": first["conditions"],
                 "descriptors": group_descriptors,
                 "descriptor_source": group_descriptor_source,
-                "structure": self._structure_for(experiment.protein_id),
+                "structure": self._structure_for(experiment.protein_id, first["sequence_sha256"]),
                 "aggregation": aggregation_info,
                 "experiment_id": experiment.id,
             }
@@ -704,6 +793,7 @@ class DatasetBuilder:
                 row["protein"].id, row["sequence_sha256"]
             )
             row["simulation"] = simulation_row_features(row["simulation_features"])
+            row["ensemble"] = ensemble_row_features(row["simulation_features"])
         simulation_feature_counts = dict.fromkeys(SIMULATION_FEATURE_NAMES, 0)
         simulation_rows_with_values = 0
         simulation_feature_set_ids: set[str] = set()
@@ -927,7 +1017,9 @@ class DatasetBuilder:
                 "descriptors": row["descriptors"],
                 "structure": row["structure"],
                 "simulation": row["simulation"],
+                "ensemble": row["ensemble"],
                 "simulation_provenance": row["simulation_features"].get("provenance") or {},
+                "ensemble_provenance": row["ensemble"].get("ensemble_provenance") or {},
                 "has_embedding": bool(row.get("has_embedding")),
             }
             if row.get("derivation") is not None:
@@ -1115,6 +1207,11 @@ def load_dataset_rows(
                 "descriptors": obs.descriptors,
                 "structure": obs.structure_features,
                 "simulation": simulation_row_features(obs.simulation_features or {}),
+                "ensemble": ensemble_row_features(obs.simulation_features or {}),
+                "ensemble_provenance": ensemble_row_features(obs.simulation_features or {}).get(
+                    "ensemble_provenance"
+                )
+                or {},
                 "simulation_provenance": (obs.simulation_features or {}).get("provenance")
                 or {
                     "status": "missing",
@@ -1145,6 +1242,13 @@ def load_dataset_rows(
             }
         else:
             row.setdefault("simulation_provenance", {})
+        if not isinstance(row.get("ensemble"), dict):
+            # Artifacts written before WP3 have no ensemble observations.  Do
+            # not reconstruct them from a later feature-set selection.
+            row["ensemble"] = ensemble_row_features({})
+            row["ensemble_provenance"] = row["ensemble"]["ensemble_provenance"]
+        else:
+            row.setdefault("ensemble_provenance", row["ensemble"].get("ensemble_provenance") or {})
     # Attach embeddings by row order.
     matrix: np.ndarray | None = None
     if dataset.embedding_artifact_path:
@@ -1153,7 +1257,7 @@ def load_dataset_rows(
             matrix = np.load(emb_path, allow_pickle=False)
     for index, row in enumerate(rows):
         if matrix is not None and index < matrix.shape[0]:
-            vec = matrix[index].astype(float)
+            vec: np.ndarray = matrix[index].astype(float)
             row["embedding"] = None if np.all(np.isnan(vec)) else vec
         else:
             row["embedding"] = None

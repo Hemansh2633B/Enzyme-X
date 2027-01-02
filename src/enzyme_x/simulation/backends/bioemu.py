@@ -25,6 +25,7 @@ import numpy as np
 
 from enzyme_x.config import get_settings
 from enzyme_x.simulation.backends.base import SimulationBackend
+from enzyme_x.simulation.ensemble import ensemble_schema_v2
 from enzyme_x.simulation.errors import SimulationDependencyMissing, SimulationValidationError
 from enzyme_x.simulation.features import rmsf as coordinate_rmsf
 from enzyme_x.simulation.schemas import SimulationConfig, SimulationResult
@@ -297,6 +298,39 @@ class BioEmuBackend(SimulationBackend):
                     delta_g = float(metric_value)
             except (OSError, ValueError, TypeError) as exc:
                 raise SimulationValidationError(f"invalid BioEmu metrics sidecar: {exc}") from exc
+        ensemble_observations: dict[str, list[float]] = {"num_samples": [float(frame_count)]}
+        displacement_summary: dict[str, Any] | None = None
+        if coordinates is not None and coordinates.shape[0] > 0 and coordinates.shape[1] > 0:
+            reference = coordinates[0]
+            displacement = [
+                float(np.mean(np.linalg.norm(frame - reference, axis=1))) for frame in coordinates
+            ]
+            displacement = [value for value in displacement if np.isfinite(value)]
+            if displacement:
+                ensemble_observations["mean_ca_displacement_angstrom"] = displacement
+        ensemble_payload = (
+            ensemble_schema_v2(ensemble_observations) if ensemble_observations else {}
+        )
+        if ensemble_payload:
+            ensemble_payload["metadata"].update(
+                {
+                    "source": "bioemu_coordinate_frames",
+                    "coordinate_reference": "first_frame",
+                    "actual_samples": int(frame_count),
+                }
+            )
+            ensemble_payload["provenance"].update(
+                {
+                    "source": "bioemu_coordinate_frames",
+                    "coordinate_reference": "first_frame",
+                    "actual_samples": int(frame_count),
+                }
+            )
+        if "mean_ca_displacement_angstrom" in ensemble_payload.get("features", {}):
+            displacement_summary = ensemble_payload["features"]["mean_ca_displacement_angstrom"]
+        mean_displacement = (
+            displacement_summary.get("mean") if displacement_summary is not None else None
+        )
         features: dict[str, Any] = {
             "stability.delta_g": delta_g,
             "flexibility.pseudo_rmsf_mean": (
@@ -317,6 +351,8 @@ class BioEmuBackend(SimulationBackend):
             warnings.append("delta_g was not emitted; stability is unavailable, not zero")
         if residue_rmsf is None:
             warnings.append("no aligned multi-frame CA ensemble; pseudo-RMSF is unavailable")
+        if mean_displacement is None:
+            warnings.append("CA ensemble displacement is unavailable; dispersion is not zero")
         if loop_value is None:
             warnings.append("active-site loop flexibility requires valid zero-based loop indices")
         result = SimulationResult(
@@ -327,6 +363,7 @@ class BioEmuBackend(SimulationBackend):
             versions={"bioemu": self._version(), "checkpoint": config.checkpoint},
             checkpoint_version=config.checkpoint,
             features=features,
+            ensemble=ensemble_payload,
             feature_availability=availability,
             feature_masks={key: not value for key, value in availability.items()},
             warnings=warnings,
@@ -352,6 +389,7 @@ class BioEmuBackend(SimulationBackend):
                     "record_type": result.record_type,
                     "schema_version": "simulation.bioemu/1",
                     "features": features,
+                    "ensemble": ensemble_payload,
                     "availability": availability,
                     "masks": result.feature_masks,
                     "run_id": result.run_id,

@@ -23,11 +23,14 @@ from enzyme_x.prediction.features.groups import (
     BLOCK_CONDITIONS,
     BLOCK_DESCRIPTORS,
     BLOCK_EMBEDDING,
+    BLOCK_ENSEMBLE,
     BLOCK_SIMULATION,
     BLOCK_STRUCTURE,
     SIMULATION_FEATURE_NAMES,
     STRUCTURE_FEATURES,
 )
+from enzyme_x.protein_intelligence.features.static import static_feature_names
+from enzyme_x.simulation.ensemble import ensemble_feature_names
 
 
 def assemble_matrix(
@@ -81,7 +84,7 @@ def assemble_matrix(
                 "and no embedding_dim was supplied"
             )
         cols = [f"emb_{i}" for i in range(dim)]
-        matrix = np.full((len(rows), dim), np.nan, dtype=float)
+        matrix: np.ndarray = np.full((len(rows), dim), np.nan, dtype=float)
         for i, row in enumerate(rows):
             vec = row.get("embedding")
             if vec is not None:
@@ -97,9 +100,32 @@ def assemble_matrix(
         columns[BLOCK_EMBEDDING] = cols
 
     if BLOCK_STRUCTURE in blocks:
-        cols = [f"struct_{n}" for n in STRUCTURE_FEATURES]
-        for name, col in zip(STRUCTURE_FEATURES, cols, strict=True):
+        static_names = static_feature_names(rows)
+        structure_names = [*STRUCTURE_FEATURES, *static_names]
+        cols = [
+            f"struct_{name}" if name in STRUCTURE_FEATURES else f"struct_static_{name}"
+            for name in structure_names
+        ]
+        for name, col in zip(STRUCTURE_FEATURES, cols[: len(STRUCTURE_FEATURES)], strict=True):
             data[col] = [(r.get("structure") or {}).get(name) for r in rows]
+        for name, col in zip(static_names, cols[len(STRUCTURE_FEATURES) :], strict=True):
+            static_values: list[float | None] = []
+            for row in rows:
+                structure = row.get("structure") or {}
+                value = structure.get(f"static_{name}")
+                available = structure.get(f"static_available_{name}", value is not None)
+                missing = structure.get(f"static_missing_{name}", not available)
+                if (
+                    available is True
+                    and missing is False
+                    and isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and np.isfinite(value)
+                ):
+                    static_values.append(float(value))
+                else:
+                    static_values.append(None)
+            data[col] = static_values
         columns[BLOCK_STRUCTURE] = cols
 
     if BLOCK_SIMULATION in blocks:
@@ -135,6 +161,35 @@ def assemble_matrix(
                     values.append(None)
             data[value_col] = values
         columns[BLOCK_SIMULATION] = value_cols
+
+    if BLOCK_ENSEMBLE in blocks:
+        names = ensemble_feature_names(rows)
+        stats = ("mean", "sd")
+        value_cols = [f"ens_{name}.{stat}" for name in names for stat in stats]
+        for name in names:
+            for stat in stats:
+                row_key = f"ensemble_{name}.{stat}"
+                available_key = f"ensemble_available_{name}.{stat}"
+                missing_key = f"ensemble_missing_{name}.{stat}"
+                col = f"ens_{name}.{stat}"
+                ensemble_values: list[float | None] = []
+                for row in rows:
+                    ensemble = row.get("ensemble") or {}
+                    value = ensemble.get(row_key)
+                    available = ensemble.get(available_key, value is not None)
+                    missing = ensemble.get(missing_key, not available)
+                    if (
+                        available is True
+                        and missing is False
+                        and isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and np.isfinite(value)
+                    ):
+                        ensemble_values.append(float(value))
+                    else:
+                        ensemble_values.append(None)
+                data[col] = ensemble_values
+        columns[BLOCK_ENSEMBLE] = value_cols
 
     frame = pd.DataFrame(data)
     return frame, columns

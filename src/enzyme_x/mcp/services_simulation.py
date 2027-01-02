@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
@@ -12,6 +11,7 @@ from pydantic import Field, model_validator
 
 from enzyme_x.harness.tools import ArgsModel
 from enzyme_x.mcp.context import McpCallContext
+from enzyme_x.protein_intelligence.sequence.validation import sequence_sha256
 from enzyme_x.simulation.features import (
     FeatureExtractionConfig,
     extract_mechanistic_features,
@@ -238,10 +238,13 @@ def extract_active_site_features(
             raise ValueError("protein has no sequence for Phase 2 feature storage")
         if run_row and run_row.protein_id and protein.id != run_row.protein_id:
             raise ValueError("requested protein does not match the simulation run")
+        digest = sequence_sha256(protein.sequence)
+        if digest is None:
+            raise ValueError("protein has no normalized sequence for Phase 2 feature storage")
         write_phase2_features(
             ctx.require_db(),
             protein_id=protein.id,
-            sequence_sha256=hashlib.sha256(protein.sequence.strip().encode("utf-8")).hexdigest(),
+            sequence_sha256=digest,
             extraction=extraction,
             artifact_path=str(artifact),
             artifact_checksum=checksum,

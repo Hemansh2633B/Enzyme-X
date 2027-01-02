@@ -13,6 +13,7 @@ from rich.table import Table
 from enzyme_x.config import get_settings, reset_settings_cache
 from enzyme_x.core.exceptions import EnzymeXError
 from enzyme_x.database.session import create_engine_and_sessionmaker
+from enzyme_x.protein_intelligence.sequence.validation import sequence_sha256
 from enzyme_x.simulation.errors import SimulationValidationError
 from enzyme_x.simulation.features import (
     FeatureExtractionConfig,
@@ -259,6 +260,43 @@ def sim_dock(
     _run_and_emit(config, protein=None, structure_id=None, as_json=as_json)
 
 
+@app.command("ensemble")
+def sim_ensemble(
+    input_path: str = typer.Option(
+        ..., "--input", "-i", help="JSON feature-to-observations mapping."
+    ),
+    output_dir: str = typer.Option(..., "--output-dir", "-o"),
+    protein: str | None = typer.Option(None, "--protein"),
+    run_id: str | None = typer.Option(None, "--run-id"),
+    engine: str = typer.Option("fixture", "--engine"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Summarize an explicit ensemble fixture without invoking a scientific engine."""
+
+    try:
+        payload = json.loads(Path(input_path).read_text(encoding="utf-8"))
+        observations = payload.get("observations", payload) if isinstance(payload, dict) else None
+        if not isinstance(observations, dict):
+            raise SimulationValidationError("ensemble input must be a JSON object")
+        if protein or run_id:
+            service, factory = _service()
+            with factory() as session:
+                service.db = session
+                result = service.ensemble_fixture(
+                    observations,
+                    output_dir=output_dir,
+                    protein_identifier=protein,
+                    run_id=run_id,
+                    engine=engine,
+                )
+        else:
+            service = SimulationService(None, settings=_settings())
+            result = service.ensemble_fixture(observations, output_dir=output_dir, engine=engine)
+        _emit(result, as_json)
+    except Exception as exc:
+        _error(exc)
+
+
 @app.command("export-gromacs")
 def sim_export_gromacs(
     structure: str = typer.Option(..., "--structure", "-s"),
@@ -357,14 +395,15 @@ def sim_features(
                     raise SimulationValidationError(
                         "requested protein does not match the simulation run"
                     )
-                import hashlib
-
+                digest = sequence_sha256(row.sequence)
+                if digest is None:
+                    raise SimulationValidationError(
+                        "protein has no normalized sequence for Phase 2 feature storage"
+                    )
                 write_phase2_features(
                     session,
                     protein_id=row.id,
-                    sequence_sha256=hashlib.sha256(
-                        row.sequence.strip().encode("utf-8")
-                    ).hexdigest(),
+                    sequence_sha256=digest,
                     extraction=extraction,
                     artifact_path=str(artifact),
                     artifact_checksum=sha256_file(artifact),

@@ -312,6 +312,9 @@ class SimulationResult(BaseModel):
     wall_clock_seconds: float = Field(default=0.0, ge=0)
     runtime_metrics: dict[str, Any] = Field(default_factory=dict)
     features: dict[str, Any] = Field(default_factory=dict)
+    # Optional schema-v2 ensemble dispersion, kept separate from scalar
+    # mechanistic features so counts/masks cannot silently become labels.
+    ensemble: dict[str, Any] = Field(default_factory=dict)
     feature_schema_version: str | None = None
     feature_availability: dict[str, bool] = Field(default_factory=dict)
     feature_masks: dict[str, bool] = Field(default_factory=dict)
@@ -343,6 +346,10 @@ class SimulationResult(BaseModel):
             raise ValueError("simulation provenance record_type must be computational_prediction")
         if self.provenance.experimental_validation:
             raise ValueError("simulation output cannot be marked experimentally validated")
+        if self.ensemble:
+            from enzyme_x.simulation.ensemble import validate_ensemble_payload
+
+            validate_ensemble_payload(self.ensemble)
         names = set(self.features) | set(self.feature_availability) | set(self.feature_masks)
         for name in names:
             value = self.features.get(name)

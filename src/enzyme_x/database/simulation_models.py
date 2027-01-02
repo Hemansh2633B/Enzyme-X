@@ -57,6 +57,7 @@ class SimulationRun(Base, TimestampMixin):
     artifacts: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     artifact_checksums: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     features: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    ensemble: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     feature_availability: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     feature_masks: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     feature_schema_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
