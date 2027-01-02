@@ -1,0 +1,24 @@
+# Optional override: docker compose -f compose/compose.yaml -f compose/gpu-simulation.yaml up
+# Requires NVIDIA Container Toolkit and a compatible host driver.
+services:
+  simulation-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.simulation
+    environment:
+      ENZYME_X_DATABASE_URL: ${ENZYME_X_DATABASE_URL:-sqlite:////data/enzyme_x.db}
+      ENZYME_X_DATA_DIR: /data
+    volumes:
+      - simulation-data:/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    ports:
+      - "8000:8000"
+
+volumes:
+  simulation-data:

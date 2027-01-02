@@ -18,7 +18,8 @@ from enzyme_x.core.exceptions import EnzymeXError
 class ModelSpec:
     key: str
     name: str
-    family: str  # baseline | linear | svm_kernel | tree_ensemble | boosting | gaussian_process
+    # baseline | linear | neighbors | svm_kernel | tree_ensemble | boosting | gaussian_process
+    family: str
     optional: bool = False
     requires_scaling: bool = False
     description: str = ""
@@ -43,6 +44,23 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         "linear",
         requires_scaling=True,
         description="L2-regularized linear regression.",
+    ),
+    "pls": ModelSpec(
+        "pls",
+        "Partial Least Squares Regression",
+        "linear",
+        requires_scaling=True,
+        description=(
+            "Small-n latent-factor head for embedding blocks; five components "
+            "with an increased iteration budget."
+        ),
+    ),
+    "knn": ModelSpec(
+        "knn",
+        "K-nearest neighbors regression",
+        "neighbors",
+        requires_scaling=True,
+        description="Distance-weighted five-neighbor local regression baseline.",
     ),
     "elastic_net": ModelSpec(
         "elastic_net",
@@ -238,6 +256,14 @@ def create_estimator(model_key: str, *, seed: int = 42) -> Any:
         from sklearn.linear_model import Ridge
 
         return Ridge(alpha=1.0)
+    if model_key == "pls":
+        from sklearn.cross_decomposition import PLSRegression
+
+        return PLSRegression(n_components=5, max_iter=1000)
+    if model_key == "knn":
+        from sklearn.neighbors import KNeighborsRegressor
+
+        return KNeighborsRegressor(n_neighbors=5, weights="distance")
     if model_key == "elastic_net":
         from sklearn.linear_model import ElasticNet
 

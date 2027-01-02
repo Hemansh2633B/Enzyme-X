@@ -1,0 +1,415 @@
+"""Canonical simulation run service shared by CLI, REST and MCP.
+
+The service owns persistence and integrity checks; engine adapters own only
+scientific execution.  Failed backend requests become explicit failed run
+records, while direct adapter calls still raise actionable exceptions.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from enzyme_x.config import Settings, get_settings
+from enzyme_x.core.exceptions import NotFoundError
+from enzyme_x.database.models import Protein
+from enzyme_x.database.protein_models import ProteinStructure
+from enzyme_x.database.simulation_models import SimulationRun
+from enzyme_x.simulation.backends import BackendRegistry, get_backend, list_backends
+from enzyme_x.simulation.errors import ArtifactChecksumError, SimulationValidationError
+from enzyme_x.simulation.features import write_phase2_features
+from enzyme_x.simulation.hardware import (
+    detect_simulation_hardware,
+    executable_availability,
+    inspect_openmm_platforms,
+)
+from enzyme_x.simulation.schemas import (
+    PROVENANCE_RECORD_TYPE,
+    SimulationConfig,
+    SimulationResult,
+    sha256_file,
+)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def _sequence_hash(sequence: str | None) -> str | None:
+    if not sequence:
+        return None
+    return hashlib.sha256(sequence.strip().encode("utf-8")).hexdigest()
+
+
+def run_to_dict(row: SimulationRun) -> dict[str, Any]:
+    """JSON-safe representation shared by API and MCP responses."""
+
+    return {
+        "id": row.id,
+        "protein_id": row.protein_id,
+        "structure_id": row.structure_id,
+        "engine": row.engine,
+        "status": row.status,
+        "config": row.config or {},
+        "config_hash": row.config_hash,
+        "structure_hash": row.structure_hash,
+        "ligand_hash": row.ligand_hash,
+        "cache_key": row.cache_key,
+        "versions": row.versions or {},
+        "artifacts": row.artifacts or [],
+        "artifact_checksums": row.artifact_checksums or {},
+        "features": row.features or {},
+        "feature_availability": row.feature_availability or {},
+        "feature_masks": row.feature_masks or {},
+        "feature_schema_version": row.feature_schema_version,
+        "runtime_metrics": row.runtime_metrics or {},
+        "wall_clock_seconds": row.wall_clock_seconds,
+        "record_type": row.record_type,
+        "provenance": row.provenance or {},
+        "error": row.error,
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+        "finished_at": row.finished_at.isoformat() if row.finished_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+class SimulationService:
+    def __init__(
+        self,
+        db: Session | None = None,
+        settings: Settings | None = None,
+        *,
+        registry: BackendRegistry | None = None,
+    ) -> None:
+        self.db = db
+        self.settings = settings or get_settings()
+        self.registry = registry or BackendRegistry()
+
+    def _require_db(self) -> Session:
+        if self.db is None:
+            raise SimulationValidationError("a database session is required for persistent runs")
+        return self.db
+
+    def _protein(self, identifier: str | None) -> Protein | None:
+        if not identifier:
+            return None
+        db = self._require_db()
+        row = db.get(Protein, identifier)
+        if row is not None:
+            return row
+        row = db.scalar(
+            select(Protein).where(
+                (Protein.uniprot_accession == identifier) | (Protein.source_id == identifier)
+            )
+        )
+        if row is None:
+            raise NotFoundError("Protein", identifier)
+        return row
+
+    def _structure(self, identifier: str | None) -> ProteinStructure | None:
+        if not identifier:
+            return None
+        db = self._require_db()
+        row = db.get(ProteinStructure, identifier)
+        if row is None:
+            row = db.scalar(
+                select(ProteinStructure).where(ProteinStructure.external_id == identifier)
+            )
+        if row is None:
+            raise NotFoundError("ProteinStructure", identifier)
+        return row
+
+    def _resolve_config(
+        self,
+        config: SimulationConfig,
+        *,
+        protein_identifier: str | None = None,
+        structure_id: str | None = None,
+    ) -> tuple[SimulationConfig, Protein | None, ProteinStructure | None]:
+        protein = self._protein(protein_identifier or config.metadata.get("protein_id"))
+        structure = self._structure(structure_id or config.structure_id)
+        values = config.model_dump()
+        if protein is not None:
+            values.setdefault("metadata", {})["protein_id"] = protein.id
+            if not values.get("sequence") and protein.sequence:
+                values["sequence"] = protein.sequence
+        if structure is not None:
+            values["structure_id"] = structure.id
+            if not values.get("structure_path") and structure.coordinate_path:
+                path = Path(structure.coordinate_path)
+                if not path.is_absolute():
+                    path = self.settings.structures_dir / path
+                values["structure_path"] = str(path)
+        resolved = SimulationConfig.model_validate(values)
+        resolved = resolved.with_resolved_hashes()
+        if not resolved.output_dir:
+            resolved.output_dir = str(
+                self.settings.derived_dir / "simulation" / "runs" / resolved.cache_key
+            )
+        if not resolved.cache_dir:
+            resolved.cache_dir = str(self.settings.derived_dir / "simulation" / "cache")
+        return resolved, protein, structure
+
+    def _backend(self, config: SimulationConfig) -> Any:
+        if self.registry is not None and config.engine.lower() in self.registry.names():
+            return self.registry.get(config.engine)
+        return get_backend(config.engine)
+
+    def validate(
+        self,
+        config: SimulationConfig,
+        *,
+        protein_identifier: str | None = None,
+        structure_id: str | None = None,
+        check_dependencies: bool = True,
+    ) -> SimulationConfig:
+        """Resolve and validate inputs without creating a run or executing an engine.
+
+        With ``check_dependencies=False`` the backend receives a dry-run copy,
+        so planning can validate paths and scientific inputs on a host without
+        the optional engine installed.
+        """
+
+        resolved, _protein, _structure = self._resolve_config(
+            config, protein_identifier=protein_identifier, structure_id=structure_id
+        )
+        validation_config = (
+            resolved if check_dependencies else resolved.model_copy(update={"dry_run": True})
+        )
+        self._backend(validation_config).validate(validation_config)
+        return resolved
+
+    def submit(
+        self,
+        config: SimulationConfig,
+        *,
+        protein_identifier: str | None = None,
+        structure_id: str | None = None,
+        check_dependencies: bool = True,
+    ) -> SimulationRun:
+        """Create a pending row; call :meth:`execute` to run it.
+
+        ``check_dependencies=False`` is for a queue that may execute on another
+        host.  Input and scientific validation still happen now, using a dry-run
+        validation copy; the persisted configuration remains executable.
+        """
+
+        resolved, protein, structure = self._resolve_config(
+            config, protein_identifier=protein_identifier, structure_id=structure_id
+        )
+        validation_config = (
+            resolved if check_dependencies else resolved.model_copy(update={"dry_run": True})
+        )
+        self._backend(validation_config).validate(validation_config)
+        run_id = str(uuid.uuid4())
+        resolved = resolved.model_copy(update={"run_id": run_id})
+        db = self._require_db()
+        row = SimulationRun(
+            id=run_id,
+            protein_id=protein.id if protein else None,
+            structure_id=structure.id if structure else None,
+            engine=resolved.engine,
+            status="pending",
+            config=resolved.as_dict(),
+            config_hash=resolved.config_hash,
+            structure_hash=resolved.structure_hash,
+            ligand_hash=resolved.ligand_hash,
+            cache_key=resolved.cache_key,
+            versions={},
+            artifacts=[],
+            artifact_checksums={},
+            features={},
+            feature_availability={},
+            feature_masks={},
+            runtime_metrics={},
+            record_type=PROVENANCE_RECORD_TYPE,
+            provenance={
+                "record_type": PROVENANCE_RECORD_TYPE,
+                "evidence_type": "computational",
+                "experimental_validation": False,
+                "source": "simulation",
+            },
+        )
+        db.add(row)
+        db.commit()
+        return row
+
+    def execute(self, run_id: str, *, raise_on_error: bool = False) -> SimulationRun:
+        db = self._require_db()
+        row = db.get(SimulationRun, run_id)
+        if row is None:
+            raise NotFoundError("SimulationRun", run_id)
+        if row.status in {"running", "completed", "dry_run"}:
+            return row
+        config = SimulationConfig.model_validate(row.config or {})
+        row.status = "running"
+        row.started_at = _utcnow()
+        row.error = None
+        db.commit()
+        try:
+            result = self._backend(config).run(config)
+            self._apply_result(row, result)
+        except Exception as exc:  # noqa: BLE001 - failed runs are pollable records
+            row.status = "failed"
+            row.error = f"{type(exc).__name__}: {exc}"[:4000]
+            row.finished_at = _utcnow()
+            row.record_type = PROVENANCE_RECORD_TYPE
+            db.commit()
+            if raise_on_error:
+                raise
+        return row
+
+    def _apply_result(self, row: SimulationRun, result: SimulationResult) -> None:
+        if result.record_type != PROVENANCE_RECORD_TYPE:
+            raise SimulationValidationError(
+                "refusing to persist non-computational simulation output"
+            )
+        # A backend may return a cached result created under another run.  The
+        # database row is the canonical identity for this execution.
+        result.run_id = row.id
+        if result.config is not None:
+            result.config = result.config.model_copy(update={"run_id": row.id})
+        self.verify_result_artifacts(result)
+        row.status = result.status
+        row.versions = result.versions
+        row.artifacts = [artifact.model_dump(mode="json") for artifact in result.artifacts]
+        row.artifact_checksums = result.artifact_checksums
+        row.features = result.features
+        row.feature_availability = result.feature_availability
+        row.feature_masks = result.feature_masks
+        row.feature_schema_version = result.feature_schema_version
+        row.runtime_metrics = result.runtime_metrics
+        row.wall_clock_seconds = result.wall_clock_seconds
+        row.record_type = PROVENANCE_RECORD_TYPE
+        row.provenance = result.provenance.model_dump(mode="json")
+        row.error = result.error
+        row.finished_at = _utcnow()
+        if row.protein_id and result.features and result.status != "dry_run":
+            protein = self._require_db().get(Protein, row.protein_id)
+            sequence_hash = _sequence_hash(protein.sequence if protein else None)
+            if sequence_hash:
+                extraction = {
+                    "features": result.features,
+                    "availability": result.feature_availability,
+                    "masks": result.feature_masks,
+                    "metadata": {
+                        "engine": result.engine,
+                        "config_hash": row.config_hash,
+                        "run_id": row.id,
+                    },
+                    "warnings": result.warnings,
+                }
+                write_phase2_features(
+                    self._require_db(),
+                    protein_id=row.protein_id,
+                    sequence_sha256=sequence_hash,
+                    extraction=extraction,
+                    artifact_path=result.artifact_paths.get("features"),
+                    artifact_checksum=result.artifact_checksums.get("features"),
+                    engine=result.engine,
+                    config_hash=row.config_hash,
+                    run_id=row.id,
+                    commit=False,
+                )
+        self._require_db().commit()
+
+    @staticmethod
+    def verify_result_artifacts(result: SimulationResult) -> None:
+        for artifact in result.artifacts:
+            path = Path(artifact.path)
+            if not path.is_file():
+                raise ArtifactChecksumError(f"simulation artifact is missing: {path}")
+            if sha256_file(path) != artifact.sha256:
+                raise ArtifactChecksumError(f"simulation artifact checksum mismatch: {path}")
+
+    def verify_run_artifacts(self, row: SimulationRun) -> None:
+        for artifact in row.artifacts or []:
+            if not isinstance(artifact, dict):
+                continue
+            path = Path(str(artifact.get("path", "")))
+            expected = str(artifact.get("sha256", ""))
+            if not path.is_absolute() and not path.exists():
+                path = self.settings.data_dir / path
+            if not path.is_file():
+                raise ArtifactChecksumError(f"simulation artifact is missing: {path}")
+            if expected and sha256_file(path) != expected:
+                raise ArtifactChecksumError(f"simulation artifact checksum mismatch: {path}")
+
+    def run(
+        self,
+        config: SimulationConfig,
+        *,
+        protein_identifier: str | None = None,
+        structure_id: str | None = None,
+        persist: bool = True,
+        raise_on_error: bool = False,
+    ) -> SimulationRun | SimulationResult:
+        if not persist or self.db is None:
+            resolved, _protein, _structure = self._resolve_config(
+                config, protein_identifier=protein_identifier, structure_id=structure_id
+            )
+            return self._backend(resolved).run(resolved)
+        row = self.submit(config, protein_identifier=protein_identifier, structure_id=structure_id)
+        return self.execute(row.id, raise_on_error=raise_on_error)
+
+    def get(self, run_id: str) -> SimulationRun:
+        row = self._require_db().get(SimulationRun, run_id)
+        if row is None:
+            raise NotFoundError("SimulationRun", run_id)
+        return row
+
+    def list(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        engine: str | None = None,
+        status: str | None = None,
+    ) -> list[SimulationRun]:
+        query = (
+            select(SimulationRun)
+            .order_by(SimulationRun.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        if engine:
+            query = query.where(SimulationRun.engine == engine)
+        if status:
+            query = query.where(SimulationRun.status == status)
+        return list(self._require_db().scalars(query))
+
+    def features(self, run_id: str) -> dict[str, Any]:
+        row = self.get(run_id)
+        self.verify_run_artifacts(row)
+        return {
+            "run_id": row.id,
+            "schema_version": row.feature_schema_version,
+            "record_type": PROVENANCE_RECORD_TYPE,
+            "features": row.features or {},
+            "availability": row.feature_availability or {},
+            "masks": row.feature_masks or {},
+            "artifact_checksums": row.artifact_checksums or {},
+            "provenance": row.provenance or {},
+        }
+
+
+def simulation_catalog() -> dict[str, Any]:
+    """Backend/hardware diagnostic payload used by API, CLI and MCP."""
+
+    return {
+        "record_type": PROVENANCE_RECORD_TYPE,
+        "backends": list_backends(),
+        "hardware": detect_simulation_hardware(),
+        "openmm_platforms": inspect_openmm_platforms(),
+        "executables": executable_availability(),
+    }
+
+
+__all__ = ["SimulationService", "run_to_dict", "simulation_catalog"]

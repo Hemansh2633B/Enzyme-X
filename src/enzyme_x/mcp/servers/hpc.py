@@ -413,6 +413,9 @@ def register(registry: McpRegistry) -> None:
     if compute_allowed:
         for build in _compute_tools():
             registry.register_tool(build())
+    from enzyme_x.mcp.servers.simulation import register_hpc as _register_simulation
+
+    _register_simulation(registry)
 
 
 __all__ = ["SERVER", "SERVICE_MODULE", "register"]

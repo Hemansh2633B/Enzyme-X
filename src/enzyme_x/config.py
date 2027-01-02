@@ -137,6 +137,47 @@ class Settings(BaseSettings):
     structure_tool_timeout_seconds: float = Field(
         default=3600.0, description="Timeout for OpenFold3/Boltz subprocess runs"
     )
+    # External simulation executables. Python engines are core dependencies;
+    # these paths are only used by subprocess adapters and doctor checks.
+    vina_path: str | None = Field(default=None, description="AutoDock Vina executable")
+    gromacs_path: str | None = Field(default=None, description="GROMACS gmx/gmx_mpi executable")
+    simulation_timeout_seconds: float = Field(
+        default=3600.0, description="Default timeout for simulation subprocesses"
+    )
+    # Candidate execution is opt-in.  Recommendations may still persist a
+    # deferred outcome, or callers may explicitly queue a run with execute=False.
+    simulation_auto_execute: bool = Field(
+        default=False, description="Execute candidate simulation runs automatically"
+    )
+    simulation_engine: str = Field(
+        default="bioemu", description="Default engine for candidate computation"
+    )
+    simulation_num_samples: int = Field(
+        default=1, ge=1, le=100_000, description="BioEmu samples per candidate test"
+    )
+    # Planning estimates are heuristics, not measured engine/GPU benchmarks.
+    simulation_estimate_fixed_seconds: float = Field(
+        default=30.0, ge=0, description="Fixed per-candidate planning estimate in seconds"
+    )
+    simulation_estimate_seconds_per_sample: float = Field(
+        default=60.0, ge=0, description="BioEmu planning seconds per requested sample"
+    )
+    simulation_estimate_seconds_per_step: float = Field(
+        default=0.01, ge=0, description="OpenMM planning seconds per step"
+    )
+    # Zero disables a cap.  Caps apply before submission/execution and produce
+    # explicit deferred outcomes for candidates that do not fit.
+    simulation_max_candidates: int = Field(
+        default=100,
+        ge=0,
+        description="Maximum candidate simulations per recommendation (0=unlimited)",
+    )
+    simulation_max_estimated_seconds: float = Field(
+        default=3600.0, ge=0, description="Maximum estimated compute seconds (0=unlimited)"
+    )
+    simulation_max_cost_units: float = Field(
+        default=1000.0, ge=0, description="Maximum abstract compute units (0=unlimited)"
+    )
 
     # Sprint 2/3 foundation/structure/interaction providers (all optional).
     esmc_model_id: str | None = Field(
@@ -1072,6 +1113,20 @@ class Settings(BaseSettings):
     @property
     def structures_dir(self) -> Path:
         return self.derived_dir / "structures"
+
+    @property
+    def simulation_dir(self) -> Path:
+        """Root for simulation runs, caches and exported HPC bundles."""
+
+        return self.derived_dir / "simulation"
+
+    @property
+    def simulation_cache_dir(self) -> Path:
+        return self.simulation_dir / "cache"
+
+    @property
+    def simulation_runs_dir(self) -> Path:
+        return self.simulation_dir / "runs"
 
     @property
     def feature_sets_dir(self) -> Path:

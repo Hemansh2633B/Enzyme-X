@@ -4,6 +4,68 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — simulation provenance, Phase 2 controls, and CI/docs audit
+
+### Added
+- Lazy OpenMM, BioEmu, and Vina adapters with persistent simulation runs,
+  checksummed artifacts, explicit provenance, and missing-value masks.
+- Active-learning candidate follow-through with queue-only and mock execution
+  paths, plus simulation REST/CLI/MCP integration and GROMACS export guides.
+- Conservative publication-year recovery and an offline synthetic PCA-width
+  control with positive and shuffled-label negative arms.
+
+### Changed
+- Simulation Python engines remain opt-in through `sim-openmm`, `sim-bioemu`,
+  `sim-docking`, and `sim-all`; keeping their heavy ML stacks out of core
+  installs avoids forcing legacy vulnerable transitive dependencies on every
+  user. Simulation outputs remain `computational_prediction`, never
+  experimental measurements. Direct Vina runs and direct GROMACS exports
+  without an explicit output directory now use the simulation cache instead of
+  writing into the process working directory.
+- CI quality tests cover Python 3.11 and 3.12. Python 3.13 is not claimed yet:
+  the locked dependency set needs a separate compatibility review and refresh.
+  README and development documentation now distinguish historical scientific
+  reports, offline synthetic controls, and real-corpus blockers.
+
+### Notes
+- No real-corpus representation result or locked-test evaluation is claimed
+  by this entry. GPU and live external-engine execution require separate
+  validation on the target host.
+
+## [Unreleased] — prediction unit semantics v3 and governed rate targets
+
+### Added
+- **WP1 unit governance**: governed mass/molar/length/molar-mass/specific-surface-area
+  conversions, including TPA/MHET mass↔molar paths through fixed analyte molar masses. Raw
+  values, raw units, dimensions, canonical units and conversion methods remain in provenance;
+  unknown or ambiguous units are not guessed.
+- **WP2 target registry**: TPA (166.13 g/mol) and MHET (194.18 g/mol, C10H10O5) mass-unit
+  recovery, with recorded `mass_to_molar_via_molar_mass_*` methods. Existing molar-unit methods
+  are unchanged; endpoints remain distinct.
+- **WP3 `exp-conditions-v3`**: separate mass/molar/percent loading fields, canonical particle,
+  material and crystallinity fields, and v2 read-time fallback. New builds emit v3; old datasets
+  are never edited.
+- **WP4 derived interactions**: row-wise `cond_derived_*` features with no fitted statistics.
+- **WP5 rate targets**: `tpa_release_rate`, `tpa_per_enzyme_rate`, `mhet_release_rate` and
+  `pet_mass_loss_rate`, each derived from one base endpoint with formula and prerequisite
+  provenance. Rate and endpoint datasets are alternative targets, never independent rows in one
+  dataset.
+- **WP6 modelling options**: `auto`/`identity`/`log1p` target transforms, original-scale metrics,
+  and `pls`/`knn` catalogue entries.
+
+### Changed
+- `tpa_release` and `mhet_release` default to `log1p` for new training runs; `auto` records the
+  resolved transform. Log1p predictions are inverse-transformed with `expm1`, and negative
+  inverse predictions are clipped to zero on the original non-negative target scale.
+- Existing datasets built on `exp-conditions-v2` used mixed-dimension loading features and are
+  **not comparable** to v3 builds. Replicate groups may change on a v3 rebuild; this is expected.
+  Historical Sprint-8 numbers stand as recorded; no locked test was evaluated for this work.
+
+### Notes
+- This prediction-semantics change introduces no prediction-schema migration or new prediction
+  runtime dependency. Real-data rebuilds require a host with the Kaggle-derived database and PAZy
+  corpus. The separate simulation entry above documents its migration and opt-in dependencies.
+
 ## [Unreleased] — `enzyme-x chat`: an interactive shell over the orchestrator
 
 ### Added

@@ -16,12 +16,16 @@ import pandas as pd
 from enzyme_x.prediction.data.conditions import (
     CONDITION_CATEGORICAL_FEATURES,
     CONDITION_NUMERIC_FEATURES,
+    canonicalize_conditions,
 )
+from enzyme_x.prediction.features.derived import DERIVED_FEATURE_NAMES, derive_features
 from enzyme_x.prediction.features.groups import (
     BLOCK_CONDITIONS,
     BLOCK_DESCRIPTORS,
     BLOCK_EMBEDDING,
+    BLOCK_SIMULATION,
     BLOCK_STRUCTURE,
+    SIMULATION_FEATURE_NAMES,
     STRUCTURE_FEATURES,
 )
 
@@ -42,15 +46,24 @@ def assemble_matrix(
     data: dict[str, list[Any]] = {}
 
     if BLOCK_CONDITIONS in blocks:
+        condition_rows = [canonicalize_conditions(r.get("conditions") or {}) for r in rows]
+        derived_rows = [
+            derive_features(conditions, r.get("descriptors") or {})
+            for conditions, r in zip(condition_rows, rows, strict=True)
+        ]
         cols = []
         for name in CONDITION_NUMERIC_FEATURES:
             col = f"cond_{name}"
             cols.append(col)
-            data[col] = [r["conditions"].get(name) for r in rows]
+            data[col] = [conditions.get(name) for conditions in condition_rows]
+        for name in DERIVED_FEATURE_NAMES:
+            col = f"cond_derived_{name}"
+            cols.append(col)
+            data[col] = [derived[name] for derived in derived_rows]
         for name in CONDITION_CATEGORICAL_FEATURES:
             col = f"cond_{name}"
             cols.append(col)
-            data[col] = [r["conditions"].get(name) for r in rows]
+            data[col] = [conditions.get(name) for conditions in condition_rows]
         columns[BLOCK_CONDITIONS] = cols
 
     if BLOCK_DESCRIPTORS in blocks:
@@ -88,6 +101,40 @@ def assemble_matrix(
         for name, col in zip(STRUCTURE_FEATURES, cols, strict=True):
             data[col] = [(r.get("structure") or {}).get(name) for r in rows]
         columns[BLOCK_STRUCTURE] = cols
+
+    if BLOCK_SIMULATION in blocks:
+        # Model inputs are simulation values only.  Availability/missing flags
+        # remain in row/artifact metadata so they are not silently turned into
+        # additional learned features.  Missing values stay NaN after the
+        # DataFrame is constructed; zero remains a real computational value.
+        value_cols = [f"sim_{name}" for name in SIMULATION_FEATURE_NAMES]
+        for name, value_col in zip(SIMULATION_FEATURE_NAMES, value_cols, strict=True):
+            values: list[float | None] = []
+            for row in rows:
+                simulation = row.get("simulation") or {}
+                # ``structure_features`` is accepted only as a legacy input
+                # alias; new simulation rows stay in their own provenance block.
+                legacy = row.get("structure_features") or {}
+                key = f"sim_{name}"
+                available_key = f"sim_available_{name}"
+                missing_key = f"sim_missing_{name}"
+                value = simulation.get(key, legacy.get(key))
+                available = bool(simulation.get(available_key, legacy.get(available_key, False)))
+                is_missing = bool(
+                    simulation.get(missing_key, legacy.get(missing_key, not available))
+                )
+                if (
+                    available
+                    and not is_missing
+                    and isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and np.isfinite(value)
+                ):
+                    values.append(float(value))
+                else:
+                    values.append(None)
+            data[value_col] = values
+        columns[BLOCK_SIMULATION] = value_cols
 
     frame = pd.DataFrame(data)
     return frame, columns

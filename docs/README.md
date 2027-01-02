@@ -30,6 +30,8 @@ the docs and from a test, treat it as unverified.
 | Policy and security | [policy/POLICY_AND_SECURITY.md](policy/POLICY_AND_SECURITY.md), [production/security-audit.md](production/security-audit.md) |
 | Evaluation programme | [evaluation/](evaluation/) |
 | HPC, GPU and Slurm | [hpc/](hpc/) |
+| Simulation and biophysics | [simulation/README.md](simulation/README.md), [GPU packaging](hpc/GPU_PACKAGING.md) |
+| Phase 2 recovery and representation controls | [WP1 year recovery](science/PHASE2_WP1_PUBLICATION_YEAR_RECOVERY.md), [WP2 datasets](science/PHASE2_WP2_DATASETS_AND_BUNDLES.md), [WP3 pins](science/PHASE2_WP3_EMBEDDING_PINS.md), [WP4 PCA controls](science/PHASE2_WP4_PCA_WIDTH_SWEEP.md) |
 | Models, licences, availability | [models/](models/) |
 | Science and limits | [science/](science/) |
 | Production operation | [production/](production/) — deployment, configuration, observability, backup, troubleshooting |

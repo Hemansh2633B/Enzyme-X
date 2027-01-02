@@ -8,11 +8,13 @@ from enzyme_x.prediction.data.conditions import (
     CONDITION_CATEGORICAL_FEATURES,
     CONDITION_NUMERIC_FEATURES,
 )
+from enzyme_x.simulation.features import FEATURE_NAMES as SIMULATION_FEATURE_NAMES
 
 BLOCK_CONDITIONS = "conditions"
 BLOCK_DESCRIPTORS = "descriptors"
 BLOCK_EMBEDDING = "embedding"
 BLOCK_STRUCTURE = "structure"
+BLOCK_SIMULATION = "simulation"
 
 
 class FeatureConfiguration(BaseModel):
@@ -37,7 +39,10 @@ FEATURE_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
     "A_conditions_only": FeatureConfiguration(
         id="A_conditions_only",
         name="A — experimental conditions only",
-        description="Assay conditions (temperature, pH, duration, loadings, method).",
+        description=(
+            "Assay conditions (temperature, pH, duration, loadings, method) plus "
+            "row-wise derived interactions; no fitted statistics are used."
+        ),
         blocks=[BLOCK_CONDITIONS],
     ),
     "B_descriptors_only": FeatureConfiguration(
@@ -83,6 +88,19 @@ FEATURE_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
             BLOCK_STRUCTURE,
         ],
     ),
+    # Simulation is opt-in: existing A–H runs keep their original feature set.
+    "I_simulation": FeatureConfiguration(
+        id="I_simulation",
+        name="I — simulation mechanistic features",
+        description="Versioned computational predictions with explicit availability masks.",
+        blocks=[BLOCK_SIMULATION],
+        optional_blocks=[BLOCK_SIMULATION],
+        missing_value_policy=(
+            "only sim_* values are model inputs; missing values remain NaN. "
+            "sim_available/sim_missing flags stay in row/artifact metadata, not the matrix; "
+            "no zero imputation at assembly time"
+        ),
+    ),
 }
 
 
@@ -96,6 +114,10 @@ def list_feature_configurations() -> list[FeatureConfiguration]:
 
 # Structural feature keys (kept namespace-separated: pLDDT vs B-factor).
 STRUCTURE_FEATURES = ["structure_coverage", "mean_plddt", "bfactor_mean"]
+# Canonical row/artifact metadata key names.  These are deliberately not model
+# matrix columns; only the sim_* values in assemble_matrix are learned inputs.
+SIMULATION_AVAILABILITY_FEATURES = [f"sim_available_{name}" for name in SIMULATION_FEATURE_NAMES]
+SIMULATION_MISSING_FEATURES = [f"sim_missing_{name}" for name in SIMULATION_FEATURE_NAMES]
 CONDITION_FEATURES = CONDITION_NUMERIC_FEATURES + CONDITION_CATEGORICAL_FEATURES
 
 
@@ -149,7 +171,11 @@ FUSION_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
     ),
     "cfg_conditions_only": FeatureConfiguration(
         id="cfg_conditions_only",
-        name="Experimental context only",
+        name="Experimental context only (including row-wise derived interactions)",
+        description=(
+            "Conditions-only arm includes canonical v3 fields and row-wise derived "
+            "interactions; imputation remains inside training folds."
+        ),
         blocks=[BLOCK_CONDITIONS],
     ),
     "cfg_sequence_descriptors": FeatureConfiguration(

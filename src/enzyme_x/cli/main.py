@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.table import Table
 
 from enzyme_x import __version__
+from enzyme_x.cli.sim import app as simulation_app
 from enzyme_x.config import Settings, get_settings, reset_settings_cache
 from enzyme_x.core.enums import ReviewStatus
 from enzyme_x.core.exceptions import EnzymeXError, NotFoundError
@@ -73,6 +74,8 @@ app.add_typer(database_app, name="database")
 
 features_app = typer.Typer(help="Physicochemical feature extraction (Phase 2).")
 app.add_typer(features_app, name="features")
+
+app.add_typer(simulation_app, name="sim")
 
 embeddings_app = typer.Typer(help="Protein embeddings (Phase 2).")
 app.add_typer(embeddings_app, name="embeddings")
@@ -263,6 +266,7 @@ def doctor(
         "--check-protein-models",
         help="Also check optional protein-model dependencies (no downloads).",
     ),
+    as_json: bool = typer.Option(False, "--json", help="Raw JSON report."),
 ) -> None:
     """Check installation, configuration, and database readiness."""
     settings = _settings()
@@ -292,6 +296,45 @@ def doctor(
     llm_detail = "enabled" if settings.llm_enabled else "disabled (optional)"
     checks.append(("Optional LLM", True, llm_detail))
 
+    # Report optional simulation availability without turning a diagnostics
+    # probe into a core doctor failure.
+    try:
+        from enzyme_x.simulation.service import simulation_catalog
+
+        simulation = simulation_catalog()
+        for backend in simulation["backends"]:
+            if backend["name"] == "mock":
+                continue
+            checks.append(
+                (
+                    f"Simulation backend {backend['name']}",
+                    True,
+                    (
+                        "available"
+                        if backend["available"]
+                        else f"missing on this host ({backend['extra']})"
+                    ),
+                )
+            )
+        for name, item in simulation["executables"].items():
+            checks.append(
+                (
+                    f"Simulation {name}",
+                    True,
+                    "available" if item["available"] else "missing on this host",
+                )
+            )
+        checks.append(
+            (
+                "OpenMM platforms",
+                True,
+                ", ".join(simulation["openmm_platforms"].get("names", []))
+                or simulation["openmm_platforms"].get("reason", "not probed"),
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - diagnostics must not break core doctor
+        checks.append(("Simulation diagnostics", True, f"probe failed: {type(exc).__name__}"))
+
     if check_protein_models:
         import importlib.util
 
@@ -320,14 +363,24 @@ def doctor(
         derived_ok = settings.embeddings_dir.is_dir() and settings.structures_dir.is_dir()
         checks.append(("Derived artifact directories", derived_ok, str(settings.derived_dir)))
 
-    table = Table(title="Enzyme-X doctor")
-    table.add_column("Check")
-    table.add_column("Status")
-    table.add_column("Detail")
-    for name, ok, detail in checks:
-        table.add_row(name, "[green]OK[/green]" if ok else "[red]FAIL[/red]", detail)
-    console.print(table)
-    if not all(ok for _, ok, _ in checks):
+    report = {
+        "ok": all(ok for _, ok, _ in checks),
+        "checks": [
+            {"name": name, "status": "ok" if ok else "fail", "detail": detail}
+            for name, ok, detail in checks
+        ],
+    }
+    if as_json:
+        console.print_json(data=report)
+    else:
+        table = Table(title="Enzyme-X doctor")
+        table.add_column("Check")
+        table.add_column("Status")
+        table.add_column("Detail")
+        for name, ok, detail in checks:
+            table.add_row(name, "[green]OK[/green]" if ok else "[red]FAIL[/red]", detail)
+        console.print(table)
+    if not report["ok"]:
         raise typer.Exit(code=1)
 
 
@@ -3702,7 +3755,12 @@ def prediction_train(
     models: str | None = typer.Option(None, "--models", help="Comma-separated model keys."),
     configs: str | None = typer.Option(None, "--configs", help="Comma-separated config ids A-H."),
     strategy: str = typer.Option("sequence_cluster", "--strategy"),
-    transform: str = typer.Option("identity", "--transform", help="identity | log1p."),
+    transform: str = typer.Option(
+        "auto",
+        "--target-transform",
+        "--transform",
+        help="auto | identity | log1p; auto uses the target registry default.",
+    ),
     seed: int | None = typer.Option(None, "--seed"),
     locked_test_fraction: float = typer.Option(0.0, "--locked-test-fraction"),
     evaluate_locked_test: bool = typer.Option(False, "--evaluate-locked-test"),
@@ -5848,6 +5906,32 @@ def al_recommend_cmd(
     batch_size: int = typer.Option(10, "--batch-size", min=1),
     strategy: str = typer.Option("combined", "--strategy"),
     no_predictions: bool = typer.Option(False, "--no-predictions"),
+    execute_simulations: bool | None = typer.Option(
+        None,
+        "--execute-simulations/--no-execute-simulations",
+        help="Execute candidate runs automatically (default: runtime setting)",
+    ),
+    simulation_engine: str | None = typer.Option(None, "--simulation-engine"),
+    simulation_num_samples: int | None = typer.Option(None, "--simulation-samples", min=1),
+    simulation_dry_run: bool = typer.Option(
+        False,
+        "--simulation-dry-run",
+        help="Plan estimates and caps without submitting simulation runs.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Alias for --simulation-dry-run.",
+    ),
+    simulation_max_candidates: int | None = typer.Option(
+        None, "--simulation-max-candidates", min=0
+    ),
+    simulation_max_estimated_seconds: float | None = typer.Option(
+        None, "--simulation-max-seconds", min=0
+    ),
+    simulation_max_cost_units: float | None = typer.Option(
+        None, "--simulation-max-cost-units", min=0
+    ),
 ) -> None:
     """Run an acquisition strategy and persist ranked recommendations."""
     from enzyme_x.active_learning.service import recommend, run_summary
@@ -5861,6 +5945,13 @@ def al_recommend_cmd(
             strategy=strategy,
             batch_size=batch_size,
             use_predictions=not no_predictions,
+            execute_simulations=execute_simulations,
+            simulation_engine=simulation_engine,
+            simulation_num_samples=simulation_num_samples,
+            simulation_dry_run=simulation_dry_run or dry_run,
+            simulation_max_candidates=simulation_max_candidates,
+            simulation_max_estimated_seconds=simulation_max_estimated_seconds,
+            simulation_max_cost_units=simulation_max_cost_units,
         )
         console.print_json(data=run_summary(session, run.id))
 

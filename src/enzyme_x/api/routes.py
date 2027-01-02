@@ -944,7 +944,7 @@ class TrainRequest(BaseModel):
     model_keys: list[str] | None = None
     feature_config_ids: list[str] | None = None
     split_strategy: str = "sequence_cluster"
-    target_transform: str = "identity"
+    target_transform: str = "auto"
     seed: int | None = None
     n_splits: int = 5
     locked_test_fraction: float = 0.0
@@ -1981,6 +1981,17 @@ class RecommendRequest(BaseModel):
     substrate_abbreviation: str | None = None
     enzyme_family: str | None = None
     use_predictions: bool = True
+    auto_simulate: bool = True
+    # Null uses the runtime default (execution off).  False explicitly queues;
+    # true opts into immediate execution.
+    execute_simulations: bool | None = None
+    simulation_engine: str | None = None
+    simulation_num_samples: int | None = PydField(default=None, ge=1, le=100_000)
+    simulation_dry_run: bool = False
+    dry_run: bool | None = None  # short API alias for simulation_dry_run
+    simulation_max_candidates: int | None = PydField(default=None, ge=0)
+    simulation_max_estimated_seconds: float | None = PydField(default=None, ge=0)
+    simulation_max_cost_units: float | None = PydField(default=None, ge=0)
 
 
 class CandidateReviewRequest(BaseModel):
@@ -2257,6 +2268,7 @@ def al_list_candidates(
                     "evidence_status": c.evidence_status,
                     "review_status": c.review_status,
                     "graph_context": c.graph_context,
+                    "computation": (c.graph_context or {}).get("candidate_computation"),
                 }
                 for c in rows
             ],
@@ -2286,6 +2298,16 @@ def al_recommend(
             substrate_abbreviation=payload.substrate_abbreviation,
             enzyme_family=payload.enzyme_family,
             use_predictions=payload.use_predictions,
+            auto_simulate=payload.auto_simulate,
+            execute_simulations=payload.execute_simulations,
+            simulation_engine=payload.simulation_engine,
+            simulation_num_samples=payload.simulation_num_samples,
+            simulation_dry_run=(
+                payload.simulation_dry_run if payload.dry_run is None else payload.dry_run
+            ),
+            simulation_max_candidates=payload.simulation_max_candidates,
+            simulation_max_estimated_seconds=payload.simulation_max_estimated_seconds,
+            simulation_max_cost_units=payload.simulation_max_cost_units,
         )
         return run_summary(db, run.id)
     except Exception as exc:  # noqa: BLE001

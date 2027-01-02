@@ -27,6 +27,7 @@ import enzyme_x.database.literature_models  # noqa: E402,F401  (literature evide
 import enzyme_x.database.prediction_models  # noqa: E402,F401  (Phase 3 tables)
 import enzyme_x.database.protein_models  # noqa: E402,F401  (Phase 2 tables)
 import enzyme_x.database.research_models  # noqa: E402,F401  (Phase 4 tables)
+import enzyme_x.database.simulation_models  # noqa: E402,F401  (simulation runs)
 from enzyme_x.config import Settings  # noqa: E402
 from enzyme_x.database.models import Base  # noqa: E402
 

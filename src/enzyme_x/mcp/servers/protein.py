@@ -128,3 +128,7 @@ def register(registry: McpRegistry) -> None:
             arguments=(PromptArgument("identifier", "Protein identifier or accession."),),
         )
     )
+    # Optional simulation exposures share this server but remain compute-gated.
+    from enzyme_x.mcp.servers.simulation import register_protein as _register_simulation
+
+    _register_simulation(registry)

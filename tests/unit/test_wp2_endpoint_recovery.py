@@ -22,7 +22,8 @@ def test_umol_per_ml_converts_because_it_is_millimolar() -> None:
     # The exact string the tpa_release build rejected as unknown_unit:µmol/mL.
     result = convert(140.0, "µmol/mL", expected_dimension="molar_concentration")
     assert result.ok and result.normalized_value == pytest.approx(140.0)
-    assert result.method == "micromolar_per_ml_to_millimolar"
+    assert result.method_id == "micromolar_per_ml_to_millimolar"
+    assert "µmol/mL = mmol/L = mM" in result.method
 
 
 @pytest.mark.parametrize(
@@ -59,6 +60,10 @@ def test_the_new_targets_are_registered_separately() -> None:
         "tpa_release",
         "mhet_release",
         "aromatic_release_total",
+        "tpa_release_rate",
+        "tpa_per_enzyme_rate",
+        "mhet_release_rate",
+        "pet_mass_loss_rate",
     }
     auxiliary = get_target("melting_temperature")
     assert auxiliary is not None and auxiliary.enabled is False

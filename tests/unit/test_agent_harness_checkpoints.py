@@ -131,6 +131,7 @@ def test_langgraph_checkpointer_reports_unavailable_without_extras(monkeypatch) 
     monkeypatch.setitem(__import__("sys").modules, "langgraph", None)
     monkeypatch.setitem(__import__("sys").modules, "langgraph.checkpoint", None)
     monkeypatch.setitem(__import__("sys").modules, "langgraph.checkpoint.memory", None)
+    monkeypatch.setitem(__import__("sys").modules, "langgraph.checkpoint.sqlite", None)
     checkpointer = LangGraphCheckpointer(Path("/tmp/none.sqlite"))
     with pytest.raises(Exception) as excinfo:
         checkpointer.saver()

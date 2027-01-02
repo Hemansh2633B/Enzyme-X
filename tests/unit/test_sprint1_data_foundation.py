@@ -117,7 +117,7 @@ def test_audit_evidence_completeness_fields_present() -> None:
 def test_material_features_from_official_example() -> None:
     experiments, _ = parse_pazy_assay_payload(_load("pazy_assay_example_v4_2.json"))
     conditions = extract_conditions(experiments[0])
-    assert CONDITION_FEATURE_SCHEMA_VERSION == "exp-conditions-v2"
+    assert CONDITION_FEATURE_SCHEMA_VERSION == "exp-conditions-v3"
     assert conditions["crystallinity"] == 8.5
     assert conditions["morphology"] == "amorphous"
     assert conditions["material_form"] == "film"
@@ -223,7 +223,8 @@ def test_dataset_manifest_versioning_fields(db, settings) -> None:
     dataset = db.get(PredictionDataset, summary["id"])
     manifest = dataset.manifest or {}
     assert manifest["transformation_version"]
-    assert manifest["feature_schema_version"] == "exp-conditions-v2"
+    assert manifest["feature_schema_version"] == "exp-conditions-v3"
+    assert manifest["conditions_schema_version"] == "exp-conditions-v3"
     assert manifest["source_version"] == "4.2"
     assert manifest["source_versions"] == {"4.2": summary["raw_experiment_count"]}
     assert manifest["included_observation_count"] == summary["observation_count"] > 0
