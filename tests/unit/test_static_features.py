@@ -40,6 +40,16 @@ def test_geometry_uses_selected_atoms_and_preserves_missing() -> None:
     assert missing["features"]["ser_his_distance_angstrom"] is None
     assert missing["masks"]["ser_his_distance_angstrom"] is True
     assert missing["missing_atoms"] == ["asp", "his"]
+    partial = geometry_features(
+        {"ser": (0.0, 0.0, 0.0), "his": (3.0, 4.0, 0.0)},
+        ser_og="ser",
+        his_ne2="his",
+        asp_od2="asp",
+    )
+    assert partial["features"]["ser_his_distance_angstrom"] == pytest.approx(5.0)
+    assert partial["availability"]["ser_his_distance_angstrom"] is True
+    assert partial["features"]["his_asp_distance_angstrom"] is None
+    assert partial["masks"]["his_asp_distance_angstrom"] is True
 
 
 def test_motifs_are_overlapping_and_wildcard_is_explicit() -> None:
@@ -48,6 +58,13 @@ def test_motifs_are_overlapping_and_wildcard_is_explicit() -> None:
     counts = motif_feature_set("AAA", {"pair": "AA"})
     assert counts["features"]["pair"] == 2.0
     assert counts["metadata"]["positions_1based"]["pair"] == [1, 2]
+    missing = motif_feature_set(None, {"pair": "AA"})
+    assert missing["features"]["pair"] is None
+    assert missing["availability"]["pair"] is False
+    assert missing["masks"]["pair"] is True
+    no_match = motif_feature_set("CCC", {"pair": "AA"})
+    assert no_match["features"]["pair"] == 0.0
+    assert no_match["availability"]["pair"] is True
     with pytest.raises(ValueError, match="amino-acid"):
         find_sequence_motifs("AAA", {"bad": "A1"})
 
@@ -60,4 +77,5 @@ def test_family_matches_are_reference_bound_not_assignments() -> None:
     assert result["matches"][0]["identity"] == pytest.approx(1.0)
     assert result["metadata"]["family_assignment"] is False
     assert family_reference_matches(reference, {})["status"] == "insufficient_data"
+    assert family_reference_matches(reference, {"empty": ""})["status"] == "insufficient_data"
     assert family_reference_matches(reference, {"other": "YYYYYYYYY"})["status"] == "no_matches"

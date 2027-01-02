@@ -62,18 +62,24 @@ def geometry_features(
         "oxyanion_hole.distance_angstrom",
     )
     features: dict[str, float | None] = dict.fromkeys(names)
-    if not missing:
+    if ser_og in coordinates and his_ne2 in coordinates:
         features["ser_his_distance_angstrom"] = _distance(coordinates[ser_og], coordinates[his_ne2])
+    if his_ne2 in coordinates and asp_od2 in coordinates:
         features["his_asp_distance_angstrom"] = _distance(
             coordinates[his_ne2], coordinates[asp_od2]
         )
+    if ser_og in coordinates and asp_od2 in coordinates:
         features["ser_asp_distance_angstrom"] = _distance(coordinates[ser_og], coordinates[asp_od2])
-        if oxyanion_atoms and oxyanion_donors:
-            features["oxyanion_hole.distance_angstrom"] = min(
-                _distance(coordinates[acceptor], coordinates[donor])
-                for acceptor in oxyanion_atoms
-                for donor in oxyanion_donors
-            )
+    if (
+        oxyanion_atoms
+        and oxyanion_donors
+        and all(key in coordinates for key in [*oxyanion_atoms, *oxyanion_donors])
+    ):
+        features["oxyanion_hole.distance_angstrom"] = min(
+            _distance(coordinates[acceptor], coordinates[donor])
+            for acceptor in oxyanion_atoms
+            for donor in oxyanion_donors
+        )
     availability = {name: features[name] is not None for name in names}
     return {
         "schema_version": STATIC_FEATURE_SCHEMA_VERSION,
@@ -126,7 +132,9 @@ def motif_feature_set(sequence: str | None, motifs: Mapping[str, str]) -> dict[s
     return {
         "schema_version": STATIC_FEATURE_SCHEMA_VERSION,
         "record_type": PROVENANCE_RECORD_TYPE,
-        "features": {name: float(len(items)) for name, items in positions.items()},
+        "features": {
+            name: float(len(items)) if available else None for name, items in positions.items()
+        },
         "availability": dict.fromkeys(positions, available),
         "masks": dict.fromkeys(positions, not available),
         "metadata": {
@@ -153,7 +161,12 @@ def family_reference_matches(
     if not 0.0 <= threshold <= 1.0:
         raise ValueError("threshold must be between zero and one")
     normalized = normalize_sequence_for_analysis(sequence)
-    if not normalized or not references:
+    usable_references = {
+        label: reference
+        for label, reference in references.items()
+        if normalize_sequence_for_analysis(reference)
+    }
+    if not normalized or not usable_references:
         return {
             "schema_version": STATIC_FEATURE_SCHEMA_VERSION,
             "record_type": PROVENANCE_RECORD_TYPE,
@@ -163,7 +176,7 @@ def family_reference_matches(
         }
     matches: list[dict[str, Any]] = []
     methods: set[str] = set()
-    for label, reference in sorted(references.items()):
+    for label, reference in sorted(usable_references.items()):
         identity = alignment_identity(normalized, reference)
         if identity is None:
             identity = kmer_jaccard(kmer_set(normalized), kmer_set(reference))
