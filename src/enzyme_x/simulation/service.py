@@ -162,6 +162,30 @@ class SimulationService:
             return self.registry.get(config.engine)
         return get_backend(config.engine)
 
+    def validate(
+        self,
+        config: SimulationConfig,
+        *,
+        protein_identifier: str | None = None,
+        structure_id: str | None = None,
+        check_dependencies: bool = True,
+    ) -> SimulationConfig:
+        """Resolve and validate inputs without creating a run or executing an engine.
+
+        With ``check_dependencies=False`` the backend receives a dry-run copy,
+        so planning can validate paths and scientific inputs on a host without
+        the optional engine installed.
+        """
+
+        resolved, _protein, _structure = self._resolve_config(
+            config, protein_identifier=protein_identifier, structure_id=structure_id
+        )
+        validation_config = (
+            resolved if check_dependencies else resolved.model_copy(update={"dry_run": True})
+        )
+        self._backend(validation_config).validate(validation_config)
+        return resolved
+
     def submit(
         self,
         config: SimulationConfig,

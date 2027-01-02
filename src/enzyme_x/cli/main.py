@@ -5913,6 +5913,25 @@ def al_recommend_cmd(
     ),
     simulation_engine: str | None = typer.Option(None, "--simulation-engine"),
     simulation_num_samples: int | None = typer.Option(None, "--simulation-samples", min=1),
+    simulation_dry_run: bool = typer.Option(
+        False,
+        "--simulation-dry-run",
+        help="Plan estimates and caps without submitting simulation runs.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Alias for --simulation-dry-run.",
+    ),
+    simulation_max_candidates: int | None = typer.Option(
+        None, "--simulation-max-candidates", min=0
+    ),
+    simulation_max_estimated_seconds: float | None = typer.Option(
+        None, "--simulation-max-seconds", min=0
+    ),
+    simulation_max_cost_units: float | None = typer.Option(
+        None, "--simulation-max-cost-units", min=0
+    ),
 ) -> None:
     """Run an acquisition strategy and persist ranked recommendations."""
     from enzyme_x.active_learning.service import recommend, run_summary
@@ -5929,6 +5948,10 @@ def al_recommend_cmd(
             execute_simulations=execute_simulations,
             simulation_engine=simulation_engine,
             simulation_num_samples=simulation_num_samples,
+            simulation_dry_run=simulation_dry_run or dry_run,
+            simulation_max_candidates=simulation_max_candidates,
+            simulation_max_estimated_seconds=simulation_max_estimated_seconds,
+            simulation_max_cost_units=simulation_max_cost_units,
         )
         console.print_json(data=run_summary(session, run.id))
 
