@@ -41,6 +41,7 @@ from enzyme_x.core.exceptions import EnzymeXError
 from enzyme_x.database.models import Experiment, ImportedDataset, Publication
 from enzyme_x.database.prediction_models import DatasetObservation, PredictionDataset
 from enzyme_x.database.repositories import PredictionRepository, ProteinIntelligenceRepository
+from enzyme_x.database.simulation_models import SimulationFeatureSet
 from enzyme_x.prediction.data.conditions import (
     CONDITION_FEATURE_SCHEMA_VERSION,
     extract_conditions,
@@ -56,8 +57,13 @@ from enzyme_x.protein_intelligence.sequence.validation import (
     normalize_sequence_for_analysis,
     sequence_sha256,
 )
+from enzyme_x.simulation.features import FEATURE_NAMES as SIMULATION_FEATURE_NAMES
+from enzyme_x.simulation.features import FEATURE_SCHEMA_VERSION as SIMULATION_FEATURE_SCHEMA_VERSION
+from enzyme_x.simulation.features import simulation_row_features
+from enzyme_x.simulation.schemas import PROVENANCE_RECORD_TYPE
 
-BUILDER_VERSION = "prediction-dataset-2.0.0"
+BUILDER_VERSION = "prediction-dataset-2.1.0"
+SIMULATION_PAYLOAD_SCHEMA_VERSION = "prediction.simulation/1"
 AGGREGATIONS = ("median", "mean", "first")
 
 
@@ -227,6 +233,120 @@ class DatasetBuilder:
         self._descriptor_cache: dict[str, tuple[dict[str, float], str]] = {}
         self._structure_cache: dict[str, dict[str, Any]] = {}
         self._embedding_cache: dict[tuple[str, str], np.ndarray | None] = {}
+        self._simulation_cache: dict[tuple[str, str], dict[str, Any]] = {}
+
+    # -- Phase 3 simulation lookup ---------------------------------------------
+    def _simulation_for(self, protein_id: str, digest: str | None) -> dict[str, Any]:
+        """Return one exact protein+sequence feature-set payload, if valid.
+
+        Dataset artifacts are immutable snapshots.  Later simulation runs do
+        not alter an already-built dataset; a rebuild selects the newest valid
+        exact-digest row deterministically and records its provenance.
+        """
+
+        cache_key = (protein_id, digest or "")
+        if cache_key in self._simulation_cache:
+            return self._simulation_cache[cache_key]
+        payload: dict[str, Any] = {
+            "schema_version": SIMULATION_PAYLOAD_SCHEMA_VERSION,
+            "feature_schema_version": SIMULATION_FEATURE_SCHEMA_VERSION,
+            "record_type": PROVENANCE_RECORD_TYPE,
+            "features": {},
+            "availability": {},
+            "masks": {},
+            "metadata": {},
+            "warnings": [],
+            "provenance": {
+                "status": "missing",
+                "feature_set_id": None,
+                "run_id": None,
+                "sequence_sha256": digest,
+                "record_type": PROVENANCE_RECORD_TYPE,
+                "experimental_validation": False,
+            },
+        }
+        if not digest:
+            self._simulation_cache[cache_key] = payload
+            return payload
+
+        candidates = list(
+            self.session.query(SimulationFeatureSet)
+            .filter(
+                SimulationFeatureSet.protein_id == protein_id,
+                SimulationFeatureSet.sequence_sha256 == digest,
+                SimulationFeatureSet.record_type == PROVENANCE_RECORD_TYPE,
+            )
+            .order_by(SimulationFeatureSet.created_at.desc(), SimulationFeatureSet.id.desc())
+            .all()
+        )
+        rejected: list[dict[str, str]] = []
+        for candidate in candidates:
+            metadata = candidate.metadata_ if isinstance(candidate.metadata_, dict) else {}
+            reason: str | None = None
+            if metadata.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+                reason = "non_computational_metadata"
+            elif metadata.get("experimental_validation") is True:
+                reason = "experimental_validation_is_not_permitted"
+            extraction = {
+                "record_type": metadata.get("record_type", PROVENANCE_RECORD_TYPE),
+                "provenance": metadata.get("provenance") or {},
+                "features": metadata.get("features") or {},
+                "availability": metadata.get("availability") or {},
+                "masks": metadata.get("masks") or {},
+                "metadata": metadata.get("extraction") or {},
+                "warnings": metadata.get("warnings") or [],
+            }
+            if reason is None:
+                try:
+                    if any(
+                        not isinstance(extraction[key], dict)
+                        for key in ("features", "availability", "masks")
+                    ):
+                        raise TypeError("feature payload maps must be JSON objects")
+                    # Validate before selecting; never expose a partial or
+                    # contradictory payload as a model-ready simulation block.
+                    simulation_row_features(extraction)
+                except (EnzymeXError, TypeError, ValueError) as exc:
+                    reason = str(exc)
+            if reason is not None:
+                rejected.append({"feature_set_id": candidate.id, "reason": reason})
+                continue
+
+            payload.update(
+                {
+                    "feature_schema_version": candidate.feature_schema_version,
+                    "features": extraction["features"],
+                    "availability": extraction["availability"],
+                    "masks": extraction["masks"],
+                    "metadata": extraction["metadata"],
+                    "warnings": extraction["warnings"],
+                    "provenance": {
+                        "status": "loaded",
+                        "selection": "exact_protein_and_sequence_sha256_latest_valid",
+                        "feature_set_id": candidate.id,
+                        "feature_set_sequence_sha256": candidate.sequence_sha256,
+                        "run_id": candidate.run_id,
+                        "config_hash": candidate.config_hash,
+                        "artifact_path": candidate.artifact_path,
+                        "artifact_checksum": candidate.artifact_checksum,
+                        "extraction_software_version": candidate.extraction_software_version,
+                        "engine": metadata.get("engine"),
+                        "record_type": candidate.record_type,
+                        "experimental_validation": False,
+                        "rejected_feature_sets": rejected,
+                    },
+                }
+            )
+            break
+        else:
+            payload["provenance"].update(
+                {
+                    "status": "invalid" if rejected else "missing",
+                    "rejected_feature_sets": rejected,
+                }
+            )
+        self._simulation_cache[cache_key] = payload
+        return payload
 
     # -- Phase 2 lookups --------------------------------------------------------
     def _descriptors_for(self, protein: Any) -> tuple[dict[str, float], str]:
@@ -576,6 +696,60 @@ class DatasetBuilder:
             )
         )
 
+        # Simulation features are an immutable dataset snapshot.  The raw
+        # payload is persisted for provenance; the canonical row block retains
+        # values and masks but is the only source of sim_* model inputs.
+        for row in aggregated:
+            row["simulation_features"] = self._simulation_for(
+                row["protein"].id, row["sequence_sha256"]
+            )
+            row["simulation"] = simulation_row_features(row["simulation_features"])
+        simulation_feature_counts = dict.fromkeys(SIMULATION_FEATURE_NAMES, 0)
+        simulation_rows_with_values = 0
+        simulation_feature_set_ids: set[str] = set()
+        simulation_rejected_count = 0
+        for row in aggregated:
+            simulation = row["simulation"]
+            row_has_value = False
+            for name in SIMULATION_FEATURE_NAMES:
+                if (
+                    simulation.get(f"sim_available_{name}") is True
+                    and simulation.get(f"sim_missing_{name}") is False
+                    and simulation.get(f"sim_{name}") is not None
+                ):
+                    simulation_feature_counts[name] += 1
+                    row_has_value = True
+            simulation_rows_with_values += int(row_has_value)
+            provenance = row["simulation_features"].get("provenance") or {}
+            if provenance.get("feature_set_id"):
+                simulation_feature_set_ids.add(str(provenance["feature_set_id"]))
+            simulation_rejected_count += len(provenance.get("rejected_feature_sets") or [])
+        observation_total = len(aggregated)
+        simulation_coverage = (
+            float(simulation_rows_with_values / observation_total) if observation_total else None
+        )
+        simulation_report = {
+            "schema_version": SIMULATION_PAYLOAD_SCHEMA_VERSION,
+            "record_type": PROVENANCE_RECORD_TYPE,
+            "experimental_validation": False,
+            "observation_count": observation_total,
+            "rows_with_values": simulation_rows_with_values,
+            "rows_missing": observation_total - simulation_rows_with_values,
+            "coverage": simulation_coverage,
+            "feature_coverage": {
+                name: (
+                    float(simulation_feature_counts[name] / observation_total)
+                    if observation_total
+                    else None
+                )
+                for name in SIMULATION_FEATURE_NAMES
+            },
+            "distinct_feature_sets": len(simulation_feature_set_ids),
+            "rejected_feature_sets": simulation_rejected_count,
+            "model_inputs": "sim_* values only",
+            "masks": "canonical row and artifact metadata",
+        }
+
         # Clustering (leakage-safe grouping).
         sequences_by_protein: dict[str, str] = {}
         for row in aggregated:
@@ -661,6 +835,7 @@ class DatasetBuilder:
                 "linked_publications": len(publication_ids),
                 "sequence_clusters": int(clustering["cluster_count"]),
                 "unknown_publication_rows": unknown_publication_rows,
+                "rows_with_simulation_values": simulation_rows_with_values,
             },
         }
 
@@ -681,6 +856,7 @@ class DatasetBuilder:
             publication_count=len(publication_ids),
             cluster_count=int(clustering["cluster_count"]),
             embedding_coverage=embedding_coverage,
+            simulation_coverage=simulation_coverage,
             eligibility=eligibility,
             summary={
                 "exclusion_reasons": dict(exclusion_counter.most_common()),
@@ -690,6 +866,7 @@ class DatasetBuilder:
                 "replicate_groups": len(groups),
                 "descriptor_sources": dict(Counter(r["descriptor_source"] for r in aggregated)),
                 "sources": sorted(source_set),
+                "simulation": simulation_report,
             },
             manifest={},
             is_synthetic=is_synthetic,
@@ -719,6 +896,7 @@ class DatasetBuilder:
                     conditions=row["conditions"],
                     descriptors=row["descriptors"],
                     structure_features=row["structure"],
+                    simulation_features=row["simulation_features"],
                     has_embedding=bool(row.get("has_embedding")),
                 )
             )
@@ -748,6 +926,8 @@ class DatasetBuilder:
                 "conditions": row["conditions"],
                 "descriptors": row["descriptors"],
                 "structure": row["structure"],
+                "simulation": row["simulation"],
+                "simulation_provenance": row["simulation_features"].get("provenance") or {},
                 "has_embedding": bool(row.get("has_embedding")),
             }
             if row.get("derivation") is not None:
@@ -790,6 +970,12 @@ class DatasetBuilder:
                 "replicate_grouping_note": (
                     "v3 rebuilds may regroup replicates versus v2; expected, not a bug"
                 ),
+                "simulation": {
+                    "join": "protein_id and exact sequence_sha256",
+                    "selection": "newest valid feature set at build time",
+                    "record_type": PROVENANCE_RECORD_TYPE,
+                    "experimental_validation": False,
+                },
             },
             "included_observation_count": len(aggregated),
             "excluded_count": len(exclusions),
@@ -799,6 +985,7 @@ class DatasetBuilder:
             "aggregation_method": aggregation,
             "embedding_model_name": embedding_model_name,
             "embedding_dim": embedding_dim,
+            "simulation": simulation_report,
             "cluster_threshold": threshold,
             "clustering_method": clustering["method"],
             "cluster_assignments_protein_id": clustering["assignments"],
@@ -868,6 +1055,7 @@ def dataset_summary(dataset: PredictionDataset, session: Session) -> dict[str, A
         "publication_count": dataset.publication_count,
         "cluster_count": dataset.cluster_count,
         "embedding_coverage": dataset.embedding_coverage,
+        "simulation_coverage": dataset.simulation_coverage,
         "eligibility": dataset.eligibility,
         "summary": dataset.summary,
         "artifact_path": dataset.artifact_path,
@@ -926,6 +1114,14 @@ def load_dataset_rows(
                 "conditions": obs.conditions,
                 "descriptors": obs.descriptors,
                 "structure": obs.structure_features,
+                "simulation": simulation_row_features(obs.simulation_features or {}),
+                "simulation_provenance": (obs.simulation_features or {}).get("provenance")
+                or {
+                    "status": "missing",
+                    "feature_set_id": None,
+                    "record_type": PROVENANCE_RECORD_TYPE,
+                    "experimental_validation": False,
+                },
                 "has_embedding": obs.has_embedding,
             }
             for obs in observations
@@ -935,6 +1131,20 @@ def load_dataset_rows(
             if derivation is not None:
                 row["derivation"] = derivation
                 row.update(derivation)
+    # Pre-WP1 artifacts have no simulation key.  Treat them as all-missing,
+    # never as a live join or as an implicit backfill from feature sets.
+    for row in rows:
+        if not isinstance(row.get("simulation"), dict):
+            payload = row.get("simulation_features") or {}
+            row["simulation"] = simulation_row_features(payload)
+            row["simulation_provenance"] = payload.get("provenance") or {
+                "status": "missing",
+                "feature_set_id": None,
+                "record_type": PROVENANCE_RECORD_TYPE,
+                "experimental_validation": False,
+            }
+        else:
+            row.setdefault("simulation_provenance", {})
     # Attach embeddings by row order.
     matrix: np.ndarray | None = None
     if dataset.embedding_artifact_path:

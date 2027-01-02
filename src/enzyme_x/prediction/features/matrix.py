@@ -26,7 +26,6 @@ from enzyme_x.prediction.features.groups import (
     BLOCK_SIMULATION,
     BLOCK_STRUCTURE,
     SIMULATION_FEATURE_NAMES,
-    SIMULATION_MISSING_FEATURES,
     STRUCTURE_FEATURES,
 )
 
@@ -104,19 +103,13 @@ def assemble_matrix(
         columns[BLOCK_STRUCTURE] = cols
 
     if BLOCK_SIMULATION in blocks:
+        # Model inputs are simulation values only.  Availability/missing flags
+        # remain in row/artifact metadata so they are not silently turned into
+        # additional learned features.  Missing values stay NaN after the
+        # DataFrame is constructed; zero remains a real computational value.
         value_cols = [f"sim_{name}" for name in SIMULATION_FEATURE_NAMES]
-        availability_cols = [f"sim_available_{name}" for name in SIMULATION_FEATURE_NAMES]
-        missing_cols = SIMULATION_MISSING_FEATURES
-        for name, value_col, availability_col, missing_col in zip(
-            SIMULATION_FEATURE_NAMES,
-            value_cols,
-            availability_cols,
-            missing_cols,
-            strict=True,
-        ):
-            values = []
-            availability = []
-            missing = []
+        for name, value_col in zip(SIMULATION_FEATURE_NAMES, value_cols, strict=True):
+            values: list[float | None] = []
             for row in rows:
                 simulation = row.get("simulation") or {}
                 # ``structure_features`` is accepted only as a legacy input
@@ -130,16 +123,18 @@ def assemble_matrix(
                 is_missing = bool(
                     simulation.get(missing_key, legacy.get(missing_key, not available))
                 )
-                # A value enters the matrix only when every provenance flag
-                # agrees.  In particular, zero is retained when it is real.
-                present = available and not is_missing and value is not None
-                values.append(value if present else None)
-                availability.append(present)
-                missing.append(not present)
+                if (
+                    available
+                    and not is_missing
+                    and isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and np.isfinite(value)
+                ):
+                    values.append(float(value))
+                else:
+                    values.append(None)
             data[value_col] = values
-            data[availability_col] = availability
-            data[missing_col] = missing
-        columns[BLOCK_SIMULATION] = value_cols + availability_cols + missing_cols
+        columns[BLOCK_SIMULATION] = value_cols
 
     frame = pd.DataFrame(data)
     return frame, columns
