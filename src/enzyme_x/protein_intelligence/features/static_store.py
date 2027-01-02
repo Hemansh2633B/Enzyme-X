@@ -61,10 +61,12 @@ def validate_static_payload(payload: Mapping[str, Any], sequence: str | None) ->
     normalized = normalize_sequence_for_analysis(sequence)
     if not normalized:
         raise ValueError("static features require a non-empty protein sequence")
-    if payload.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+    if payload.get("record_type") != PROVENANCE_RECORD_TYPE:
         raise ValueError("static features must be computational_prediction records")
     metadata = payload.get("metadata") or {}
     provenance = payload.get("provenance") or {}
+    if provenance.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+        raise ValueError("static provenance has a non-computational record type")
     if (
         metadata.get("experimental_validation") is True
         or provenance.get("experimental_validation") is True
@@ -202,7 +204,7 @@ def load_static_feature_set(
     metadata = row.metadata_ if isinstance(row.metadata_, dict) else {}
     if metadata.get("schema") != STATIC_FEATURE_SCHEMA_VERSION:
         raise ValueError("feature set is not a static geometry/motif payload")
-    if metadata.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+    if metadata.get("record_type") != PROVENANCE_RECORD_TYPE:
         raise ValueError("static feature set has non-computational provenance")
     if metadata.get("experimental_validation") is True:
         raise ValueError("static feature set cannot be experimentally validated")

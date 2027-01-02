@@ -225,6 +225,9 @@ def build_static_feature_set(
     provenance metadata, not a family assignment or a model feature.
     """
 
+    supplied_metadata = dict(metadata or {})
+    if supplied_metadata.get("experimental_validation") is True:
+        raise ValueError("static fixture cannot be marked experimentally validated")
     motif_map = dict(motifs or {})
     motif_payload = motif_feature_set(sequence, motif_map)
     geometry_names = list(STATIC_GEOMETRY_NAMES)
@@ -277,7 +280,7 @@ def build_static_feature_set(
         "masks": masks,
         "feature_names": list(features),
         "metadata": {
-            **(dict(metadata or {})),
+            **supplied_metadata,
             "geometry_missing_atoms": geometry.get("missing_atoms", []),
             "motif_positions_1based": motif_payload["metadata"]["positions_1based"],
             "catalytic_residues_inferred": False,
@@ -300,9 +303,11 @@ def static_row_features(extraction: Mapping[str, Any]) -> dict[str, Any]:
     contradictory payloads raise instead of being silently zero-filled.
     """
 
-    if extraction.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+    if extraction.get("record_type") != PROVENANCE_RECORD_TYPE:
         raise ValueError("static row requires computational_prediction provenance")
     provenance = extraction.get("provenance") or {}
+    if provenance.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+        raise ValueError("static provenance has a non-computational record type")
     if isinstance(provenance, dict) and provenance.get("experimental_validation") is True:
         raise ValueError("static output cannot be experimentally validated")
     features = extraction.get("features") or {}

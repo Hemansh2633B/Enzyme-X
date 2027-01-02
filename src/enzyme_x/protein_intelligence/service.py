@@ -1194,6 +1194,12 @@ class ProteinIntelligenceService:
         supplied_provenance = fixture.get("provenance") or {}
         if not isinstance(supplied_provenance, Mapping):
             raise DataValidationError("static fixture provenance must be an object")
+        if (
+            supplied_provenance.get("record_type", "computational_prediction")
+            != "computational_prediction"
+            or supplied_provenance.get("experimental_validation") is True
+        ):
+            raise DataValidationError("static fixture provenance cannot be experimental")
         payload["provenance"].update(supplied_provenance)
         payload["provenance"]["sequence_sha256"] = digest
         payload["provenance"]["record_type"] = "computational_prediction"
