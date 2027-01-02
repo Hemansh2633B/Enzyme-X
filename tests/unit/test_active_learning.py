@@ -8,7 +8,10 @@ import pytest
 
 from enzyme_x.active_learning.acquisition.functions import rank_candidates, score_candidates
 from enzyme_x.active_learning.candidates import build_candidate_pool, kmer_set, sequence_distance
-from enzyme_x.active_learning.computation import submit_candidate_simulations
+from enzyme_x.active_learning.computation import (
+    estimate_candidate_simulation,
+    submit_candidate_simulations,
+)
 from enzyme_x.active_learning.service import recommend, review_candidate, run_summary
 from enzyme_x.active_learning.simulation import run_simulation
 from enzyme_x.database.intelligence_models import ActiveLearningCandidate
@@ -332,3 +335,103 @@ def test_candidate_computation_rejects_invalid_score_and_executes_mock(
     assert all(
         row.provenance["experimental_validation"] is False for row in rows if row is not None
     )
+
+
+def test_default_recommend_defers_execution_without_creating_runs(db, pool_db, settings) -> None:
+    settings.simulation_auto_execute = False
+    run = recommend(
+        db,
+        settings,
+        target_key="tpa_release",
+        batch_size=1,
+        use_predictions=False,
+    )
+    summary = run_summary(db, run.id)
+    computations = [c["computation"] for c in summary["candidates"]]
+    deferred = [item for item in computations if item["status"] == "deferred"]
+    assert len(deferred) == 6
+    assert all(item["deferred_reason"] == "execution_disabled" for item in deferred)
+    assert all(item["run_ids"] == [] for item in deferred)
+    assert all(item["estimate"]["measured"] is False for item in deferred)
+    assert db.query(SimulationRun).count() == 0
+
+
+def test_recommend_dry_run_returns_plans_and_cap_deferrals_without_runs(
+    db, pool_db, settings
+) -> None:
+    run = recommend(
+        db,
+        settings,
+        target_key="tpa_release",
+        batch_size=1,
+        use_predictions=False,
+        simulation_engine="mock",
+        simulation_dry_run=True,
+        simulation_max_candidates=2,
+    )
+    summary = run_summary(db, run.id)
+    computations = [c["computation"] for c in summary["candidates"]]
+    assert len([item for item in computations if item["status"] == "dry_run"]) == 2
+    assert (
+        len(
+            [
+                item
+                for item in computations
+                if item["status"] == "deferred" and item["deferred_reason"] == "candidate_cap"
+            ]
+        )
+        == 4
+    )
+    assert all(item["run_ids"] == [] for item in computations)
+    assert db.query(SimulationRun).count() == 0
+    assert run.config["simulation_governance"]["dry_run"] is True
+
+
+def test_estimates_and_estimated_time_cap_are_hard_and_non_executing(db, pool_db, settings) -> None:
+    settings.simulation_estimate_fixed_seconds = 10.0
+    settings.simulation_estimate_seconds_per_sample = 5.0
+    run = recommend(
+        db,
+        settings,
+        target_key="tpa_release",
+        batch_size=1,
+        use_predictions=False,
+        auto_simulate=False,
+    )
+    candidates = list(
+        db.query(ActiveLearningCandidate)
+        .filter(ActiveLearningCandidate.run_id == run.id)
+        .order_by(ActiveLearningCandidate.rank, ActiveLearningCandidate.id)
+        .all()
+    )
+    valid = next(c for c in candidates if c.protein_id != pool_db["no_sequence"].id)
+    estimate = estimate_candidate_simulation(
+        db, valid, settings=settings, engine="bioemu", num_samples=3
+    )
+    assert estimate["estimated_wall_clock_seconds"] == 25.0
+    assert estimate["estimate_basis"] == "configuration_heuristic_not_measured"
+    assert estimate["measured"] is False
+
+    outcomes = submit_candidate_simulations(
+        db,
+        candidates,
+        settings=settings,
+        engine="bioemu",
+        num_samples=1,
+        dry_run=True,
+        max_candidates=0,
+        max_estimated_seconds=20.0,
+        max_cost_units=0,
+    )
+    assert len([item for item in outcomes if item["status"] == "dry_run"]) == 1
+    assert (
+        len(
+            [
+                item
+                for item in outcomes
+                if item["status"] == "deferred" and item["deferred_reason"] == "estimated_time_cap"
+            ]
+        )
+        == 5
+    )
+    assert db.query(SimulationRun).count() == 0

@@ -398,11 +398,13 @@ def test_phase3_simulation_block_preserves_missing_and_zero() -> None:
     matrix, columns = assemble_matrix([row], blocks=["simulation"])
     assert "simulation" in columns
     assert matrix["sim_stability.delta_g"].iloc[0] == 0.0
-    assert matrix["sim_available_stability.delta_g"].iloc[0] == 1
-    assert matrix["sim_missing_stability.delta_g"].iloc[0] == 0
     assert pd.isna(matrix["sim_pose.score"].iloc[0])
-    assert matrix["sim_available_pose.score"].iloc[0] == 0
-    assert matrix["sim_missing_pose.score"].iloc[0] == 1
+    # Masks remain canonical row metadata, not additional model inputs.
+    assert row["simulation"]["sim_available_stability.delta_g"] is True
+    assert row["simulation"]["sim_missing_stability.delta_g"] is False
+    assert row["simulation"]["sim_available_pose.score"] is False
+    assert row["simulation"]["sim_missing_pose.score"] is True
+    assert not any(column.startswith(("sim_available_", "sim_missing_")) for column in matrix)
     assert set(FEATURE_NAMES).issubset(
         {name.removeprefix("sim_") for name in matrix.columns if name.startswith("sim_")}
     )

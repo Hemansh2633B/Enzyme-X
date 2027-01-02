@@ -144,17 +144,39 @@ class Settings(BaseSettings):
     simulation_timeout_seconds: float = Field(
         default=3600.0, description="Default timeout for simulation subprocesses"
     )
-    # Candidate recommendations automatically attempt computational follow-up
-    # by default.  Queue-only deployments and offline CPU tests can disable
-    # execution without disabling run persistence.
+    # Candidate execution is opt-in.  Recommendations may still persist a
+    # deferred outcome, or callers may explicitly queue a run with execute=False.
     simulation_auto_execute: bool = Field(
-        default=True, description="Execute candidate simulation runs automatically"
+        default=False, description="Execute candidate simulation runs automatically"
     )
     simulation_engine: str = Field(
         default="bioemu", description="Default engine for candidate computation"
     )
     simulation_num_samples: int = Field(
         default=1, ge=1, le=100_000, description="BioEmu samples per candidate test"
+    )
+    # Planning estimates are heuristics, not measured engine/GPU benchmarks.
+    simulation_estimate_fixed_seconds: float = Field(
+        default=30.0, ge=0, description="Fixed per-candidate planning estimate in seconds"
+    )
+    simulation_estimate_seconds_per_sample: float = Field(
+        default=60.0, ge=0, description="BioEmu planning seconds per requested sample"
+    )
+    simulation_estimate_seconds_per_step: float = Field(
+        default=0.01, ge=0, description="OpenMM planning seconds per step"
+    )
+    # Zero disables a cap.  Caps apply before submission/execution and produce
+    # explicit deferred outcomes for candidates that do not fit.
+    simulation_max_candidates: int = Field(
+        default=100,
+        ge=0,
+        description="Maximum candidate simulations per recommendation (0=unlimited)",
+    )
+    simulation_max_estimated_seconds: float = Field(
+        default=3600.0, ge=0, description="Maximum estimated compute seconds (0=unlimited)"
+    )
+    simulation_max_cost_units: float = Field(
+        default=1000.0, ge=0, description="Maximum abstract compute units (0=unlimited)"
     )
 
     # Sprint 2/3 foundation/structure/interaction providers (all optional).

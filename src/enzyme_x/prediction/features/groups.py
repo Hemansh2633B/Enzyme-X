@@ -96,7 +96,8 @@ FEATURE_CONFIGURATIONS: dict[str, FeatureConfiguration] = {
         blocks=[BLOCK_SIMULATION],
         optional_blocks=[BLOCK_SIMULATION],
         missing_value_policy=(
-            "missing simulation values remain NaN and carry sim_available/sim_missing masks; "
+            "only sim_* values are model inputs; missing values remain NaN. "
+            "sim_available/sim_missing flags stay in row/artifact metadata, not the matrix; "
             "no zero imputation at assembly time"
         ),
     ),
@@ -113,8 +114,8 @@ def list_feature_configurations() -> list[FeatureConfiguration]:
 
 # Structural feature keys (kept namespace-separated: pLDDT vs B-factor).
 STRUCTURE_FEATURES = ["structure_coverage", "mean_plddt", "bfactor_mean"]
-# Availability columns accompany every simulation value. They are numeric
-# indicators, not replacements for missing values.
+# Canonical row/artifact metadata key names.  These are deliberately not model
+# matrix columns; only the sim_* values in assemble_matrix are learned inputs.
 SIMULATION_AVAILABILITY_FEATURES = [f"sim_available_{name}" for name in SIMULATION_FEATURE_NAMES]
 SIMULATION_MISSING_FEATURES = [f"sim_missing_{name}" for name in SIMULATION_FEATURE_NAMES]
 CONDITION_FEATURES = CONDITION_NUMERIC_FEATURES + CONDITION_CATEGORICAL_FEATURES

@@ -26,6 +26,12 @@ store, render.
 from __future__ import annotations
 
 from enzyme_x.evaluation.ablation import AblationRunner, ablation_request, compare_runs
+from enzyme_x.evaluation.annotation import (
+    ANNOTATION_SCORE_SCHEMA_VERSION,
+    claim_match_key,
+    score_annotation_claims,
+    score_annotations,
+)
 from enzyme_x.evaluation.contracts import (
     AblationRequest,
     AblationResult,
@@ -67,6 +73,7 @@ from enzyme_x.evaluation.systems import (
 )
 
 __all__ = [
+    "ANNOTATION_SCORE_SCHEMA_VERSION",
     "AblationRequest",
     "AblationResult",
     "AblationRunner",
@@ -95,6 +102,7 @@ __all__ = [
     "SystemRunner",
     "TaskScore",
     "ablation_request",
+    "claim_match_key",
     "build_packet",
     "build_system",
     "compare_runs",
@@ -108,4 +116,6 @@ __all__ = [
     "render_markdown",
     "report_json",
     "review_gate",
+    "score_annotation_claims",
+    "score_annotations",
 ]

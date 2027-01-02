@@ -10,6 +10,7 @@ zero.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -847,17 +848,56 @@ def write_phase2_features(
 
 
 def simulation_row_features(extraction: Mapping[str, Any]) -> dict[str, Any]:
-    """Project a feature payload into Phase 3 row keys with explicit masks."""
+    """Project a feature payload into canonical Phase 3 row metadata.
 
+    Only a finite value with ``available=true`` and ``missing=false`` is
+    exposed as a value.  Missing values stay ``None``; a numeric zero is kept.
+    The availability/missing flags remain row metadata, not implicit zeros.
+    """
+
+    if extraction.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+        raise SimulationValidationError(
+            "simulation row requires computational_prediction provenance"
+        )
+    provenance = extraction.get("provenance") or {}
+    if isinstance(provenance, dict) and provenance.get("experimental_validation") is True:
+        raise SimulationValidationError("simulation output cannot be experimentally validated")
     result: dict[str, Any] = {}
     features = extraction.get("features") or {}
     availability = extraction.get("availability") or {}
     masks = extraction.get("masks") or {}
     for name in FEATURE_NAMES:
         key = f"sim_{name}"
-        result[key] = features.get(name)
-        result[f"sim_available_{name}"] = bool(availability.get(name, False))
-        result[f"sim_missing_{name}"] = bool(masks.get(name, True))
+        value = features.get(name)
+        available = availability.get(name, False)
+        missing = masks.get(name, not available)
+        if not isinstance(available, bool) or not isinstance(missing, bool):
+            raise SimulationValidationError(
+                f"feature {name!r} requires boolean availability/mask flags"
+            )
+        if available == missing:
+            raise SimulationValidationError(
+                f"feature {name!r} has contradictory availability/mask flags"
+            )
+        present = available and not missing
+        if present:
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+            ):
+                raise SimulationValidationError(
+                    f"available feature {name!r} must have a finite numeric value"
+                )
+            result[key] = float(value)
+        else:
+            if value is not None:
+                raise SimulationValidationError(
+                    f"unavailable feature {name!r} must have value=None"
+                )
+            result[key] = None
+        result[f"sim_available_{name}"] = present
+        result[f"sim_missing_{name}"] = not present
     result["sim_record_type"] = PROVENANCE_RECORD_TYPE
     return result
 

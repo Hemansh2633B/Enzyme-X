@@ -82,6 +82,7 @@ class PredictionDataset(Base):
     publication_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cluster_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     embedding_coverage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    simulation_coverage: Mapped[float | None] = mapped_column(Float, nullable=True)
     eligibility: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     summary: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     manifest: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
@@ -149,6 +150,9 @@ class DatasetObservation(Base):
     conditions: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     descriptors: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     structure_features: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # Canonical Phase 3 simulation block.  Empty dictionaries on pre-WP1 rows
+    # intentionally assemble as all-missing; they are never backfilled here.
+    simulation_features: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     has_embedding: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False

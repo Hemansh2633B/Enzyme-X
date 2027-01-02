@@ -1982,10 +1982,16 @@ class RecommendRequest(BaseModel):
     enzyme_family: str | None = None
     use_predictions: bool = True
     auto_simulate: bool = True
-    # Null uses the runtime default (automatic execution).  Set false to queue.
+    # Null uses the runtime default (execution off).  False explicitly queues;
+    # true opts into immediate execution.
     execute_simulations: bool | None = None
     simulation_engine: str | None = None
     simulation_num_samples: int | None = PydField(default=None, ge=1, le=100_000)
+    simulation_dry_run: bool = False
+    dry_run: bool | None = None  # short API alias for simulation_dry_run
+    simulation_max_candidates: int | None = PydField(default=None, ge=0)
+    simulation_max_estimated_seconds: float | None = PydField(default=None, ge=0)
+    simulation_max_cost_units: float | None = PydField(default=None, ge=0)
 
 
 class CandidateReviewRequest(BaseModel):
@@ -2296,6 +2302,12 @@ def al_recommend(
             execute_simulations=payload.execute_simulations,
             simulation_engine=payload.simulation_engine,
             simulation_num_samples=payload.simulation_num_samples,
+            simulation_dry_run=(
+                payload.simulation_dry_run if payload.dry_run is None else payload.dry_run
+            ),
+            simulation_max_candidates=payload.simulation_max_candidates,
+            simulation_max_estimated_seconds=payload.simulation_max_estimated_seconds,
+            simulation_max_cost_units=payload.simulation_max_cost_units,
         )
         return run_summary(db, run.id)
     except Exception as exc:  # noqa: BLE001
