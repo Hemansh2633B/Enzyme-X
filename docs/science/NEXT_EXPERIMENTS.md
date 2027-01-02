@@ -11,9 +11,10 @@ entry names its precondition, so nobody starts an item whose data does not exist
 2. **T2 feasibility gate.** `enzyme-x prediction data variant-audit`. If `feasible`, pre-register T2
    (within-family variant ranking, grouped by publication); if not, record `T2 infeasible` and skip it.
    Precondition: protein sequences.
-3. **Claim-extraction annotation kit.** Blank gold-label template for ~30 reproducibly-selected OA
-   papers + guideline + scorer (claim-level P/R/F1 with Wilson CIs, unit and value accuracy). Needs a
-   human annotator, not a GPU. Precondition: none for the template/scorer.
+3. **Claim-extraction annotation kit.** The offline blank template, guideline, and scorer are now
+   shipped (`WP10_ANNOTATION_KIT.md`). Live selection of ~30 reproducibly-selected OA papers and human
+   gold labels still need a human annotator and provider access; the scorer was tested only on synthetic
+   fixtures.
 4. **Publication-year recovery** for the 31 DOIs (fill-if-missing, conflicts recorded), rebuild as a
    new dataset version, then — only if ≥3 year groups survive — enable the chronological split.
    Precondition: DOI worklist + Crossref access.

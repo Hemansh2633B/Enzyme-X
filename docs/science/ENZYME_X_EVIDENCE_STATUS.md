@@ -341,7 +341,7 @@ and every number below came from a command that was actually run.
 | Power to detect a within-block ρ of 0.3 at 80 % | **≈90 proteins** measured at 8 dims (simulation, seed 42) | same |
 | Representation arms E–H on real data (WP4) | **Blocked** — no dataset, no embeddings | `WP3_WP4_BLOCKED.md` |
 | Closed autonomous loop on real data (WP6) | **Blocked** — no corpus, no network; cassette recorder for bibliographic providers **not implemented** | `WP6_WP7_BLOCKED.md` |
-| Claim-extraction gold set (WP6) | **Blocked** — human annotation required; no blank template shipped | same |
+| Claim-extraction gold set (WP6) | **Live gold set blocked** — offline blank template/guideline/scorer shipped in WP10; human annotation and paper selection remain required | `annotation/`, `WP10_ANNOTATION_KIT.md` |
 | Candidate generation `discover` (WP7) | **Blocked** — needs Pfam/InterPro access and the corpus; nothing hard-coded | same |
 
 **The one new scientific statement this addendum adds** (and it is a statement about the
