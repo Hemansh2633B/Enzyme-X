@@ -1667,6 +1667,43 @@ def features_extract(
     console.print(table)
 
 
+@features_app.command("static")
+@_guard_intelligence
+def features_static(
+    identifier: str = typer.Argument(..., help="Protein internal id or UniProt accession."),
+    fixture: str = typer.Option(..., "--fixture", help="JSON file with explicit fixture inputs."),
+    structure_id: str | None = typer.Option(None, "--structure-id"),
+    save: bool = typer.Option(True, "--save/--no-save"),
+    out: str | None = typer.Option(None, "--out", help="Write the result JSON here."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Extract static geometry/motifs from caller-supplied synthetic inputs.
+
+    This command never downloads a structure or infers catalytic residues.  It
+    is the offline fixture path for the WP2 builder/persistence wiring proof.
+    """
+
+    from enzyme_x.core.exceptions import DataValidationError
+
+    try:
+        payload = json.loads(Path(fixture).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise DataValidationError(f"could not read static fixture: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise DataValidationError("static fixture must be a JSON object")
+    _, factory = _session_factory()
+    with factory() as session:
+        result = _intelligence(session).extract_static_geometry_features(
+            identifier, payload, save=save, structure_id=structure_id
+        )
+    if out:
+        Path(out).write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")
+    if as_json or not out:
+        console.print_json(data=result)
+    else:
+        console.print(f"static feature result written to {out}")
+
+
 @embeddings_app.command("models")
 def embeddings_models() -> None:
     """List supported embedding models (registry only; nothing is downloaded)."""

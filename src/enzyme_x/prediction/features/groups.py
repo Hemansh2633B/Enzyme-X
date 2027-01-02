@@ -250,6 +250,13 @@ def describe_configuration(
         present = 0
         for row in rows:
             value = row.get(block_key)
+            if block_key == "structure":
+                # Static availability/mask flags and provenance are metadata,
+                # not evidence of a populated structure feature block.
+                value = any(
+                    isinstance(item, (int, float)) and not isinstance(item, bool)
+                    for item in (value or {}).values()
+                )
             if value:
                 present += 1
         block_stats[block_key] = {

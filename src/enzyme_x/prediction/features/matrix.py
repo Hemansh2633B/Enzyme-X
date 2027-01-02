@@ -28,6 +28,7 @@ from enzyme_x.prediction.features.groups import (
     SIMULATION_FEATURE_NAMES,
     STRUCTURE_FEATURES,
 )
+from enzyme_x.protein_intelligence.features.static import static_feature_names
 
 
 def assemble_matrix(
@@ -81,7 +82,7 @@ def assemble_matrix(
                 "and no embedding_dim was supplied"
             )
         cols = [f"emb_{i}" for i in range(dim)]
-        matrix = np.full((len(rows), dim), np.nan, dtype=float)
+        matrix: np.ndarray = np.full((len(rows), dim), np.nan, dtype=float)
         for i, row in enumerate(rows):
             vec = row.get("embedding")
             if vec is not None:
@@ -97,9 +98,34 @@ def assemble_matrix(
         columns[BLOCK_EMBEDDING] = cols
 
     if BLOCK_STRUCTURE in blocks:
-        cols = [f"struct_{n}" for n in STRUCTURE_FEATURES]
-        for name, col in zip(STRUCTURE_FEATURES, cols, strict=True):
+        static_names = static_feature_names(rows)
+        structure_names = [*STRUCTURE_FEATURES, *static_names]
+        cols = [
+            f"struct_{name}" if name in STRUCTURE_FEATURES else f"struct_static_{name}"
+            for name in structure_names
+        ]
+        for name, col in zip(
+            STRUCTURE_FEATURES, cols[: len(STRUCTURE_FEATURES)], strict=True
+        ):
             data[col] = [(r.get("structure") or {}).get(name) for r in rows]
+        for name, col in zip(static_names, cols[len(STRUCTURE_FEATURES) :], strict=True):
+            static_values: list[float | None] = []
+            for row in rows:
+                structure = row.get("structure") or {}
+                value = structure.get(f"static_{name}")
+                available = structure.get(f"static_available_{name}", value is not None)
+                missing = structure.get(f"static_missing_{name}", not available)
+                if (
+                    available is True
+                    and missing is False
+                    and isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and np.isfinite(value)
+                ):
+                    static_values.append(float(value))
+                else:
+                    static_values.append(None)
+            data[col] = static_values
         columns[BLOCK_STRUCTURE] = cols
 
     if BLOCK_SIMULATION in blocks:

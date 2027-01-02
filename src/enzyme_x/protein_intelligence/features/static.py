@@ -18,6 +18,12 @@ from enzyme_x.protein_intelligence.sequence.validation import normalize_sequence
 from enzyme_x.simulation.schemas import PROVENANCE_RECORD_TYPE
 
 STATIC_FEATURE_SCHEMA_VERSION = "static-features/1"
+STATIC_GEOMETRY_NAMES = (
+    "ser_his_distance_angstrom",
+    "his_asp_distance_angstrom",
+    "ser_asp_distance_angstrom",
+    "oxyanion_hole.distance_angstrom",
+)
 
 
 def _point(value: Sequence[float], name: str) -> tuple[float, float, float]:
@@ -201,10 +207,171 @@ def family_reference_matches(
     }
 
 
+def build_static_feature_set(
+    sequence: str | None,
+    *,
+    coordinates: Mapping[str, Sequence[float]] | None = None,
+    motifs: Mapping[str, str] | None = None,
+    atom_selection: Mapping[str, Any] | None = None,
+    references: Mapping[str, str] | None = None,
+    metadata: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build one explicit static-geometry/motif feature payload.
+
+    Catalytic atom names are never inferred.  A caller that supplies an atom
+    selection must name SER OG, HIS NE2 and ASP OD2; otherwise geometry is
+    reported as unavailable rather than guessed.  Motif patterns and family
+    references are likewise caller-supplied.  The reference-match result is
+    provenance metadata, not a family assignment or a model feature.
+    """
+
+    motif_map = dict(motifs or {})
+    motif_payload = motif_feature_set(sequence, motif_map)
+    geometry_names = list(STATIC_GEOMETRY_NAMES)
+    geometry: dict[str, Any]
+    if atom_selection is None:
+        geometry = {
+            "features": dict.fromkeys(geometry_names),
+            "availability": dict.fromkeys(geometry_names, False),
+            "masks": dict.fromkeys(geometry_names, True),
+            "missing_atoms": [],
+        }
+    else:
+        required = ("ser_og", "his_ne2", "asp_od2")
+        missing_selection = [key for key in required if not atom_selection.get(key)]
+        if missing_selection:
+            raise ValueError(
+                "atom_selection must explicitly provide " + ", ".join(missing_selection)
+            )
+        geometry = geometry_features(
+            coordinates or {},
+            ser_og=str(atom_selection["ser_og"]),
+            his_ne2=str(atom_selection["his_ne2"]),
+            asp_od2=str(atom_selection["asp_od2"]),
+            oxyanion_atoms=list(atom_selection.get("oxyanion_atoms") or ()),
+            oxyanion_donors=list(atom_selection.get("oxyanion_donors") or ()),
+        )
+
+    features: dict[str, float | None] = {}
+    availability: dict[str, bool] = {}
+    masks: dict[str, bool] = {}
+    for name in geometry_names:
+        key = f"geometry.{name}"
+        features[key] = geometry["features"].get(name)
+        availability[key] = bool(geometry["availability"].get(name, False))
+        masks[key] = not availability[key]
+    for name in sorted(motif_payload["features"]):
+        key = f"motif.{name}.count"
+        features[key] = motif_payload["features"][name]
+        availability[key] = bool(motif_payload["availability"].get(name, False))
+        masks[key] = not availability[key]
+
+    reference_payload = None
+    if references is not None:
+        reference_payload = family_reference_matches(sequence, references)
+    return {
+        "schema_version": STATIC_FEATURE_SCHEMA_VERSION,
+        "record_type": PROVENANCE_RECORD_TYPE,
+        "features": features,
+        "availability": availability,
+        "masks": masks,
+        "feature_names": list(features),
+        "metadata": {
+            **(dict(metadata or {})),
+            "geometry_missing_atoms": geometry.get("missing_atoms", []),
+            "motif_positions_1based": motif_payload["metadata"]["positions_1based"],
+            "catalytic_residues_inferred": False,
+            "family_reference_matches": reference_payload,
+            "experimental_validation": False,
+        },
+        "provenance": {
+            "record_type": PROVENANCE_RECORD_TYPE,
+            "experimental_validation": False,
+            "source": "explicit_fixture",
+        },
+    }
+
+
+def static_row_features(extraction: Mapping[str, Any]) -> dict[str, Any]:
+    """Project a static payload into dataset-row values and explicit masks.
+
+    Only values marked available and not missing are exposed.  The flags stay
+    in row metadata and are never assembled as model inputs.  Invalid or
+    contradictory payloads raise instead of being silently zero-filled.
+    """
+
+    if extraction.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
+        raise ValueError("static row requires computational_prediction provenance")
+    provenance = extraction.get("provenance") or {}
+    if isinstance(provenance, dict) and provenance.get("experimental_validation") is True:
+        raise ValueError("static output cannot be experimentally validated")
+    features = extraction.get("features") or {}
+    availability = extraction.get("availability") or {}
+    masks = extraction.get("masks") or {}
+    names = list(extraction.get("feature_names") or features.keys())
+    result: dict[str, Any] = {
+        "static_feature_names": names,
+        "static_record_type": PROVENANCE_RECORD_TYPE,
+    }
+    for name in names:
+        key = f"static_{name}"
+        value = features.get(name)
+        available = availability.get(name, False)
+        missing = masks.get(name, not available)
+        if not isinstance(available, bool) or not isinstance(missing, bool):
+            raise ValueError(f"static feature {name!r} requires boolean availability/mask flags")
+        if available == missing:
+            raise ValueError(f"static feature {name!r} has contradictory availability/mask flags")
+        present = available and not missing
+        if present:
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+            ):
+                raise ValueError(f"available static feature {name!r} must be finite numeric")
+            result[key] = float(value)
+        else:
+            if value is not None:
+                raise ValueError(f"unavailable static feature {name!r} must have value=None")
+            result[key] = None
+        result[f"static_available_{name}"] = present
+        result[f"static_missing_{name}"] = not present
+    return result
+
+
+def static_feature_names(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Return the union of static schema names carried by dataset rows."""
+
+    names: set[str] = set()
+    for row in rows:
+        structure = row.get("structure") or {}
+        declared = structure.get("static_feature_names") or []
+        if isinstance(declared, (list, tuple)):
+            names.update(str(name) for name in declared)
+        # A small compatibility fallback for hand-built rows.  Provenance and
+        # flags are deliberately excluded from this numeric feature namespace.
+        names.update(
+            key[len("static_") :]
+            for key in structure
+            if isinstance(key, str)
+            and key.startswith("static_")
+            and not key.startswith(
+                ("static_available_", "static_missing_", "static_record_type", "static_provenance")
+            )
+            and key != "static_feature_names"
+        )
+    return sorted(names)
+
+
 __all__ = [
     "STATIC_FEATURE_SCHEMA_VERSION",
+    "STATIC_GEOMETRY_NAMES",
+    "build_static_feature_set",
     "family_reference_matches",
     "find_sequence_motifs",
     "geometry_features",
     "motif_feature_set",
+    "static_feature_names",
+    "static_row_features",
 ]
