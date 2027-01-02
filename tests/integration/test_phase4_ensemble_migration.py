@@ -10,9 +10,7 @@ import alembic.command
 import alembic.config
 
 
-def test_ensemble_migration_preserves_existing_run_as_missing(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_ensemble_migration_preserves_existing_run_as_missing(tmp_path: Path, monkeypatch) -> None:
     database = tmp_path / "ensemble-migration.db"
     url = f"sqlite:///{database}"
     monkeypatch.setenv("ENZYME_X_DATABASE_URL", url)
@@ -72,12 +70,13 @@ def test_ensemble_migration_preserves_existing_run_as_missing(
     alembic.command.downgrade(config, "c4a7e9f12b63")
     connection = sqlite3.connect(database)
     try:
-        columns = {
-            item[1] for item in connection.execute("PRAGMA table_info(simulation_runs)")
-        }
+        columns = {item[1] for item in connection.execute("PRAGMA table_info(simulation_runs)")}
         assert "ensemble" not in columns
-        assert connection.execute(
-            "SELECT COUNT(*) FROM simulation_runs WHERE id = 'legacy-run'"
-        ).fetchone()[0] == 1
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM simulation_runs WHERE id = 'legacy-run'"
+            ).fetchone()[0]
+            == 1
+        )
     finally:
         connection.close()

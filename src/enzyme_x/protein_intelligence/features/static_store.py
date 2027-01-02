@@ -74,6 +74,8 @@ def validate_static_payload(payload: Mapping[str, Any], sequence: str | None) ->
         raise ValueError("static features cannot be marked experimentally validated")
     static_row_features(payload)
     digest = sequence_sha256(normalized)
+    if digest is None:  # defensive: normalized was checked as non-empty above
+        raise ValueError("static features require a non-empty protein sequence")
     supplied = provenance.get("sequence_sha256")
     if supplied is not None and supplied != digest:
         raise ValueError("static payload sequence digest does not match the protein")

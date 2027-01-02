@@ -141,9 +141,7 @@ def test_ensemble_cli_service_persistence_builder_and_matrix(
     assert stored_run.provenance["source"] == "explicit_ensemble_fixture"
     assert stored_run.ensemble["provenance"]["sequence_sha256"] == feature_rows[0].sequence_sha256
     assert sha256_file(feature_rows[0].artifact_path) == feature_rows[0].artifact_checksum
-    artifact_document = json.loads(
-        Path(feature_rows[0].artifact_path).read_text(encoding="utf-8")
-    )
+    artifact_document = json.loads(Path(feature_rows[0].artifact_path).read_text(encoding="utf-8"))
     assert artifact_document["ensemble"]["provenance"]["sequence_sha256"] == (
         feature_rows[0].sequence_sha256
     )
@@ -155,9 +153,7 @@ def test_ensemble_cli_service_persistence_builder_and_matrix(
         output_dir=tmp_path / "wrong-digest",
         protein_identifier=proteins[1].id,
     )
-    wrong_digest_row = (
-        db.query(SimulationFeatureSet).filter_by(protein_id=proteins[1].id).one()
-    )
+    wrong_digest_row = db.query(SimulationFeatureSet).filter_by(protein_id=proteins[1].id).one()
     wrong_digest_row.sequence_sha256 = "0" * 64
     db.commit()
 
@@ -179,14 +175,15 @@ def test_ensemble_cli_service_persistence_builder_and_matrix(
     assert by_protein[proteins[1].id]["ensemble"]["ensemble_feature_names"] == []
 
     observations = (
-        db.query(DatasetObservation)
-        .filter(DatasetObservation.dataset_id == dataset.id)
-        .all()
+        db.query(DatasetObservation).filter(DatasetObservation.dataset_id == dataset.id).all()
     )
     stored_row = next(row for row in observations if row.protein_id == proteins[0].id)
-    assert stored_row.simulation_features["ensemble"]["features"][
-        "mean_ca_displacement_angstrom"
-    ]["mean"] == 2.0
+    assert (
+        stored_row.simulation_features["ensemble"]["features"]["mean_ca_displacement_angstrom"][
+            "mean"
+        ]
+        == 2.0
+    )
 
     # DB fallback with the ensemble payload still present must retain the same
     # values; only an old/empty payload is allowed to remain missing.
@@ -194,9 +191,7 @@ def test_ensemble_cli_service_persistence_builder_and_matrix(
     dataset.artifact_path = None
     db.commit()
     fallback_rows = load_dataset_rows(db, settings, dataset)
-    fallback = next(
-        row for row in fallback_rows if row["protein_id"] == proteins[0].id
-    )
+    fallback = next(row for row in fallback_rows if row["protein_id"] == proteins[0].id)
     assert fallback["ensemble"]["ensemble_mean_ca_displacement_angstrom.mean"] == 2.0
     assert fallback["ensemble"]["ensemble_mean_ca_displacement_angstrom.sd"] == pytest.approx(
         math.sqrt(2)
@@ -230,9 +225,7 @@ def test_ensemble_cli_service_persistence_builder_and_matrix(
     db.commit()
     old_rows = load_dataset_rows(db, settings, dataset)
     assert all(row["ensemble"]["ensemble_feature_names"] == [] for row in old_rows)
-    assert all(
-        row["ensemble"]["ensemble_provenance"]["status"] == "missing" for row in old_rows
-    )
+    assert all(row["ensemble"]["ensemble_provenance"]["status"] == "missing" for row in old_rows)
 
 
 def test_runless_fixture_artifacts_are_content_addressed(

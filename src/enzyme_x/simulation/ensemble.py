@@ -113,9 +113,7 @@ def validate_ensemble_payload(payload: Mapping[str, Any]) -> None:
         metadata.get("experimental_validation") is not False
         or provenance.get("experimental_validation") is not False
     ):
-        raise ValueError(
-            "ensemble output must explicitly declare experimental_validation=false"
-        )
+        raise ValueError("ensemble output must explicitly declare experimental_validation=false")
     features = payload.get("features")
     availability = payload.get("availability")
     masks = payload.get("masks")
@@ -204,10 +202,7 @@ def ensemble_row_features(extraction: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("ensemble row provenance must be an object")
     if extraction_provenance.get("experimental_validation") is True:
         raise ValueError("ensemble output cannot be experimentally validated")
-    if (
-        extraction_provenance.get("record_type", PROVENANCE_RECORD_TYPE)
-        != PROVENANCE_RECORD_TYPE
-    ):
+    if extraction_provenance.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
         raise ValueError("ensemble row provenance has a non-computational record type")
     validate_ensemble_payload(payload)
     summaries = payload.get("features") or {}
@@ -247,9 +242,7 @@ def _is_count_feature(name: str) -> bool:
     """Whether a name describes a count rather than a dispersion value."""
 
     lowered = name.lower()
-    return lowered in {"num_samples", "sample_count"} or lowered.endswith(
-        ("_count", ".count")
-    )
+    return lowered in {"num_samples", "sample_count"} or lowered.endswith(("_count", ".count"))
 
 
 def ensemble_feature_names(rows: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -264,9 +257,7 @@ def ensemble_feature_names(rows: Sequence[Mapping[str, Any]]) -> list[str]:
         block = row.get("ensemble") or {}
         declared = block.get("ensemble_feature_names") or []
         if isinstance(declared, (list, tuple)):
-            names.update(
-                str(name) for name in declared if not _is_count_feature(str(name))
-            )
+            names.update(str(name) for name in declared if not _is_count_feature(str(name)))
         for key in block:
             if not isinstance(key, str) or not key.startswith("ensemble_"):
                 continue

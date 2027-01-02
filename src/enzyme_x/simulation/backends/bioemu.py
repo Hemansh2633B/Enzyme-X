@@ -298,15 +298,12 @@ class BioEmuBackend(SimulationBackend):
                     delta_g = float(metric_value)
             except (OSError, ValueError, TypeError) as exc:
                 raise SimulationValidationError(f"invalid BioEmu metrics sidecar: {exc}") from exc
-        ensemble_observations: dict[str, list[float]] = {
-            "num_samples": [float(frame_count)]
-        }
+        ensemble_observations: dict[str, list[float]] = {"num_samples": [float(frame_count)]}
         displacement_summary: dict[str, Any] | None = None
         if coordinates is not None and coordinates.shape[0] > 0 and coordinates.shape[1] > 0:
             reference = coordinates[0]
             displacement = [
-                float(np.mean(np.linalg.norm(frame - reference, axis=1)))
-                for frame in coordinates
+                float(np.mean(np.linalg.norm(frame - reference, axis=1))) for frame in coordinates
             ]
             displacement = [value for value in displacement if np.isfinite(value)]
             if displacement:
@@ -330,9 +327,7 @@ class BioEmuBackend(SimulationBackend):
                 }
             )
         if "mean_ca_displacement_angstrom" in ensemble_payload.get("features", {}):
-            displacement_summary = ensemble_payload["features"][
-                "mean_ca_displacement_angstrom"
-            ]
+            displacement_summary = ensemble_payload["features"]["mean_ca_displacement_angstrom"]
         mean_displacement = (
             displacement_summary.get("mean") if displacement_summary is not None else None
         )

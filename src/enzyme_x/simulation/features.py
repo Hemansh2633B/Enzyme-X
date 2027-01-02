@@ -765,15 +765,12 @@ def write_phase2_features(
     from enzyme_x.database.simulation_models import SimulationFeatureSet, SimulationRun
 
     if extraction.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE:
-        raise SimulationValidationError(
-            "refusing to persist non-computational simulation features"
-        )
+        raise SimulationValidationError("refusing to persist non-computational simulation features")
     extraction_provenance = extraction.get("provenance") or {}
     if not isinstance(extraction_provenance, Mapping):
         raise SimulationValidationError("simulation feature provenance must be an object")
     if (
-        extraction_provenance.get("record_type", PROVENANCE_RECORD_TYPE)
-        != PROVENANCE_RECORD_TYPE
+        extraction_provenance.get("record_type", PROVENANCE_RECORD_TYPE) != PROVENANCE_RECORD_TYPE
         or extraction_provenance.get("experimental_validation") is True
     ):
         raise SimulationValidationError(

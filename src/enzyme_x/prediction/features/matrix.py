@@ -106,9 +106,7 @@ def assemble_matrix(
             f"struct_{name}" if name in STRUCTURE_FEATURES else f"struct_static_{name}"
             for name in structure_names
         ]
-        for name, col in zip(
-            STRUCTURE_FEATURES, cols[: len(STRUCTURE_FEATURES)], strict=True
-        ):
+        for name, col in zip(STRUCTURE_FEATURES, cols[: len(STRUCTURE_FEATURES)], strict=True):
             data[col] = [(r.get("structure") or {}).get(name) for r in rows]
         for name, col in zip(static_names, cols[len(STRUCTURE_FEATURES) :], strict=True):
             static_values: list[float | None] = []

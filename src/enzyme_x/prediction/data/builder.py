@@ -453,9 +453,7 @@ class DatasetBuilder:
                     raise ValueError("non_computational_static_metadata")
                 if metadata.get("experimental_validation") is True:
                     raise ValueError("experimental_static_validation_is_not_permitted")
-                payload = load_static_feature_set(
-                    candidate, self.settings, expected_digest=digest
-                )
+                payload = load_static_feature_set(candidate, self.settings, expected_digest=digest)
                 supplied = (payload.get("provenance") or {}).get("sequence_sha256")
                 if supplied is not None and supplied != digest:
                     raise ValueError("static payload sequence digest mismatch")
@@ -760,9 +758,7 @@ class DatasetBuilder:
                 "conditions": first["conditions"],
                 "descriptors": group_descriptors,
                 "descriptor_source": group_descriptor_source,
-                "structure": self._structure_for(
-                    experiment.protein_id, first["sequence_sha256"]
-                ),
+                "structure": self._structure_for(experiment.protein_id, first["sequence_sha256"]),
                 "aggregation": aggregation_info,
                 "experiment_id": experiment.id,
             }
@@ -1252,9 +1248,7 @@ def load_dataset_rows(
             row["ensemble"] = ensemble_row_features({})
             row["ensemble_provenance"] = row["ensemble"]["ensemble_provenance"]
         else:
-            row.setdefault(
-                "ensemble_provenance", row["ensemble"].get("ensemble_provenance") or {}
-            )
+            row.setdefault("ensemble_provenance", row["ensemble"].get("ensemble_provenance") or {})
     # Attach embeddings by row order.
     matrix: np.ndarray | None = None
     if dataset.embedding_artifact_path:

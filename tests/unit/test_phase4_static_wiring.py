@@ -112,9 +112,7 @@ def test_static_cli_persistence_builder_and_matrix(
     fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
 
     monkeypatch.setattr(cli_main, "_settings", lambda: settings)
-    monkeypatch.setattr(
-        cli_main, "_session_factory", lambda settings=None: (None, session_factory)
-    )
+    monkeypatch.setattr(cli_main, "_session_factory", lambda settings=None: (None, session_factory))
     result = CliRunner().invoke(
         cli_main.app,
         ["features", "static", proteins[0].id, "--fixture", str(fixture_path), "--json"],
@@ -123,9 +121,7 @@ def test_static_cli_persistence_builder_and_matrix(
     assert "computational_prediction" in result.output
 
     stored = (
-        db.query(ProteinFeatureSet)
-        .filter(ProteinFeatureSet.protein_id == proteins[0].id)
-        .all()
+        db.query(ProteinFeatureSet).filter(ProteinFeatureSet.protein_id == proteins[0].id).all()
     )
     assert len(stored) == 1
     assert stored[0].artifact_checksum
@@ -152,9 +148,7 @@ def test_static_cli_persistence_builder_and_matrix(
     assert by_protein[proteins[1].id]["structure"]["static_feature_names"] == []
 
     observations = (
-        db.query(DatasetObservation)
-        .filter(DatasetObservation.dataset_id == dataset.id)
-        .all()
+        db.query(DatasetObservation).filter(DatasetObservation.dataset_id == dataset.id).all()
     )
     stored_row = next(row for row in observations if row.protein_id == proteins[0].id)
     assert stored_row.structure_features["static_geometry.ser_his_distance_angstrom"] == 5.0
