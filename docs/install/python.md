@@ -7,7 +7,7 @@ touching the host Python, use [Docker](../production/docker.md).
 
 ## Requirements
 
-- Python ≥ 3.11
+- Python ≥ 3.11 (CI checks Python 3.11 and 3.12; Python 3.13 is not yet validated)
 - [`uv`](https://docs.astral.sh/uv/) (recommended environment manager)
 - No GPU, no paid API keys
 

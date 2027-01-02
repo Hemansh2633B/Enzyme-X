@@ -20,6 +20,7 @@ import enzyme_x.database.intelligence_models  # noqa: F401 - Phase 5+6 tables
 import enzyme_x.database.prediction_models  # noqa: F401 - Phase 3 tables
 import enzyme_x.database.protein_models  # noqa: F401 - Phase 2 tables
 import enzyme_x.database.research_models  # noqa: F401 - Phase 4 tables
+import enzyme_x.database.simulation_models  # noqa: F401 - simulation tables
 from enzyme_x.config import Settings
 from enzyme_x.database.models import Base
 from enzyme_x.database.session import create_engine_and_sessionmaker
@@ -57,6 +58,9 @@ def settings(tmp_path: Path) -> Settings:
         request_timeout=5.0,
         retry_count=2,
         rate_limit_backoff=0.01,
+        # Keep CPU tests offline; production settings execute candidate runs by
+        # default, while tests can still verify queued and mock-executed paths.
+        simulation_auto_execute=False,
     )
 
 

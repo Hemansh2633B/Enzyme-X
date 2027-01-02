@@ -4,6 +4,34 @@ All notable changes to Enzyme-X are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — simulation provenance, Phase 2 controls, and CI/docs audit
+
+### Added
+- Lazy OpenMM, BioEmu, and Vina adapters with persistent simulation runs,
+  checksummed artifacts, explicit provenance, and missing-value masks.
+- Active-learning candidate follow-through with queue-only and mock execution
+  paths, plus simulation REST/CLI/MCP integration and GROMACS export guides.
+- Conservative publication-year recovery and an offline synthetic PCA-width
+  control with positive and shuffled-label negative arms.
+
+### Changed
+- Simulation Python engines remain opt-in through `sim-openmm`, `sim-bioemu`,
+  `sim-docking`, and `sim-all`; keeping their heavy ML stacks out of core
+  installs avoids forcing legacy vulnerable transitive dependencies on every
+  user. Simulation outputs remain `computational_prediction`, never
+  experimental measurements. Direct Vina runs and direct GROMACS exports
+  without an explicit output directory now use the simulation cache instead of
+  writing into the process working directory.
+- CI quality tests cover Python 3.11 and 3.12. Python 3.13 is not claimed yet:
+  the locked dependency set needs a separate compatibility review and refresh.
+  README and development documentation now distinguish historical scientific
+  reports, offline synthetic controls, and real-corpus blockers.
+
+### Notes
+- No real-corpus representation result or locked-test evaluation is claimed
+  by this entry. GPU and live external-engine execution require separate
+  validation on the target host.
+
 ## [Unreleased] — prediction unit semantics v3 and governed rate targets
 
 ### Added
@@ -34,8 +62,9 @@ follow [Semantic Versioning](https://semver.org/).
   Historical Sprint-8 numbers stand as recorded; no locked test was evaluated for this work.
 
 ### Notes
-- No database migration or new runtime dependency was introduced. Real-data rebuilds require a
-  host with the Kaggle-derived database and PAZy corpus.
+- This prediction-semantics change introduces no prediction-schema migration or new prediction
+  runtime dependency. Real-data rebuilds require a host with the Kaggle-derived database and PAZy
+  corpus. The separate simulation entry above documents its migration and opt-in dependencies.
 
 ## [Unreleased] — `enzyme-x chat`: an interactive shell over the orchestrator
 

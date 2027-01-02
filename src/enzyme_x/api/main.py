@@ -21,6 +21,7 @@ from enzyme_x.api.operations_routes import router as operations_router
 from enzyme_x.api.policy_routes import router as policy_router
 from enzyme_x.api.routes import router
 from enzyme_x.api.security import SecurityMiddleware, render_metrics
+from enzyme_x.api.simulation_routes import router as simulation_router
 from enzyme_x.config import Settings, get_settings
 from enzyme_x.core.exceptions import EnzymeXError
 from enzyme_x.logging import get_logger
@@ -179,6 +180,7 @@ def create_app(
     app.state.session_factory = session_factory
     app.state.metrics = {}
     app.include_router(router, prefix="/api/v1")
+    app.include_router(simulation_router, prefix="/api/v1")
     app.include_router(harness_router, prefix="/api/v1")
     app.include_router(policy_router, prefix="/api/v1")
     app.include_router(evaluation_router, prefix="/api/v1")

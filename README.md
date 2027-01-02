@@ -12,9 +12,11 @@ at every step.
 
 Current release: **1.0.0rc1** (release candidate). See `CHANGELOG.md`.
 
-## Current scientific status (Sprint 8 — read before citing results)
+## Scientific status (Sprint 8 historical report — read before citing results)
 
 Canonical status: [`docs/science/ENZYME_X_EVIDENCE_STATUS.md`](docs/science/ENZYME_X_EVIDENCE_STATUS.md).
+The Sprint 8 figures below are retained as a historical report; they were not
+re-verified by the offline Phase 2 checks in this checkout.
 The 2026-12-28 science push (WP1–WP8: what ran, what is blocked, what is next) is indexed in
 [`docs/science/WP1_WP8_SUMMARY.md`](docs/science/WP1_WP8_SUMMARY.md).
 In brief, from the measured Kaggle real-data run (2026-12-27): the
@@ -29,14 +31,24 @@ multi-node execution remain unverified (harness in
 evidence pipeline whose predictive claims await the representation
 experiments in `docs/science/REPRESENTATION_EXPERIMENTS.md`.
 
-## Quickstart — clone to a live dashboard in about 5 minutes
+The Phase 2 recovery and representation-control reports are indexed in
+[`docs/science/`](docs/science/). In particular, the PCA-width sweep is an
+**offline synthetic pipeline control**, not a real-corpus embedding benchmark;
+its report records the missing real-data prerequisites and leaves the locked
+test unevaluated. See
+[`PHASE2_WP4_PCA_WIDTH_SWEEP.md`](docs/science/PHASE2_WP4_PCA_WIDTH_SWEEP.md)
+and the linked WP1–WP3 reports for their exact scope.
 
-The core path needs **Python ≥ 3.11 and `git`** only — no GPU, no API key and no external data
-service. (Step 1 needs the package index; steps 2–6 run offline against SQLite.) Node ≥ 20 is
-needed for the dashboard in step 6. Optional extras (`protein`, `structure`, `prediction`, …) are
-listed under [Installation profiles](#installation-profiles-extras) and are not required here.
+## Quickstart — clone to a live dashboard
 
-### 1. Install (≈90 s)
+The offline path needs **Python ≥ 3.11, `git`, and a Python package manager** — no GPU, API key,
+or external data service. Step 1 needs the package index; steps 2–6 run offline against SQLite.
+Node ≥ 20 is needed for the dashboard in step 6. Optional extras (`protein`, `structure`,
+`prediction`, `sim-*`, …) are listed under [Installation profiles](#installation-profiles-extras)
+and are not required for the offline smoke test. Simulation engines are isolated opt-in profiles;
+the default installation does not pull in their heavy ML stacks.
+
+### 1. Install
 
 ```bash
 git clone https://github.com/Hemansh2633/Enzyme-X && cd Enzyme-X
@@ -50,7 +62,7 @@ enzyme-x --version             # 1.0.0rc1
 
 ```bash
 enzyme-x init
-# INFO  [alembic.runtime.migration] Running upgrade ... -> 8b41f2c9d7ae
+# INFO  [alembic.runtime.migration] Running upgrade ... -> f2a7c91e4d06
 # Database migrations applied (alembic upgrade head).
 # Enzyme-X initialized. Run: enzyme-x doctor
 ```
@@ -201,6 +213,22 @@ traceback; `--json` (where offered) keeps the output machine-readable.
 The dashboard states its own failures the same way: a red box carries the HTTP status, the server's
 `hint` and a **Retry**; a rendering bug is caught per pane and never blanks the other eleven.
 
+## Optional simulation and biophysics
+
+OpenMM, BioEmu 1.4, and Vina Python bindings are available through the
+`sim-openmm`, `sim-bioemu`, `sim-docking`, and aggregate `sim-all` extras. They
+are deliberately not core dependencies, so default installs do not inherit
+their heavy ML stacks. GROMACS and other external executables still require
+host provisioning. Active-learning
+recommendation automatically creates computational test/simulation runs for
+every candidate with a finite optimization result (not just the selected
+batch); engine execution is automatic by default, with an explicit queue-only
+option through the CLI, REST API, or `simulation_auto_execute` setting. Every
+simulation result stays `computational_prediction`,
+with explicit availability masks and leakage-safe Phase 3 splits. See the
+[simulation guide](docs/simulation/README.md), [GPU packaging](docs/hpc/GPU_PACKAGING.md),
+and [external GROMACS HPC notes](hpc/gromacs/README.md).
+
 ## Scientific objectives
 
 - Build a trustworthy, provenance-rich evidence base for plastic-degrading
@@ -326,6 +354,7 @@ verification checklist), [`packaging/README.md`](packaging/README.md), and
 | `protein` | PyTorch + Transformers + safetensors (ESM-2 inference) |
 | `structure` | Biopython structural parsing/analysis |
 | `prediction` | scikit-learn + matplotlib |
+| `sim-openmm` / `sim-bioemu` / `sim-docking` / `sim-all` | optional OpenMM, BioEmu, and Vina simulation engines (installed only when requested) |
 | `modeling` | CatBoost + XGBoost regressors |
 | `postgres` | psycopg driver for PostgreSQL deployments |
 | `harness` | LangGraph execution engine for the research harness |
@@ -333,7 +362,7 @@ verification checklist), [`packaging/README.md`](packaging/README.md), and
 | `agents-openai` / `agents-anthropic` | native provider adapters for the agent runtime (optional) |
 | `deepagents` | Deep Agents exploration engine (heavy: LangChain + provider SDKs) |
 | `mcp` | MCP integration layer: first-party servers (tools/resources/prompts), stdio + authenticated Streamable HTTP |
-| `all` / `full` | everything above **except** `harness`/`deepagents`/`mcp` (kept optional on purpose) |
+| `all` / `full` | standard protein/modelling features; simulation engines remain separately opt-in through `sim-*` |
 | `dev` | pytest, ruff, mypy (development) |
 
 ```bash
@@ -579,7 +608,13 @@ config, seed, splits and metrics. Export/verify a run with
 uv run pytest -q        # offline suite (unit + integration), no network/GPU/LLM
 ```
 
-See `docs/development/testing.md`.
+CI also runs Ruff lint/format, mypy, migrations, security, packaging, and the
+frontend build. The quality matrix covers **Python 3.11 and 3.12**; passing
+tests are offline compatibility evidence, not scientific validation. Python
+3.13 is not claimed yet because the current locked dependency set does not
+provide a validated 3.13 installation.
+See [`docs/development/testing.md`](docs/development/testing.md) and the
+[documentation index](docs/README.md).
 
 ## Deployment
 
@@ -612,6 +647,13 @@ and corpus-scale SQL aggregations for dashboard statistics.
   process, dependency policy, governance).
 - HPC research program (Sprint 1 data foundation + Phases 0–10):
   `docs/hpc/` (audit, architecture, SPRINT_1_REPORT, guides, scaling),
+- Simulation and biophysics: [`docs/simulation/README.md`](docs/simulation/README.md),
+  with optional GPU packaging in [`docs/hpc/GPU_PACKAGING.md`](docs/hpc/GPU_PACKAGING.md).
+- Phase 2 recovery and representation controls:
+  [`docs/science/PHASE2_WP1_PUBLICATION_YEAR_RECOVERY.md`](docs/science/PHASE2_WP1_PUBLICATION_YEAR_RECOVERY.md),
+  [`PHASE2_WP2_DATASETS_AND_BUNDLES.md`](docs/science/PHASE2_WP2_DATASETS_AND_BUNDLES.md),
+  [`PHASE2_WP3_EMBEDDING_PINS.md`](docs/science/PHASE2_WP3_EMBEDDING_PINS.md), and
+  [`PHASE2_WP4_PCA_WIDTH_SWEEP.md`](docs/science/PHASE2_WP4_PCA_WIDTH_SWEEP.md).
 - Sprint 6 autonomous research + advanced active learning:
   `docs/autonomous-research/`, `docs/active-learning/`,
   `docs/hpc/SPRINT_6_FINAL_REPORT.md`.
